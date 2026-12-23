@@ -24,6 +24,12 @@ class CommandTest {
         assertNull(Commands.parse("timer 99999 hours"))
         assertNull(Commands.parse("10 minutes"))
     }
+    @Test fun spokenTimerLengths() {
+        assertEquals(Command.Timer(300), Commands.parse("Start a five-minute timer"))
+        assertEquals(Command.Timer(10), Commands.parse("Set a timer for ten seconds"))
+        assertNull(Commands.parse("timer many minutes"))
+        assertNull(Commands.parse("timer minus five minutes"))
+    }
     @Test fun midnightAndNoon() {
         assertEquals(Command.Alarm(0,30),Commands.parse("alarm 12:30am"))
         assertEquals(Command.Alarm(12,0),Commands.parse("alarm 12 PM"))

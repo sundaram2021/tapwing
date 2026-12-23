@@ -14,9 +14,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** The only persistent application data. No Android backup, plaintext files or analytics. */
-class Vault(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "connection"))
-    private val alias = "tapwing.account.v1"
+class Vault(context: Context, testOnly: Boolean = false) {
+    private val file = AtomicFile(File(context.noBackupFilesDir, if (testOnly) "test-connection" else "connection"))
+    private val alias = if (testOnly) "tapwing.test.v1" else "tapwing.account.v1"
     private val store by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
 
     private fun key(): SecretKey {

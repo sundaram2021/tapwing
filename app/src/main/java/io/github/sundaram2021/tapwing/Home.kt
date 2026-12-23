@@ -81,7 +81,7 @@ class Home(private val ctx: Context) {
     val photo = chip("Add image", R.drawable.ic_photo)
     val entry = EditText(ctx)
     val clear = text("Clear",14, BLUE,true)
-    val preview = ImageView(ctx)
+    val preview = ScreenPreview(ctx)
     val model = text("",13,BLUE,true)
     val action = text("",15,WHITE,true)
     val read = icon(R.drawable.ic_read,"Read response",BLUE,LIGHT)
@@ -93,7 +93,7 @@ class Home(private val ctx: Context) {
     private val subtitle = text("Speak or type a command",14,"#CBD8FA")
     private val live = text("ON DEVICE",11,"#9FF3D6",true)
     private val examples = stack()
-    private val note = text("Local commands work offline",13,MUTED)
+    private val note = text("Choose ChatGPT, Claude or Gemini",14,BLUE,true)
     private val suggestions = listOf(
         "5 min timer" to R.drawable.ic_timer, "Open camera" to R.drawable.ic_apps,
         "Wi-Fi settings" to R.drawable.ic_wifi, "Find a café" to R.drawable.ic_map
@@ -188,7 +188,12 @@ class Home(private val ctx: Context) {
             examples.add(row,top=10)
         }
         content.add(examples,top=21)
-        note.apply { pad(0,15); gravity = Gravity.CENTER }
+        note.apply {
+            pad(0,15)
+            gravity = Gravity.CENTER
+            minHeight = 48.dp()
+            setOnClickListener { providers.performClick() }
+        }
         content.add(note)
         val composer = stack(true).apply { background = shape(WHITE,25,true); pad(8,7) }
         entry.apply {
@@ -224,12 +229,13 @@ class Home(private val ctx: Context) {
         live.text = name.uppercase()
         model.visibility = if (label == null) View.GONE else View.VISIBLE
         model.text = label
-        note.text = if (name == "On device") "Local commands work offline" else "Local actions stay on this phone"
+        note.text = if (name == "On device") "Choose ChatGPT, Claude or Gemini" else "Switch provider"
     }
 
     fun show(message: String, speakable: Boolean = false, button: String? = null, onClick: () -> Unit = {}) {
         examples.visibility = View.GONE
         result.visibility = View.VISIBLE
+        preview.marker = null
         response.text = message
         read.visibility = if (speakable) View.VISIBLE else View.GONE
         action.visibility = if (button == null) View.GONE else View.VISIBLE

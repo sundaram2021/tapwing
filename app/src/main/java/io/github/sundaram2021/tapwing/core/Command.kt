@@ -32,7 +32,10 @@ sealed interface Command {
 }
 
 object Commands {
-    private val duration = Regex("""(?:set (?:a )?)?(?:timer (?:for )?)?(\d{1,5})\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)(?: timer)?""")
+    private val duration = Regex("""(?:(?:start|set) (?:a |an )?)?(?:timer (?:for )?)?(\d{1,5}|[a-z]+)[ -]*(seconds?|secs?|minutes?|mins?|hours?|hrs?)(?: timer)?""")
+    private val counts = listOf("one","two","three","four","five","six","seven","eight","nine","ten",
+        "eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen","twenty")
+        .mapIndexed { i, word -> word to i + 1 }.toMap() + mapOf("thirty" to 30, "forty" to 40, "sixty" to 60)
     private val clock = Regex("""(?:set (?:an? )?)?alarm (?:for |at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""")
     private val phone = Regex("""\+?[0-9][0-9() -]{1,21}[0-9]""")
     private val message = Regex("""(?:text|sms|message) (\+?\d{3,15}) (.+)""", RegexOption.IGNORE_CASE)
@@ -53,7 +56,8 @@ object Commands {
         pages[page]?.let { return Command.Settings(it) }
         message.matchEntire(value)?.let { return Command.Message(it.groupValues[1], it.groupValues[2]) }
         if (key.contains("timer")) duration.matchEntire(key)?.let {
-            val n = it.groupValues[1].toInt()
+            val count = it.groupValues[1]
+            val n = count.toIntOrNull() ?: counts[count] ?: return null
             val seconds = n * when (it.groupValues[2].first()) { 'h' -> 3600; 'm' -> 60; else -> 1 }
             return if (seconds in 1..86400) Command.Timer(seconds) else null
         }
