@@ -11,6 +11,18 @@ adb shell am instrument -w io.github.sundaram2021.tapwing.test/io.github.sundara
 
 The device harness should report `status=PASS`. It checks timer and alarm previews, canceling an approval by editing, and clearing a command. It measures 1,000 warmed command parses, compresses a synthetic high-entropy image under the small-frame budget and checks Android Keystore persistence and removal using a separate test key and record. The parser result excludes speech, drawing, startup, network and launching destination apps.
 
+## Repeat a startup measurement
+
+The PowerShell script measures Android's time to initial display on a test device that reports cold launch state. It closes Tapwing before every sample. Use a disposable emulator or a device without a live session. Install the build first and keep the device unlocked.
+
+```powershell
+./tools/Measure-Startup.ps1 -Serial emulator-5554 -Runs 5
+```
+
+For comparison, use the same hardware, renderer, Android image and network profile. Stop build jobs, record the guest load and keep the sample order. The script rejects launches that Android does not report as successful and cold. Inspect the `Tapwing.home` trace section for view construction and `Fully drawn` in the Android activity log after a first draw. System launch time also includes process startup, scheduling and rendering.
+
+The device harness now also checks that the result panel is absent at launch. A debug-only editor sends a command-like text selection, opens the offline cleanup dialog and verifies that the corrected text returns only after confirmation. The editor is excluded from release builds.
+
 ## Emulator results for 0.1.0
 
 These are local checks on an Android 14 x86_64 emulator with two virtual cores, 2,021,528 kB of RAM reported by Linux, and a 192 MiB app heap limit. Both runs used the debug build. The emulator raised its requested 1,536 MiB RAM allocation to 2,048 MiB. The test forces the low-memory encoding budget separately.

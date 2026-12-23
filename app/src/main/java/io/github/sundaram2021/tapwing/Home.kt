@@ -80,13 +80,16 @@ class Home(private val ctx: Context) {
     val screen = chip("Share screen", R.drawable.ic_share)
     val photo = chip("Add image", R.drawable.ic_photo)
     val entry = EditText(ctx)
-    val clear = text("Clear",14, BLUE,true)
-    val preview = ScreenPreview(ctx)
+    val handsFree = text("Hands-free mode",14,"#9FF3D6",true)
     val model = text("",13,BLUE,true)
-    val action = text("",15,WHITE,true)
-    val read = icon(R.drawable.ic_read,"Read response",BLUE,LIGHT)
-    val response = text("",16)
-    val extra = text("",14,MUTED)
+    private val details = lazy(LazyThreadSafetyMode.NONE) { TaskPanel() }
+    val preview get() = details.value.preview
+    val response get() = details.value.response
+    var onClear: () -> Unit = {}
+    var onPreview: () -> Unit = {}
+    var onText: () -> Unit = {}
+    var onRead: () -> Unit = {}
+    var onShare: () -> Unit = {}
     private val scroll = ScrollView(ctx)
     private val result = stack()
     private val headline = text("What can I do?",26,WHITE,true)
@@ -128,17 +131,24 @@ class Home(private val ctx: Context) {
             addView(content, ViewGroup.LayoutParams(MATCH,FIT))
         }
         root.add(scroll,MATCH,0,1f)
-        val panel = stack().apply { background = shape("#10204A",26); pad(16,21) }
+        val panel = stack().apply { background = shape("#10204A",26); pad(16,14) }
         live.letterSpacing = 0.16f
         panel.add(live,FIT)
         val sound = FrameLayout(ctx)
         sound.addView(Wave(ctx), FrameLayout.LayoutParams(MATCH,84.dp(), Gravity.CENTER))
         sound.addView(mic, FrameLayout.LayoutParams(66.dp(),66.dp(),Gravity.CENTER))
-        panel.add(sound,MATCH,92,top=9)
+        panel.add(sound,MATCH,86,top=3)
         headline.gravity = Gravity.CENTER
         panel.add(headline,FIT,top=6)
         subtitle.gravity = Gravity.CENTER
         panel.add(subtitle,FIT,top=6)
+        handsFree.apply {
+            gravity = Gravity.CENTER
+            background = ripple("#193566",22)
+            pad(19,10)
+            isFocusable = true
+        }
+        panel.add(handsFree,FIT,48,top=12)
         content.add(panel,top=14)
         model.apply { gravity = Gravity.CENTER; background = ripple(LIGHT,14); pad(8,12); visibility = View.GONE }
         content.add(model,top=8)
@@ -147,31 +157,6 @@ class Home(private val ctx: Context) {
         inputs.add(photo,0,FIT,1f,left=10)
         content.add(inputs, top=12)
         result.apply { background = shape(WHITE,19,true); pad(15,11); visibility=View.GONE }
-        val resultHeader = stack(true)
-        resultHeader.add(text("Current task",14,MUTED,true),0,FIT,1f)
-        resultHeader.add(read,46,46)
-        clear.gravity = Gravity.CENTER
-        resultHeader.add(clear,60,48)
-        result.add(resultHeader)
-        preview.apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            adjustViewBounds = true
-            maxHeight = 176.dp()
-            visibility = View.GONE
-            contentDescription = "Selected frame. Tap to inspect"
-        }
-        result.add(preview)
-        extra.maxLines = 4
-        result.add(extra,top=6)
-        response.setTextIsSelectable(true)
-        result.add(response,top=9)
-        action.apply {
-            background = ripple(BLUE,13)
-            gravity = Gravity.CENTER
-            pad(10,14)
-            visibility = View.GONE
-        }
-        result.add(action, top=12)
         content.add(result,top=14)
         examples.add(text("Quick actions",17,INK,true))
         suggestions.chunked(2).forEach { pair ->
@@ -215,6 +200,51 @@ class Home(private val ctx: Context) {
         root.add(composer, top=8)
     }
 
+    // Result-only controls, text selection and the bitmap view stay off the launch path.
+    private inner class TaskPanel {
+        val clear = text("Clear",14,BLUE,true)
+        val preview = ScreenPreview(ctx)
+        val action = text("",15,WHITE,true)
+        val read = icon(R.drawable.ic_read,"Read response",BLUE,LIGHT)
+        val share = icon(R.drawable.ic_export,"Share response",BLUE,LIGHT)
+        val response = text("",16)
+        val extra = text("",14,MUTED)
+
+        init {
+            val resultHeader = stack(true)
+            resultHeader.add(text("Current task",14,MUTED,true),0,FIT,1f)
+            resultHeader.add(share,44,44)
+            resultHeader.add(read,44,44,left=5)
+            clear.gravity = Gravity.CENTER
+            resultHeader.add(clear,60,48)
+            result.add(resultHeader)
+            preview.apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                adjustViewBounds = true
+                maxHeight = 176.dp()
+                visibility = View.GONE
+                contentDescription = "Selected frame. Tap to inspect"
+            }
+            result.add(preview)
+            extra.maxLines = 4
+            result.add(extra,top=6)
+            response.setTextIsSelectable(true)
+            result.add(response,top=9)
+            action.apply {
+                background = ripple(BLUE,13)
+                gravity = Gravity.CENTER
+                pad(10,14)
+                visibility = View.GONE
+            }
+            result.add(action, top=12)
+            clear.setOnClickListener { onClear() }
+            preview.setOnClickListener { onPreview() }
+            extra.setOnClickListener { onText() }
+            read.setOnClickListener { onRead() }
+            share.setOnClickListener { onShare() }
+        }
+    }
+
     fun status(title: String = "What can I do?", hint: String = "Speak or type a command", busy: Boolean = false) {
         headline.text = title
         subtitle.text = hint
@@ -232,18 +262,19 @@ class Home(private val ctx: Context) {
         note.text = if (name == "On device") "Choose ChatGPT, Claude or Gemini" else "Switch provider"
     }
 
-    fun show(message: String, speakable: Boolean = false, button: String? = null, onClick: () -> Unit = {}) {
+    fun show(message: String, speakable: Boolean = false, button: String? = null, onClick: () -> Unit = {}) = with(details.value) {
         examples.visibility = View.GONE
         result.visibility = View.VISIBLE
         preview.marker = null
         response.text = message
         read.visibility = if (speakable) View.VISIBLE else View.GONE
+        share.visibility = read.visibility
         action.visibility = if (button == null) View.GONE else View.VISIBLE
         action.text = button
         action.setOnClickListener { onClick() }
     }
 
-    fun attachment(bitmap: Bitmap?, snippet: String?) {
+    fun attachment(bitmap: Bitmap?, snippet: String?) = with(details.value) {
         preview.setImageBitmap(bitmap)
         preview.visibility = if (bitmap == null) View.GONE else View.VISIBLE
         extra.text = snippet
@@ -251,8 +282,10 @@ class Home(private val ctx: Context) {
     }
 
     fun reset() {
-        show("")
-        attachment(null,null)
+        if (details.isInitialized()) {
+            show("")
+            attachment(null,null)
+        }
         examples.visibility = View.VISIBLE
         result.visibility = View.GONE
         entry.text.clear()

@@ -1,7 +1,7 @@
 package io.github.sundaram2021.tapwing.core
 
 /** A hint for the approved still image only. It is never an Android input event. */
-data class Guide private constructor(val x: Float, val y: Float, val instruction: String) {
+class Guide private constructor(val x: Float, val y: Float, val instruction: String) {
     companion object {
         private val pattern = Regex("""POINT ([0-9]{1,4}) ([0-9]{1,4}) (.{1,480})""")
         fun parse(value: String): Guide? {

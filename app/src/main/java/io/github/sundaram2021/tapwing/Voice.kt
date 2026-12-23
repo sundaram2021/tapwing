@@ -4,25 +4,30 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import io.github.sundaram2021.tapwing.core.Speech
 import java.util.Locale
 
-/** Releasing the button, leaving the app or pressing Stop never falls back to cloud dictation. */
-class Voice(private val context: Context) {
+/** Each turn requires the platform's on-device speech recognizer. */
+class Voice(private val context: Context) : Speech {
+    private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var generation = 0L
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
-    fun listen(onPartial: (String) -> Unit, onFinal: (String) -> Unit, onFail: (String) -> Unit) {
+    override fun listen(partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit) {
         stop()
         val ticket = generation
         val unavailable = "On-device dictation needs Android 12+ and a downloaded language. You can still type."
         if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            onFail(unavailable)
+            failed(unavailable)
             return
         }
         try {
@@ -32,18 +37,18 @@ class Voice(private val context: Context) {
                 private fun result(data: Bundle?) =
                     data?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 override fun onPartialResults(partialResults: Bundle?) {
-                    if (generation == ticket) result(partialResults).takeIf { it.isNotBlank() }?.let(onPartial)
+                    if (generation == ticket) result(partialResults).takeIf { it.isNotBlank() }?.let(partial)
                 }
                 override fun onResults(results: Bundle?) {
                     if (generation != ticket) return
                     stop()
                     val value = result(results)
-                    if (value.isBlank()) onFail("No speech detected. Try again or type.") else onFinal(value)
+                    if (value.isBlank()) failed("No speech detected. Try again or type.") else final(value)
                 }
                 override fun onError(error: Int) {
                     if (generation != ticket) return
                     stop()
-                    onFail(when (error) {
+                    failed(when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                             "I didn’t catch that. Tap the mic and try again."
                         else -> unavailable
@@ -60,29 +65,61 @@ class Voice(private val context: Context) {
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
-        } catch (_: RuntimeException) { stop(); onFail(unavailable) }
+        } catch (_: RuntimeException) { stop(); failed(unavailable) }
     }
 
-    fun read(text: String, failed: () -> Unit) {
+    override fun read(text: String, done: () -> Unit, failed: () -> Unit) {
         stop()
         val ticket = generation
+        fun complete(success: Boolean) {
+            if (generation != ticket) return
+            ++generation
+            tts?.setOnUtteranceProgressListener(null)
+            if (success) done() else failed()
+        }
         fun speakIfReady() {
-            val engine = tts ?: return failed()
-            val local = engine.voices?.firstOrNull {
-                it.locale.language == Locale.getDefault().language && !it.isNetworkConnectionRequired
-            }
-            if (!ttsReady || local == null || engine.setVoice(local) == TextToSpeech.ERROR ||
-                engine.speak(text.take(3500), TextToSpeech.QUEUE_FLUSH, null, "guidance") == TextToSpeech.ERROR) failed()
+            if (generation != ticket) return
+            val engine = tts ?: return complete(false)
+            try {
+                val local = engine.voices?.firstOrNull {
+                    it.locale.language == Locale.getDefault().language &&
+                        !it.isNetworkConnectionRequired &&
+                        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+                }
+                if (!ttsReady || local == null || engine.setVoice(local) == TextToSpeech.ERROR) {
+                    complete(false)
+                    return
+                }
+                val id = "tapwing-$ticket"
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) {
+                        if (utteranceId == id) main.post { complete(true) }
+                    }
+                    @Deprecated("Android TTS callback")
+                    override fun onError(utteranceId: String?) {
+                        if (utteranceId == id) main.post { complete(false) }
+                    }
+                })
+                if (engine.speak(text.take(3500), TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
+                    complete(false)
+                }
+            } catch (_: RuntimeException) { complete(false) }
         }
         if (tts == null) {
-            tts = TextToSpeech(context.applicationContext) { result ->
-                ttsReady = result == TextToSpeech.SUCCESS
-                if (generation == ticket) speakIfReady()
-            }
+            try {
+                tts = TextToSpeech(context.applicationContext) { result ->
+                    main.post {
+                        ttsReady = result == TextToSpeech.SUCCESS
+                        speakIfReady()
+                    }
+                }
+            } catch (_: RuntimeException) { complete(false) }
         } else speakIfReady()
     }
 
-    fun stop() {
+    override fun stop() {
+        tts?.setOnUtteranceProgressListener(null)
         ++generation
         recognizer?.cancel()
         recognizer?.destroy()

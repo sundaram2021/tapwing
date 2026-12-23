@@ -31,6 +31,51 @@ class DeviceChecks : Instrumentation() {
         (0 until childCount).flatMap { getChildAt(it).items() }
     } else emptyList()
 
+    private fun clickDialog(label: String) {
+        val timeout = SystemClock.elapsedRealtime() + 20000
+        while (SystemClock.elapsedRealtime() < timeout) {
+            val node = uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)
+                ?.firstOrNull { it.text?.toString()?.equals(label,true) == true &&
+                    it.packageName?.toString() == targetContext.packageName }
+            var button = node
+            while (button != null && !button.isClickable) button = button.parent
+            if (button?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true) {
+                waitForIdleSync()
+                return
+            }
+            SystemClock.sleep(200)
+        }
+        error("Missing dialog action $label")
+    }
+
+    private fun roundTrip() {
+        val editor = startActivitySync(Intent(targetContext,SelectionProbeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SelectionProbeActivity
+        val monitor = addMonitor(SelectionActivity::class.java.name, null, false)
+        runOnMainSync { editor.sendSelection() }
+        val target = checkNotNull(waitForMonitorWithTimeout(monitor,30000))
+        waitForIdleSync()
+        fun tap(label: String) {
+            var found = false
+            runOnMainSync {
+                val match = target.window.decorView.items().filterIsInstance<TextView>()
+                    .firstOrNull { it.text.toString() == label && it.isShown }
+                found = match?.performClick() == true
+            }
+            check(found) { "Missing control $label" }
+            waitForIdleSync()
+        }
+        // The selection resembles an app command. Opening the selection must never execute it.
+        tap("Edit on device")
+        clickDialog("Clean up spaces")
+        tap("Replace selection")
+        check(editor.returned.count == 1L)
+        clickDialog("Replace")
+        check(editor.returned.await(30,java.util.concurrent.TimeUnit.SECONDS))
+        check(editor.replacement == "open Camera")
+        runOnMainSync { editor.finish() }
+    }
+
     override fun onStart() {
         val results = Bundle()
         try {
@@ -45,6 +90,9 @@ class DeviceChecks : Instrumentation() {
                     runCatching {
                         fun find(title: String) = root.items().filterIsInstance<TextView>().first { it.text.toString() == title }
                         check(find("Quick actions").isShown)
+                        check(find("Hands-free mode").isShown)
+                        check(root.items().none { it is ScreenPreview })
+                        check(root.items().filterIsInstance<TextView>().none { it.text.toString() == "Current task" })
                         val editor = root.items().filterIsInstance<EditText>().single()
                         find("5 min timer").performClick()
                         check(find("Set a timer for 5 min").isShown)
@@ -114,6 +162,8 @@ class DeviceChecks : Instrumentation() {
             }
             runOnMainSync { activity.finish() }
             checks.getOrThrow()
+            roundTrip()
+            results.putString("selection","PASS")
             results.putString("status","PASS")
             finish(Activity.RESULT_OK,results)
         } catch (error: Throwable) {

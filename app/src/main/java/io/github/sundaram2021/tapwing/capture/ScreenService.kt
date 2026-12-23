@@ -149,8 +149,10 @@ class ScreenService : Service() {
     companion object {
         const val PREVIEW = "io.github.sundaram2021.tapwing.REVIEW"
         private val buffer = AtomicReference<Bitmap?>()
-        private val running = MutableStateFlow(false)
-        val active = running.asStateFlow()
+        private val state = lazy { MutableStateFlow(false) }
+        private val running by state
+        val active by lazy { running.asStateFlow() }
+        val isSharing: Boolean get() = state.isInitialized() && running.value
         private fun clear() = synchronized(buffer) {
             running.value = false
             buffer.getAndSet(null)?.recycle()

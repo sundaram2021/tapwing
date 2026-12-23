@@ -26,6 +26,21 @@ Windows users can run `gradlew.bat`. The minimum Android version is 8.0 (API 26)
 
 Apps installed on the device determine which handoffs succeed. Search and map results may require data. Tapwing reports a handoff separately from the user completing an operation. No direct call or send permission is requested.
 
+## Hands-free mode
+
+On Android 12 or later, install an offline speech language and an offline system voice. Tap **Hands-free mode** and approve a session. The microphone listens for one request, pauses during the spoken answer and then listens again. The blue microphone and send buttons turn into Stop controls.
+
+- Try “timer five minutes”, then “make that ten minutes”. The preview updates. Tap **Review in Android** to proceed. Voice alone cannot confirm the action.
+- Ask “what time is it” or “what day is it” without a connection. Say “stop” while listening or tap Stop at any time.
+- With a ChatGPT model selected, the session confirmation explains plan use. Follow-up requests include at most 320 characters of the preceding question and 640 of its answer. The context is held in memory for that session. Use the single microphone button for questions about attachments.
+- Leaving the foreground, two minutes elapsing, silence or an unavailable voice ends the session. There is no background wake word.
+
+## Use Tapwing from another app
+
+- **Quick Settings** — In Tapwing settings choose **Add Quick Settings tile**. On Android 13+ this requests a system prompt. On older phones add Tapwing from the Quick Settings editor. The tile opens Tapwing after unlocking, without turning on the mic or capturing the screen.
+- **Selected text** — Select up to 4,000 characters in a compatible editor and choose **Tapwing** from the selection menu. Tap **Edit on device** for spaces, case or a bullet list, or ask a connected ChatGPT model to rewrite it. A writable editor can receive the reviewed result after **Replace selection** and a second confirmation. Read-only selections and ordinary shares cannot write back. Editors decide which selection extensions they offer.
+- **Share a result** — Use the share icon on a completed reply or text edit to choose a destination in Android. Only the displayed text is sent to the chooser. Reopening Tapwing from a new share never treats the text as a command.
+
 ## Screen guidance
 
 1. Choose **Share screen**. Prefer a single app. Switch to the desired view.
