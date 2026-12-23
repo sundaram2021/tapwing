@@ -11,6 +11,29 @@ adb shell am instrument -w io.github.sundaram2021.tapwing.test/io.github.sundara
 
 The device harness should report `status=PASS`. It checks timer and alarm previews, canceling an approval by editing, and clearing a command. It measures 1,000 warmed command parses, compresses a synthetic high-entropy image under the small-frame budget and checks Android Keystore persistence and removal using a separate test key and record. The parser result excludes speech, drawing, startup, network and launching destination apps.
 
+## Emulator results for 0.1.0
+
+These are local checks on an Android 14 x86_64 emulator with two virtual cores, 2,021,528 kB of RAM reported by Linux, and a 192 MiB app heap limit. Both runs used the debug build. The emulator raised its requested 1,536 MiB RAM allocation to 2,048 MiB. The test forces the low-memory encoding budget separately.
+
+| Profile | Parser median | Parser p95 | Compressed test image | UI and Keystore checks |
+| --- | ---: | ---: | ---: | --- |
+| Wi-Fi and mobile data disabled | 0.263 ms | 1.324 ms | 19,837 bytes | Passed |
+| UMTS, 384 kbps, 35–200 ms configured delay | 0.296 ms | 1.009 ms | 19,837 bytes | Passed |
+
+The parser itself does no network I/O. These numbers illustrate local operation under load. They are not round-trip or end-to-end voice measurements. The host was also running Gradle, and the UMTS run was interrupted by an emulator pause. The separate JVM slow-link test streams fragments from a loopback server, stalls during an action and checks that cancellation closes the socket.
+
+### Optimized preview
+
+The R8-optimized APK signed with a local test key measured 268,874 bytes. It passed Android release lint, signature verification and installation. With Gradle stopped, five cold launches using `adb shell am force-stop io.github.sundaram2021.tapwing` followed by `adb shell am start -W -n io.github.sundaram2021.tapwing/.MainActivity` reported these Android TotalTime values in order.
+
+| Run 1 | Run 2 | Run 3 | Run 4 | Run 5 | Median |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 18,909 ms | 11,579 ms | 12,556 ms | 11,597 ms | 16,417 ms | 12,556 ms |
+
+Startup missed the speed goal in this environment. The guest's one-minute load average reached 20.93 on two virtual CPUs during these checks. Measure again on a physical low-end Android device before setting a launch-time expectation. Compare repeated cold and warm launches and collect a system trace to separate scheduling delays from application work.
+
+After Android received `am send-trim-memory io.github.sundaram2021.tapwing RUNNING_CRITICAL`, a tap on **5 min timer** displayed the correct review screen. This simulates a memory-pressure notification. It does not emulate a smaller physical RAM allocation. Android reported 25,834 kB total PSS at the review screen. After Clear, tapping **Wi-Fi settings** dispatched the expected Android settings intent.
+
 ## Test matrix
 
 | Test | Expectation |
