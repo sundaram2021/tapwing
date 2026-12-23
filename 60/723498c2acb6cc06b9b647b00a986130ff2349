@@ -1,0 +1,22 @@
+app/src/androidTest/java/io/github/sundaram2021/tapwing/DeviceChecks.kt
+  s_4119454e37e157::t_fac18097193dff 34,36,38-51,174-177
+docs/testing.md
+  s_4119454e37e157::t_df7c5ab9d8397a 41-42
+  s_4119454e37e157::t_0a8c8807ba4e99 26-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "60723498c2acb6cc06b9b647b00a986130ff2349",
+  "prompts": {},
+  "sessions": {
+    "s_4119454e37e157": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2bb-752d-7740-b39e-a2d064e434c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
