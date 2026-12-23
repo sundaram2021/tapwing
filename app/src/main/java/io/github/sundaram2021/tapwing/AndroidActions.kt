@@ -1,0 +1,56 @@
+package io.github.sundaram2021.tapwing
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.AlarmClock
+import android.provider.CalendarContract
+import android.provider.MediaStore
+import android.provider.Settings
+import io.github.sundaram2021.tapwing.core.Command
+
+/** Only resolves local capabilities. The Activity owns the final launch and consent boundary. */
+class AndroidActions(private val context: Context) {
+    fun intent(command: Command): Intent? = when (command) {
+        is Command.Settings -> Intent(when (command.page) {
+            "Bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "Wi-Fi" -> Settings.ACTION_WIFI_SETTINGS
+            "display" -> Settings.ACTION_DISPLAY_SETTINGS
+            "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            "sound" -> Settings.ACTION_SOUND_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        })
+        is Command.Dial -> Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", command.number, null))
+        is Command.Message -> Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", command.number, null))
+            .putExtra("sms_body", command.body)
+        is Command.Search -> Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search")
+            .buildUpon().appendQueryParameter("q", command.text).build())
+        is Command.Maps -> Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(command.query)))
+        is Command.Event -> Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+            .putExtra(CalendarContract.Events.TITLE, command.title)
+        is Command.Timer -> Intent(AlarmClock.ACTION_SET_TIMER)
+            .putExtra(AlarmClock.EXTRA_LENGTH, command.seconds)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+        is Command.Alarm -> Intent(AlarmClock.ACTION_SET_ALARM)
+            .putExtra(AlarmClock.EXTRA_HOUR, command.hour)
+            .putExtra(AlarmClock.EXTRA_MINUTES, command.minute)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+        is Command.Open -> launch(command.app)
+    }
+
+    private fun launch(app: String): Intent? {
+        if (app.equals("camera", true)) return Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+        if (app.equals("calendar", true)) return Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)
+        if (app.equals("calculator", true)) return Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR)
+        val pm = context.packageManager
+        val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        val target = pm.queryIntentActivities(query, 0)
+            .filter { it.activityInfo.exported && it.activityInfo.packageName != context.packageName }
+            .filter { it.loadLabel(pm).toString().equals(app, ignoreCase = true) }
+            .distinctBy { it.activityInfo.packageName }
+            .singleOrNull() ?: return null
+        return pm.getLaunchIntentForPackage(target.activityInfo.packageName)
+    }
+}
