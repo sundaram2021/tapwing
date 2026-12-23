@@ -1,0 +1,20 @@
+docs/testing.md
+  s_4119454e37e157::t_fe570026bcdd61 25-36
+  s_4119454e37e157::t_94680328970248 14-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "68cd0ead8f1e22c70cfea0ef93de1a986716ab31",
+  "prompts": {},
+  "sessions": {
+    "s_4119454e37e157": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2bb-752d-7740-b39e-a2d064e434c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
