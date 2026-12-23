@@ -1,0 +1,52 @@
+README.md
+  s_4119454e37e157::t_90dad7ec8a1f31 1-4,6-33,36-44,47-63
+  s_4119454e37e157::t_7157ecf3585e2d 5,34-35,45-46
+app/src/main/java/io/github/sundaram2021/tapwing/core/Command.kt
+  s_4119454e37e157::t_0b675b8425de19 35-38,59-60
+app/src/main/java/io/github/sundaram2021/tapwing/cloud/ChatPlan.kt
+  s_4119454e37e157::t_475fb8804d9949 45-48
+app/src/main/java/io/github/sundaram2021/tapwing/MainActivity.kt
+  s_4119454e37e157::t_0a8bb895beb62d 13-14,31-36,89-98,103-109,247,286-288,328-331,342-343,347,380,402,404-407,491
+  s_4119454e37e157::t_9367be61337925 73,75,77,389-397,447-448
+  s_4119454e37e157::t_3a6f116f104387 136-140,142,144-157,159
+app/src/main/java/io/github/sundaram2021/tapwing/auth/Vault.kt
+  s_4119454e37e157::t_eca7f48f4a1bd7 17-19
+app/src/main/java/io/github/sundaram2021/tapwing/Home.kt
+  s_4119454e37e157::t_0c09ed8371a211 96,191-196,232
+  s_4119454e37e157::t_9ffba6063a0318 84,238
+app/src/androidTest/java/io/github/sundaram2021/tapwing/DeviceChecks.kt
+  s_4119454e37e157::t_43dd1866da5dee 14,16-17,85-99
+  s_4119454e37e157::t_938f4637ad829d 48,51-54
+  s_4119454e37e157::t_0f161ec825d039 1-13,15,18-47,49-50,55-84,100-127
+app/src/test/java/io/github/sundaram2021/tapwing/CommandTest.kt
+  s_4119454e37e157::t_df68f628cbabfa 27-32
+app/build.gradle.kts
+  s_4119454e37e157::t_079ab1854b2058 16
+docs/testing.md
+  s_4119454e37e157::t_5c08ecd20f3333 12
+  s_4119454e37e157::t_90dad7ec8a1f31 1-11,13-35
+app/src/test/java/io/github/sundaram2021/tapwing/SlowLinkTest.kt
+  s_4119454e37e157::t_c39fcc13595500 1-54
+app/src/main/java/io/github/sundaram2021/tapwing/ScreenPreview.kt
+  s_4119454e37e157::t_981a6eff7346c4 1-39
+app/src/main/java/io/github/sundaram2021/tapwing/core/Guide.kt
+  s_4119454e37e157::t_a5705ff6771386 1-15
+app/src/test/java/io/github/sundaram2021/tapwing/GuideTest.kt
+  s_4119454e37e157::t_78189962a7967e 1-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8a0af5d15cf224d02d5cddecc7e013a4f2693398",
+  "prompts": {},
+  "sessions": {
+    "s_4119454e37e157": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2bb-752d-7740-b39e-a2d064e434c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
