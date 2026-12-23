@@ -23,6 +23,23 @@ For comparison, use the same hardware, renderer, Android image and network profi
 
 The device harness now also checks that the result panel is absent at launch. A debug-only editor sends a command-like text selection, opens the offline cleanup dialog and verifies that the corrected text returns only after confirmation. The editor is excluded from release builds.
 
+## 0.2.0 launch comparison
+
+Both optimized APKs ran on the same Android 14 x86_64 test emulator with two CPU cores, 2 GiB configured RAM, 192 MiB heap limit, 720 × 1,480 display and host graphics. Gradle was stopped. The previous preview was tested first in each pair. All times below are cold launches reported by Android in milliseconds.
+
+| Profile | Version | Samples in order | Median | Guest 1-minute load before → after | Total PSS after series |
+| --- | --- | --- | ---: | --- | ---: |
+| UMTS configured, system under load | 0.1.0 | 4,808 / 5,991 / 4,613 / 6,450 / 4,802 | 4,808 | 17.55 → 25.77 | 20,413 kB |
+| UMTS configured, system under load | 0.2.0 | 5,369 / 15,164 / 9,461 / 18,655 / 9,443 | 9,461 | 27.42 → 29.81 | 19,552 kB |
+| Airplane mode, Bluetooth off | 0.1.0 | 2,590 / 2,169 / 2,786 | 2,590 | 10.35 → 9.34 | 19,500 kB |
+| Airplane mode, Bluetooth off | 0.2.0 | 1,830 / 2,047 / 1,863 | 1,863 | 10.70 → 9.41 | 19,570 kB |
+
+The first pair encountered an Android Bluetooth service error, unresponsive phone services and a System UI dialog. The newer build was slower in that run. The repeat used a fresh install for each APK after enabling airplane mode and switching off Bluetooth on the isolated emulator. The median dropped 727 ms (28%) in the repeat. The 0.2.0 fully drawn times in that run were 1,830 / 2,230 / 1,907 ms. The sample is small and the order fixed. Do not infer a network effect, a general device speedup or cloud latency from these numbers. The historical run below used software graphics and is separate.
+
+The 277,178-byte APK passed signature verification and installation. Its timer preview worked after the system dialog was dismissed. The Android Quick Settings tile opened Tapwing from the launcher. The 25 JVM tests include simulated recognition and speech completion, stale callbacks, spoken timer correction, silence, cancellation and text transformations. Live microphone, speaker, provider and physical low-end phone latency remain unverified.
+
+On API 34 the offline device harness passed. The debug-only editor selected `open   Camera`, previewed `open Camera` and received the corrected string after a separate confirmation. The check also verified the deferred result panel, timer and alarm reviews, edit cancellation, encrypted test-record removal and a 19,837-byte JPEG. The warmed parser sample measured 0.178 ms median and 0.611 ms p95 over 1,000 iterations.
+
 ## Emulator results for 0.1.0
 
 These are local checks on an Android 14 x86_64 emulator with two virtual cores, 2,021,528 kB of RAM reported by Linux, and a 192 MiB app heap limit. Both runs used the debug build. The emulator raised its requested 1,536 MiB RAM allocation to 2,048 MiB. The test forces the low-memory encoding budget separately.

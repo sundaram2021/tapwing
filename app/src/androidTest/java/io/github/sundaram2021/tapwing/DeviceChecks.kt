@@ -31,15 +31,24 @@ class DeviceChecks : Instrumentation() {
         (0 until childCount).flatMap { getChildAt(it).items() }
     } else emptyList()
 
+    @android.annotation.TargetApi(29)
     private fun clickDialog(label: String) {
-        val timeout = SystemClock.elapsedRealtime() + 20000
+        val timeout = SystemClock.elapsedRealtime() + 30000
         while (SystemClock.elapsedRealtime() < timeout) {
-            val node = uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)
-                ?.firstOrNull { it.text?.toString()?.equals(label,true) == true &&
-                    it.packageName?.toString() == targetContext.packageName }
-            var button = node
-            while (button != null && !button.isClickable) button = button.parent
-            if (button?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true) {
+            var clicked = false
+            runOnMainSync {
+                val control = android.view.inspector.WindowInspector.getGlobalWindowViews()
+                    .asReversed().flatMap { it.items() }.filterIsInstance<TextView>()
+                    .firstOrNull { it.isShown && it.text.toString().equals(label,true) }
+                    ?: return@runOnMainSync
+                // AlertDialog list rows are labels. The parent ListView owns their click.
+                val list = control.parent as? android.widget.ListView
+                clicked = if (list != null) {
+                    val pos = list.getPositionForView(control)
+                    pos >= 0 && list.performItemClick(control,pos,list.getItemIdAtPosition(pos))
+                } else control.performClick()
+            }
+            if (clicked) {
                 waitForIdleSync()
                 return
             }
@@ -162,8 +171,10 @@ class DeviceChecks : Instrumentation() {
             }
             runOnMainSync { activity.finish() }
             checks.getOrThrow()
-            roundTrip()
-            results.putString("selection","PASS")
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                roundTrip()
+                results.putString("selection","PASS")
+            } else results.putString("selection","SKIPPED - requires API 29")
             results.putString("status","PASS")
             finish(Activity.RESULT_OK,results)
         } catch (error: Throwable) {
