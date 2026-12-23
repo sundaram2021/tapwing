@@ -1,0 +1,103 @@
+app/src/test/java/io/github/sundaram2021/tapwing/StreamTest.kt
+  s_4119454e37e157::t_a7ed87cb74f5b2 1-31
+app/src/main/java/io/github/sundaram2021/tapwing/capture/ScreenService.kt
+  s_4119454e37e157::t_b4f1a3e1392bc1 1-171
+app/src/main/res/values/theme.xml
+  s_4119454e37e157::t_cda1a919412125 1-12
+app/src/test/java/io/github/sundaram2021/tapwing/IdentityTest.kt
+  s_4119454e37e157::t_0f247853b1196a 1-40
+app/src/main/res/drawable/ic_app.xml
+  s_4119454e37e157::t_cda1a919412125 1-5
+app/src/main/res/drawable/ic_close.xml
+  s_4119454e37e157::t_147a0443ce1e4b 1-3
+app/src/main/java/io/github/sundaram2021/tapwing/MainActivity.kt
+  s_4119454e37e157::t_d72b12f9ec421f 444
+  s_4119454e37e157::t_380842273e276e 100-219
+  s_4119454e37e157::t_49999dd7c02170 1-99,220-443
+.gitattributes
+  s_4119454e37e157::t_cda1a919412125 1-5
+app/src/test/java/io/github/sundaram2021/tapwing/CommandTest.kt
+  s_4119454e37e157::t_a7ed87cb74f5b2 1-21,23-76
+  s_4119454e37e157::t_4354e3c05c39d0 22
+gradlew.bat
+  s_4119454e37e157::t_f01aedc41da1cc 1-94
+gradle.properties
+  s_4119454e37e157::t_cda1a919412125 1-6
+gradlew
+  s_4119454e37e157::t_f01aedc41da1cc 1-252
+gradle/wrapper/gradle-wrapper.properties
+  s_4119454e37e157::t_f01aedc41da1cc 1-8
+app/src/main/res/drawable/ic_settings.xml
+  s_4119454e37e157::t_147a0443ce1e4b 1-3
+app/src/main/java/io/github/sundaram2021/tapwing/auth/Identity.kt
+  s_4119454e37e157::t_e1c23e32df0cbc 1-42
+app/src/main/res/drawable/ic_mic.xml
+  s_4119454e37e157::t_147a0443ce1e4b 1-3
+app/src/main/java/io/github/sundaram2021/tapwing/auth/ChatLogin.kt
+  s_4119454e37e157::t_617680c791ad67 91
+  s_4119454e37e157::t_cdeca3ca413aa7 1-90,92-127
+app/build.gradle.kts
+  s_4119454e37e157::t_cda1a919412125 1-36
+app/src/main/res/drawable/ic_timer.xml
+  s_4119454e37e157::t_147a0443ce1e4b 1-3
+app/src/main/res/drawable/ic_apps.xml
+  s_4119454e37e157::t_147a0443ce1e4b 1-3
+app/src/main/res/drawable/ic_photo.xml
+  s_4119454e37e157::t_147a0443ce1e4b 1-3
+app/src/main/res/drawable/ic_read.xml
+  s_4119454e37e157::t_147a0443ce1e4b 1-3
+settings.gradle.kts
+  s_4119454e37e157::t_cda1a919412125 1-16
+app/src/main/java/io/github/sundaram2021/tapwing/core/Command.kt
+  s_4119454e37e157::t_d41fa19c0ba365 1-80
+app/src/main/res/drawable/ic_send.xml
+  s_4119454e37e157::t_147a0443ce1e4b 1-3
+app/src/main/res/drawable/ic_map.xml
+  s_4119454e37e157::t_147a0443ce1e4b 1-3
+app/src/main/java/io/github/sundaram2021/tapwing/auth/Vault.kt
+  s_4119454e37e157::t_e1c23e32df0cbc 1-71
+app/src/main/java/io/github/sundaram2021/tapwing/cloud/ChatPlan.kt
+  s_4119454e37e157::t_b9df10fb9daf69 1-79
+app/src/main/res/drawable/ic_share.xml
+  s_4119454e37e157::t_147a0443ce1e4b 1-3
+build.gradle.kts
+  s_4119454e37e157::t_cda1a919412125 1-4
+app/src/main/java/io/github/sundaram2021/tapwing/AndroidActions.kt
+  s_4119454e37e157::t_d41fa19c0ba365 1-56
+app/src/main/res/drawable/ic_wifi.xml
+  s_4119454e37e157::t_147a0443ce1e4b 1-3
+.gitignore
+  s_4119454e37e157::t_7ea4a5ec257f85 1-18
+app/src/main/java/io/github/sundaram2021/tapwing/Voice.kt
+  s_4119454e37e157::t_4c6f2571769e6d 1-98
+app/src/main/java/io/github/sundaram2021/tapwing/Home.kt
+  s_4119454e37e157::t_12f344a4453114 1-281
+app/src/main/java/io/github/sundaram2021/tapwing/cloud/Transport.kt
+  s_4119454e37e157::t_e1c23e32df0cbc 1-58
+app/src/main/java/io/github/sundaram2021/tapwing/capture/Frames.kt
+  s_4119454e37e157::t_b9df10fb9daf69 1-65
+app/src/main/res/drawable/ic_more.xml
+  s_4119454e37e157::t_147a0443ce1e4b 1-3
+app/src/main/AndroidManifest.xml
+  s_4119454e37e157::t_cda1a919412125 1-39
+app/src/main/res/drawable/ic_stop.xml
+  s_4119454e37e157::t_147a0443ce1e4b 1-3
+app/src/main/java/io/github/sundaram2021/tapwing/core/Policy.kt
+  s_4119454e37e157::t_d41fa19c0ba365 1-31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "49f012a7ccdb1384c4ecaadb003093e0550e7481",
+  "prompts": {},
+  "sessions": {
+    "s_4119454e37e157": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a2bb-752d-7740-b39e-a2d064e434c0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
