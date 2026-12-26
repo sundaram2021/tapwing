@@ -984,6 +984,7 @@ open class MainActivity : Activity() {
     }
 
     private fun dispatch(intent: Intent?, remaining: List<Step>, previous: String) {
+        ui.status()
         if (intent == null) {
             ui.show("No unique match. Use the exact app name shown on your home screen.")
             return
@@ -997,7 +998,6 @@ open class MainActivity : Activity() {
             ui.entry.text.clear()
             val result = previous.takeIf { it.isNotEmpty() }?.plus("\n").orEmpty() +
                 "Opened in Android. Check the destination app to confirm any changes."
-            ui.status()
             ui.show(result)
             if (remaining.isNotEmpty()) {
                 afterHandoff = remaining
