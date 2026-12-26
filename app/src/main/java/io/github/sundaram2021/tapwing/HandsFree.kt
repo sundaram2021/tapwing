@@ -123,7 +123,8 @@ class HandsFree(
         speak(message)
     }
 
-    private fun speak(message: String) {
+    private suspend fun speak(message: String) {
+        while (pendingSpeech) delay(25)
         if (!allowed()) return end(false, "Access ended")
         status(message)
         handler.postDelayed(readTimeout, 15000)
