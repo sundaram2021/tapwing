@@ -76,26 +76,101 @@ limit instead of proposing a partial plan. If missing details, ask. Otherwise gi
 
         private fun inconsistent(): Nothing = throw ConnectionIssue("Inconsistent reply. No action taken.")
 
-        private fun checkOutput(response: JSONObject, expected: String) {
-            val items = response.optJSONArray("output") ?: inconsistent()
-            var found = false
-            for (index in 0 until items.length()) {
-                val item = items.optJSONObject(index) ?: inconsistent()
-                if (item.optString("type") == "reasoning") continue
-                if (found || item.optString("type") != "message" || item.optString("role") != "assistant" ||
-                    item.optString("status") != "completed") inconsistent()
+        private fun checkStatus(value: JSONObject) {
+            if ((value.has("status") && value.optString("status") != "completed") ||
+                !value.isNull("error") || !value.isNull("incomplete_details")) inconsistent()
+        }
+
+        /** Deltas are previews. Only one completed assistant message can authorize keys. */
+        private class CalculatorReply {
+            private var messageId: String? = null
+            private var outputIndex: Int? = null
+            private var added = false
+            private var finalized: String? = null
+            private var doneText: String? = null
+
+            private fun identify(id: String?, index: Int?) {
+                if (id != null) {
+                    if (id.isBlank() || messageId != null && messageId != id) inconsistent()
+                    messageId = id
+                }
+                if (index != null) {
+                    if (index < 0 || outputIndex != null && outputIndex != index) inconsistent()
+                    outputIndex = index
+                }
+            }
+
+            private fun message(item: JSONObject, index: Int?, complete: Boolean): String? {
+                if (item.optString("type") == "reasoning") {
+                    if (complete) checkStatus(item)
+                    return null
+                }
+                if (item.optString("type") != "message" || item.optString("role") != "assistant") inconsistent()
+                identify(if (item.has("id")) item.optString("id") else null, index)
+                if (!complete) return null
+                checkStatus(item)
                 val parts = item.optJSONArray("content") ?: inconsistent()
                 val part = parts.optJSONObject(0) ?: inconsistent()
-                if (parts.length() != 1 || part.optString("type") != "output_text" ||
-                    part.opt("text") != expected) inconsistent()
-                found = true
+                if (parts.length() != 1 || part.optString("type") != "output_text") inconsistent()
+                return part.opt("text") as? String ?: inconsistent()
             }
-            if (!found) inconsistent()
+
+            fun observe(event: JSONObject) {
+                if (event.optString("status") in setOf("failed", "cancelled", "incomplete") ||
+                    !event.isNull("error")) inconsistent()
+                val index = if (event.has("output_index")) event.optInt("output_index", -1) else null
+                when (event.optString("type")) {
+                    "response.output_item.added", "response.output_item.done" -> {
+                        val item = event.optJSONObject("item") ?: inconsistent()
+                        val complete = event.optString("type") == "response.output_item.done"
+                        val value = message(item, index, complete)
+                        if (item.optString("type") == "reasoning") return
+                        if (finalized != null || !complete && added) inconsistent()
+                        if (complete) finalized = value else added = true
+                    }
+                    "response.output_text.delta", "response.output_text.done", "response.content_part.done" -> {
+                        identify(if (event.has("item_id")) event.optString("item_id") else null, index)
+                        if (finalized != null || event.optInt("content_index", 0) != 0) inconsistent()
+                        when (event.optString("type")) {
+                            "response.output_text.delta" -> if (doneText != null) inconsistent()
+                            "response.output_text.done" -> doneText = event.opt("text") as? String ?: inconsistent()
+                            else -> {
+                                val part = event.optJSONObject("part") ?: inconsistent()
+                                if (part.optString("type") != "output_text") inconsistent()
+                                val value = part.opt("text") as? String ?: inconsistent()
+                                if (doneText != null && value != doneText) inconsistent()
+                                doneText = value
+                            }
+                        }
+                    }
+                }
+            }
+
+            fun finish(response: JSONObject, streamed: String): String {
+                var answer = finalized
+                if (response.has("output")) {
+                    val items = response.optJSONArray("output") ?: inconsistent()
+                    var output: String? = null
+                    for (index in 0 until items.length()) {
+                        val item = items.optJSONObject(index) ?: inconsistent()
+                        val value = message(item, index, true) ?: continue
+                        if (output != null) inconsistent()
+                        output = value
+                    }
+                    if (output == null || answer != null && answer != output) inconsistent()
+                    answer = output
+                }
+                if (answer.isNullOrBlank() || answer.length > 10000 ||
+                    streamed.isNotEmpty() && answer != streamed || doneText != null && doneText != answer ||
+                    response.has("output_text") && response.opt("output_text") != answer) inconsistent()
+                return answer
+            }
         }
 
         fun events(source: BufferedSource, calculator: Boolean = false, partial: (String) -> Unit): String {
             val text = StringBuilder()
             var last: Long? = null
+            var reply: CalculatorReply? = CalculatorReply()
             var partStart = 0
             var textDone = false
             while (!source.exhausted()) {
@@ -112,6 +187,14 @@ limit instead of proposing a partial plan. If missing details, ask. Otherwise gi
                 } catch (_: JSONException) {
                     break
                 }
+                // A normal chat can have several messages. It must never be mistaken
+                // for a single Calculator reply, even if its text has that prefix.
+                try {
+                    reply?.observe(event)
+                } catch (invalid: ConnectionIssue) {
+                    if (calculator) throw invalid
+                    reply = null
+                }
                 when (event.optString("type")) {
                     "response.refusal.delta", "response.refusal.done" -> throw ConnectionIssue("ChatGPT declined this request.")
                     "response.output_text.delta" -> {
@@ -125,25 +208,22 @@ limit instead of proposing a partial plan. If missing details, ask. Otherwise gi
                         }
                     }
                     "response.output_text.done" -> {
-                        if (calculator && textDone || event.opt("text") != text.substring(partStart)) inconsistent()
+                        if (calculator && textDone || (!calculator || text.isNotEmpty()) &&
+                            event.opt("text") != text.substring(partStart)) inconsistent()
                         partStart = text.length
                         textDone = true
                     }
                     "response.completed" -> {
                         val response = event.optJSONObject("response")
                         val actual = text.toString()
-                        if (event.has("status") && event.optString("status") != "completed") inconsistent()
-                        if (response != null && (response.optString("status") != "completed" ||
-                                !response.isNull("error") || !response.isNull("incomplete_details"))) inconsistent()
+                        checkStatus(event)
+                        if (response != null) checkStatus(response)
                         if (calculator || actual.startsWith("CALCULATE ")) {
-                            if (!textDone || response == null) inconsistent()
-                            if (response.has("output_text") && response.opt("output_text") != actual) inconsistent()
-                            checkOutput(response, actual)
-                            return actual
+                            return reply?.finish(response ?: inconsistent(), actual) ?: inconsistent()
                         }
                         return actual.trim().ifBlank { throw ConnectionIssue("No text reply. Try a different model.") }
                     }
-                    "response.failed", "response.incomplete", "error" ->
+                    "response.failed", "response.incomplete", "response.cancelled", "response.error", "error" ->
                         throw ConnectionIssue("The request was not completed. Try a different model or shorter input.")
                 }
             }

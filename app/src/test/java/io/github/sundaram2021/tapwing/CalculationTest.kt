@@ -41,11 +41,35 @@ data: {"type":"response.completed","response":{"status":"completed","output":[{"
             data.replace(lines[1], lines[1].replace("18*7", "18+7")),
             data.replace(lines[2], lines[2].replace("18*7", "18+7")),
             data.replaceFirst("\"status\":\"completed\"", "\"status\":\"failed\""),
-            data.replace(lines[1], ""),
+
             data.replace(lines[2], """data: {"type":"response.completed"}""")
         )) assertThrows(ConnectionIssue::class.java) { read(bad) }
         assertThrows(ConnectionIssue::class.java) {
             ChatPlan.events(Buffer().writeUtf8(data.replace("output_text", "refusal"))) {}
+        }
+    }
+
+    @Test fun sparseCompletionNeedsOneConsistentFinalAssistantMessage() {
+        fun event(type: String, fields: String) = """data: {"type":"response.$type",$fields}""" + "\n"
+        val item = """{"id":"msg1","type":"message","role":"assistant","content":[{"type":"output_text","text":"CALCULATE 18*7"}]}"""
+        val added = event("output_item.added", """"item":{"id":"msg1","type":"message","role":"assistant","content":[]}""")
+        val delta = event("output_text.delta", """"item_id":"msg1","delta":"CALCULATE 18*7"""")
+        val done = event("output_item.done", """"item":$item""")
+        val sparse = event("completed", """"response":{"id":"resp1"}""")
+        val full = event("completed", """"response":{"output":[$item]}""")
+        fun read(stream: String) = ChatPlan.events(Buffer().writeUtf8(stream), calculator = true) {}
+        for (valid in listOf(added + delta + done + sparse, done + sparse, delta + full, delta + done + full)) {
+            assertTrue(task.authorized(read(valid)))
+        }
+        for (bad in listOf(delta + sparse, added + delta + sparse, delta + done,
+            delta + done + done + sparse, delta + done.replace("msg1", "msg2") + sparse,
+            delta + done.replace("18*7", "18+7") + sparse, done + full.replace("18*7", "18+7"),
+            done + full.replace("msg1", "msg2"), done + full.replace(item, "$item,$item"),
+            done.replace("assistant", "user") + sparse, done.replace("output_text", "refusal") + sparse,
+            done + event("completed", """"response":{"status":"failed"}"""),
+            done + event("completed", """"response":{"output":[]}"""),
+            done + event("failed", """"response":{}""") + sparse)) {
+            assertThrows(ConnectionIssue::class.java) { read(bad) }
         }
     }
 
