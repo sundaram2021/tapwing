@@ -72,8 +72,10 @@ class CalculatorAccess : AccessibilityService() {
             val window = root()
             check(!acquired || window != null)
             if (window == null) return null
+            // Startup can briefly expose a splash window without a Calculator display.
+            val display = snapshot(window) ?: return null
             acquired = true
-            return snapshot(window)
+            return display
         }
 
         override fun press(expected: Display, key: Char): Boolean {
