@@ -33,6 +33,7 @@ class PosterTest {
     }
 
     @Test fun rejectsAmbiguityInvalidDatesAndClockTransitions() {
+        assertEquals("", Poster.fromSelection("Feb 29 at 9 AM","",LocalDate.of(2028,3,1)).details)
         for (stamp in listOf("2027-03-14 02:30","2027-11-07 01:30","2027-02-29 08:00","2027-01-02 24:00","", "5am")) {
             assertNull(stamp,Poster("Walk",stamp).start(zone))
         }

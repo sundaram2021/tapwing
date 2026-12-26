@@ -54,7 +54,7 @@ data class Poster(val title: String, val details: String = "", val location: Str
                     val hour = parts[4].toInt().also { require(it in 1..12) } % 12 +
                         if (parts[6].equals("pm",true)) 12 else 0
                     var date = LocalDate.of(parts[3].toIntOrNull() ?: today.year, month, day)
-                    if (parts[3].isEmpty() && date < today) date = date.plusYears(1)
+                    if (parts[3].isEmpty() && date < today) date = LocalDate.of(today.year + 1, month, day)
                     date.atTime(hour, parts[5].ifEmpty { "0" }.toInt()).format(format)
                 }.getOrNull()
                 else -> null
