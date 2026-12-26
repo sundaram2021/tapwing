@@ -146,9 +146,11 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
         }
         val failures = mapOf("expired" to Recovery.INVALID_GRANT, "rejected" to Recovery.CHANGE_MODEL,
             "usage" to Recovery.USAGE_LIMIT, "temporary" to Recovery.RETRY_LATER)
-        for (control in listOf("none", "Pause", "Stop", "unfinished", "replacement"))
+        for (control in listOf("none", "Pause", "Stop", "unfinished", "replacement", "queued", "shutdown"))
             for (mode in listOf("local", "missing") + failures.keys) {
             if (mode == "local" && control != "none") continue
+            if (control == "queued" && mode !in failures) continue
+            if (control == "shutdown" && mode != "expired") continue
             if (control in listOf("unfinished", "replacement") && mode != "missing") continue
             prefs.edit().putBoolean("cloud", mode != "local").apply()
             val input = ControlledSpeech()
@@ -166,6 +168,7 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 }, input, output,
                     validate = { _, _ ->
                         calls++
+                        if (control == "queued" || control == "shutdown") input.failed(Voice.SILENCE)
                         throw when (mode) {
                             "rejected" -> ConnectionIssue("Change ChatGPT model", recovery = Recovery.CHANGE_MODEL)
                             "usage" -> ConnectionIssue("ChatGPT usage", recovery = Recovery.USAGE_LIMIT)
@@ -180,6 +183,10 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
             }
             try {
                 val reply = checkNotNull(output.spoken.poll(3, TimeUnit.SECONDS))
+                if (control == "queued") {
+                    SystemClock.sleep(400)
+                    runOnMainSync { check(input.starts == 2 && endings.isEmpty() && !input.stopped) }
+                }
                 runOnMainSync {
                     if (control == "Pause") input.final("Pause")
                     if (control in listOf("Stop", "unfinished", "replacement")) input.onSpeech()
@@ -193,6 +200,10 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                     runOnMainSync { input.final(if (control == "Stop") "Stop" else "18 times 8") }
                 }
                 if (mode != "local") check(endings.poll(2, TimeUnit.SECONDS) == (control != "Stop"))
+                if (control == "shutdown") {
+                    runOnMainSync { input.failed(Voice.SILENCE) }
+                    SystemClock.sleep(400)
+                }
                 if (control == "Stop" || control == "unfinished") SystemClock.sleep(200)
                 runOnMainSync {
                     if (mode != "local") {

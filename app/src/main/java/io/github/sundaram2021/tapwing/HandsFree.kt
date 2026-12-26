@@ -144,7 +144,14 @@ class HandsFree(
         arm()
     }
 
+    private fun scheduleArm(delayMs: Long) {
+        if (!scope.isActive || recoveryMessage != null) return
+        handler.removeCallbacks(listen)
+        handler.postDelayed(listen, delayMs)
+    }
+
     private fun arm() {
+        if (!scope.isActive || recoveryMessage != null) return
         if (!allowed()) return end(true, "Access ended")
         ready = false
         handler.postDelayed(timeout, 6000)
@@ -173,7 +180,7 @@ class HandsFree(
                 }
                 action?.start()
             }
-            handler.postDelayed(listen, 100)
+            scheduleArm(100)
         }, { reason ->
             if (!scope.isActive || finishRecovery()) return@listen
             pendingSpeech = false
@@ -181,7 +188,7 @@ class HandsFree(
             handler.removeCallbacks(timeout)
             if (reason == Voice.SILENCE) failures = 0 else failures++
             if (reason == Voice.LANGUAGE || reason == Voice.UNAVAILABLE || reason == Voice.PERMISSION || failures >= 3) end(reason == Voice.PERMISSION, reason)
-            else handler.postDelayed(listen, 250L * (failures + 1))
+            else scheduleArm(250L * (failures + 1))
         })
     }
 
@@ -253,6 +260,8 @@ class HandsFree(
         action = null
         // Pause or Stop may cancel playback without a completion callback.
         recoveryMessage = issue.hint
+        // Cancel queued turns, not the recognizer that may still be resolving Stop.
+        handler.removeCallbacks(listen)
         recover(issue)
         if (!scope.isActive) return
         status(issue.hint)
