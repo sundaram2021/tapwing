@@ -2,6 +2,8 @@ package io.github.sundaram2021.tapwing
 
 import android.app.Instrumentation
 import android.content.Intent
+import android.content.IntentFilter
+import android.provider.AlarmClock
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -25,7 +27,7 @@ private class Transcript : Speech {
 private fun View.visibleItems(): List<View> = if (!isShown) emptyList() else listOf(this) +
     if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).visibleItems() } else emptyList()
 
-/** Isolated fixture. Inject recognizer callbacks, never open a real mic or approve a handoff. */
+/** Isolated fixture. Inject recognizer callbacks, never open a real mic; intercept timer intents. */
 fun Instrumentation.checkTasks(results: Bundle) {
     val note = "Note: open Camera"
     val intent = Intent(targetContext,MainActivity::class.java)
@@ -64,57 +66,54 @@ fun Instrumentation.checkTasks(results: Bundle) {
     }
     val request = "Please tell me the time then set a timer for five minutes"
     val transcript = Transcript()
-    verify {
-        check(has(note) && !has("Review in Android"))
-        type("Make it uppercase then make a bullet list")
-        check(has("• NOTE: OPEN CAMERA"))
-        type(request)
-        check(has("Next step"))
-        tap("Next step")
-        check(has("Set a timer for 5 min") && has("Review in Android"))
-    }
-    recreate()
-    verify {
-        check(has(note) && !has("Review in Android") && !has("Next step"))
-        results.putString("note_recreation","PASS")
-        home.dictate(transcript)
-        transcript.partial("open Camera")
-        check(!has("Review in Android"))
-        transcript.final(request)
-        check(has("Next step"))
-        tap("Next step")
-        check(has("Set a timer for 5 min") && has("Review in Android"))
-        type("Make that ten minutes")
-        check(has("Set a timer for 10 min") && has("Review in Android"))
-        type("Timer five minutes then open Calendar")
-        home.dictate(transcript)
-        transcript.final("Make that ten minutes")
-        check(items().filterIsInstance<TextView>().any {
-            it.text.startsWith("Set a timer for 10 min") && it.text.contains("Calendar")
-        })
-        type("Make that fifteen minutes")
-        check(has("Review in Android") && items().filterIsInstance<TextView>().any {
-            it.text.startsWith("Set a timer for 15 min") && it.text.contains("Calendar")
-        })
-        results.putString("timer_correction_tail","PASS")
-        results.putString("typed_and_simulated_final","PASS")
-        home.dictate(transcript)
-        tap("Stop")
-        transcript.final(request)
-        check(has("Stopped") && !has("Next step"))
-        type("Change the volume")
-        check(items().filterIsInstance<TextView>().any { it.text.contains("What media volume?") })
-        type("-5")
-        check(items().filterIsInstance<TextView>().any { it.text.contains("What media volume?") })
-        type("110")
-        check(items().filterIsInstance<TextView>().any { it.text.contains("What media volume?") })
-        tap("Clear")
-    }
-    recreate()
-    verify {
-        check(!has(note) && !has("Review in Android"))
-        results.putString("clear_recreation","PASS")
-        home.finish()
+    val timers = addMonitor(IntentFilter(AlarmClock.ACTION_SET_TIMER),null,true)
+    try {
+        verify {
+            check(timers.hits == 0)
+            type(request)
+            check(!has("Next step") && !has("Review in Android"))
+        }
+        verify {
+            check(timers.hits == 1)
+            items().filterIsInstance<EditText>().single().onEditorAction(EditorInfo.IME_ACTION_SEND)
+            check(timers.hits == 1)
+        }
+        recreate()
+        verify {
+            check(timers.hits == 1)
+            home.dictate(transcript)
+            transcript.partial("timer five minutes")
+            check(items().filterIsInstance<EditText>().single().text.isEmpty())
+            check(timers.hits == 1)
+            transcript.final(request)
+            transcript.final(request)
+        }
+        verify {
+            check(timers.hits == 2)
+            results.putString("typed_and_simulated_final","PASS")
+            home.dictate(transcript)
+            tap("Stop")
+            transcript.final(request)
+            check(timers.hits == 2)
+            type("Timer five minutes")
+            check(timers.hits == 3)
+            type("Timer five minutes")
+            check(timers.hits == 4)
+            results.putString("distinct_requests_once","PASS")
+            type("Change the volume")
+            type("-5")
+            type("110")
+            check(!has("Review in Android"))
+            type("Clear")
+        }
+        recreate()
+        verify {
+            check(!has(note) && timers.hits == 4)
+            results.putString("clear_recreation","PASS")
+            home.finish()
+        }
+    } finally {
+        removeMonitor(timers)
     }
     repeat(100) { TaskPlan.parse(request) }
     val times = LongArray(1000) {

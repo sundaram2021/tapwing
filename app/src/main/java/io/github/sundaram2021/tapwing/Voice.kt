@@ -16,9 +16,13 @@ import java.util.Locale
 
 /** Each turn requires the platform's on-device speech recognizer. */
 class Voice(private val context: Context) : Speech {
+    companion object {
+        const val SILENCE = "No speech detected. Try again or type."
+    }
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var generation = 0L
+    var onReady: () -> Unit = {}
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
@@ -43,18 +47,20 @@ class Voice(private val context: Context) : Speech {
                     if (generation != ticket) return
                     stop()
                     val value = result(results)
-                    if (value.isBlank()) failed("No speech detected. Try again or type.") else final(value)
+                    if (value.isBlank()) failed(SILENCE) else final(value)
                 }
                 override fun onError(error: Int) {
                     if (generation != ticket) return
                     stop()
                     failed(when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                            "I didn’t catch that. Tap the mic and try again."
+                            SILENCE
                         else -> unavailable
                     })
                 }
-                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onReadyForSpeech(params: Bundle?) {
+                    if (generation == ticket) onReady()
+                }
                 override fun onBeginningOfSpeech() {}
                 override fun onEndOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
@@ -120,8 +126,8 @@ class Voice(private val context: Context) : Speech {
     }
 
     override fun stop() {
-        tts?.setOnUtteranceProgressListener(null)
         ++generation
+        tts?.setOnUtteranceProgressListener(null)
         recognizer?.cancel()
         recognizer?.destroy()
         recognizer = null

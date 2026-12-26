@@ -38,7 +38,10 @@ class DeviceChecks : Instrumentation() {
         if (activity is PosterActivity) resumedEditors.offer(activity)
     }
 
+    private var barOnly = false
+
     override fun onCreate(arguments: Bundle?) {
+        barOnly = arguments?.getString("barOnly") == "true"
         super.onCreate(arguments)
         argumentsForPreview = arguments?.getString("preview") == "true"
         calendarFixture = arguments?.getString("calendarFixture")
@@ -261,6 +264,13 @@ class DeviceChecks : Instrumentation() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             val activity = startActivitySync(intent)
             waitForIdleSync()
+            if (barOnly) {
+                runOnMainSync { checkPanel(activity) }
+                checkInlineGuide(activity)
+                results.putString("bar", "PASS")
+                finish(Activity.RESULT_OK, results)
+                return
+            }
             val root = activity.window.decorView
             val checks = runCatching {
                 val failures = mutableListOf<String>()
@@ -279,28 +289,9 @@ class DeviceChecks : Instrumentation() {
                         check(root.items().none { it is ScreenPreview })
                         check(root.items().filterIsInstance<TextView>().none { it.text.toString() == "Current task" })
                         val editor = root.items().filterIsInstance<EditText>().single()
-                        find("Try “timer 5 minutes” on device").performClick()
-                        check(find("Set a timer for 5 min").isShown)
-                        val approval = find("Review in Android")
-                        check(approval.isShown && find("Review").isShown)
-                        editor.setText("timer 10 minutes")
-                        check(!approval.isShown && root.items().filterIsInstance<TextView>().none { it.isShown && it.text == "Review" })
+                        editor.setText("Tell me the time")
                         root.items().first { it.contentDescription == "Send command" }.performClick()
-                        check(find("Set a timer for 10 min").isShown && find("Review in Android").isShown)
-                        results.putString("fresh_approval", "PASS")
-                        find("Clear").performClick()
-                        editor.setText("alarm 7:20 am")
-                        root.items().first { it.contentDescription == "Send command" }.performClick()
-                        check(find("Set alarm for 07:20").isShown)
-                        root.items().first { it.contentDescription == "Stop" }.performClick()
-                        check(find("Stopped").isShown && !approval.isShown)
-                        check(root.items().filterIsInstance<TextView>().none { it.isShown && it.text == "Review" })
-                        find("Clear").performClick()
                         check(editor.text.isEmpty())
-                        editor.setText("timer 2 minutes")
-                        root.items().first { it.contentDescription == "Send command" }.performClick()
-                        check(find("Review").isShown)
-                        find("Clear").performClick()
                         check(root.items().filterIsInstance<TextView>().none { it.isShown && it.text == "Review" })
                     }.exceptionOrNull()?.let { failures.add(it.stackTraceToString()) }
                 }
@@ -322,10 +313,9 @@ class DeviceChecks : Instrumentation() {
                         check(root.items().filterIsInstance<TextView>().any {
                             it.isShown && it.text.startsWith("You’re offline")
                         })
-                        root.items().filterIsInstance<EditText>().single().setText("timer 3 minutes")
+                        root.items().filterIsInstance<EditText>().single().setText("Tell me the time")
                         root.items().first { it.contentDescription == "Send command" }.performClick()
-                        check(button("Set a timer for 3 min").isShown)
-                        button("Clear").performClick()
+                        check(root.items().filterIsInstance<EditText>().single().text.isEmpty())
                     }
                     results.putString("offline_sign_in_retry", "PASS")
                 }
@@ -368,7 +358,7 @@ class DeviceChecks : Instrumentation() {
                 checkBrowserReturn(vault)
                 results.putString("local_browser_return", "PASS")
                 runOnMainSync { checkPanel(activity) }
-                checkReviewGuide(activity)
+                checkInlineGuide(activity)
                 results.putString("panel", "PASS")
                 checkPointer(activity)
                 results.putString("short_preview","PASS")
@@ -419,14 +409,33 @@ class DeviceChecks : Instrumentation() {
         home.root.items().single { it.contentDescription == "Tapwing tools and sign-in" }.performClick()
         capture(home, "tools", 320)
         home.root.items().single { it.contentDescription == "Close tools" }.performClick()
-        home.feedback(Feedback.LISTENING, "Say the whole request")
+        fun status(label: String) = home.root.items().filterIsInstance<TextView>()
+            .any { it.visibility == View.VISIBLE && it.text.toString() == label }
+        home.voiceMode(true)
+        home.feedback(Feedback.LISTENING, "Ready — what should I do?")
+        capture(home, "ready", 296)
+        check(status("Ready — what should I do?"))
+        home.status("Listening…", "Private partial transcript", true)
         capture(home, "listening", 296)
+        check(!status("Private partial transcript") && home.entry.text.isEmpty())
+        check(home.root.height <= 84 * density && home.voicePause.visibility == View.VISIBLE)
+        check(home.voicePause.width >= 48 * density && home.stop.width >= 48 * density)
         val stopEdge = home.stop.right
-        home.entry.setText("Open my poster and make the title yellow")
-        home.feedback(Feedback.QUESTION, "Which poster?")
+        home.voiceMode(true, paused = true)
+        capture(home, "paused", 296)
+        check(status("Paused") && home.voicePause.contentDescription == "Resume listening")
+        home.voiceMode(true)
+        home.show("Private conversation", speakable = true)
+        home.feedback(Feedback.QUESTION, "What percentage?")
+        home.entry.setText("30")
         capture(home, "question", 296)
-        check(home.stop.right == stopEdge && home.entry.width >= 136 * density)
-        check(home.send.visibility == View.VISIBLE && home.mic.visibility == View.VISIBLE)
+        check(home.stop.right == stopEdge && home.entry.width >= 80 * density)
+        check(home.send.visibility == View.VISIBLE && home.voicePause.visibility == View.VISIBLE)
+        check(status("What percentage?") && home.response.visibility == View.GONE)
+        home.voiceMode(false)
+        home.feedback(Feedback.ERROR, "Setup required")
+        capture(home, "setup", 296)
+        check(status("Setup required") && home.voicePause.visibility == View.GONE)
         home.reset()
         home.renderSession(idle.copy(signedIn = true))
         check(home.connect.visibility == View.VISIBLE)
@@ -450,24 +459,33 @@ class DeviceChecks : Instrumentation() {
         check(home.root.visibility == View.VISIBLE)
         home.renderSession(idle)
         home.account("On device", null)
-        home.show("Set a timer for 5 min", button = "Review in Android", approval = true)
-        capture(home, "review", 360)
+        home.feedback(Feedback.VERIFIED, "Volume set to 30%")
+        capture(home, "verified", 360)
         home.status("Listening…", "Tap Stop to cancel", true)
         check(home.stop.visibility == View.VISIBLE && home.send.visibility == View.GONE)
     }
 
-    private fun checkReviewGuide(activity: Activity) {
+    private fun checkInlineGuide(activity: Activity) {
         lateinit var home: Home
-        val density = activity.resources.displayMetrics.density
+        val decisions = mutableListOf<String>()
         runOnMainSync {
             home = Home(activity)
             home.renderSession(SessionState())
-            activity.addContentView(home.windowContent, ViewGroup.LayoutParams(-1, -1))
-            home.entry.setText("Tell me the time then set a timer for five minutes")
+            home.offerHandsFree({ decisions.add("voice") }, { decisions.add("cancel") }).cancel()
+            home.offerHandsFree({ decisions.add("voice") }, { decisions.add("cancel") })
+                .getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            home.offerBackgroundListening({ decisions.add("background") }, { decisions.add("foreground") })
+                .getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
         }
-        fun review(name: String, detail: String, button: String, hint: String) {
+        waitForIdleSync()
+        check(decisions == listOf("cancel", "voice", "foreground"))
+        runOnMainSync {
+            activity.addContentView(home.windowContent, ViewGroup.LayoutParams(-1, -1))
+            home.voiceMode(true)
+            home.entry.setText("30")
+        }
+        fun guide(name: String, hint: String) {
             runOnMainSync {
-                home.show(detail, button = button, approval = button != "Next step")
                 home.feedback(Feedback.QUESTION, hint)
             }
             waitForIdleSync()
@@ -475,7 +493,7 @@ class DeviceChecks : Instrumentation() {
             runOnMainSync {
                 failure = runCatching {
                     val root = home.windowContent
-                    val action = home.reviewAction
+                    val action = home.entry
                     val pointer = ActionPointer(root)
                     fun draw() = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
                         .also { root.draw(Canvas(it)) }
@@ -486,7 +504,7 @@ class DeviceChecks : Instrumentation() {
                     val rect = android.graphics.Rect()
                     action.getDrawingRect(rect)
                     root.offsetDescendantRectToMyCoords(action, rect)
-                    val inset = (36 * density).roundToInt()
+                    val inset = action.paddingLeft
                     var marked = false
                     val row = IntArray(root.width)
                     val guided = IntArray(root.width)
@@ -494,7 +512,7 @@ class DeviceChecks : Instrumentation() {
                         before.getPixels(row, 0, root.width, 0, y, root.width, 1)
                         after.getPixels(guided, 0, root.width, 0, y, root.width, 1)
                         for (x in row.indices) if (row[x] != guided[x]) {
-                            check(rect.contains(x, y)) { "Guide outside confirmation: $name" }
+                            check(rect.contains(x, y)) { "Guide outside input: $name" }
                             check(x < rect.left + inset || x >= rect.right - inset ||
                                 y < rect.top + action.paddingTop || y >= rect.bottom - action.paddingBottom)
                             marked = true
@@ -511,10 +529,7 @@ class DeviceChecks : Instrumentation() {
             }
             failure?.let { throw it }
         }
-        review("next", "7:12 AM\nNext: Set a timer for 5 min", "Next step", "Review the next step")
-        review("five", "Set a timer for 5 min", "Review in Android", "Review before opening")
-        runOnMainSync { home.entry.setText("Make that ten minutes") }
-        review("ten", "Set a timer for 10 min", "Review in Android", "Review before opening")
+        guide("inline", "What percentage?")
         runOnMainSync { (home.windowContent.parent as ViewGroup).removeView(home.windowContent) }
     }
 
