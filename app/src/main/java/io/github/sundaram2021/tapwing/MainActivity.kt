@@ -293,9 +293,9 @@ open class MainActivity : Activity() {
             ui.show("Loading ChatGPT models…")
             val catalog = withContext(Dispatchers.IO) { chat.models() }
             if (revision.valid(ticket)) {
-                models = catalog.filterNot { it.id == rejectedModel }
+                models = catalog
                 if (models.isEmpty()) {
-                    ui.show("No alternative model available. Try later or choose offline commands.",
+                    ui.show("No models available. Try later or choose offline commands.",
                         button = "Refresh models") { signIn(false) }
                     return@work
                 }
@@ -306,7 +306,9 @@ open class MainActivity : Activity() {
     }
 
     private fun pickModel() {
-        val names = models.map { it.name }.toTypedArray()
+        val names = models.map {
+            if (it.id == rejectedModel) "${it.name} (previously unavailable)" else it.name
+        }.toTypedArray()
         if (names.isEmpty()) return
         AlertDialog.Builder(this).setTitle("ChatGPT models").setSingleChoiceItems(names,models.indexOf(selected)) { d, i ->
             invalidate()
