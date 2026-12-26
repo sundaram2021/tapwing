@@ -533,6 +533,10 @@ class Home(private val ctx: Context) {
         extra.visibility = if (snippet == null) View.GONE else View.VISIBLE
     }
 
+    fun clearSpeechSetup() {
+        if (details.isInitialized() && reviewAction.text == "Speech setup") show("")
+    }
+
     fun reset() {
         if (details.isInitialized()) {
             show("")

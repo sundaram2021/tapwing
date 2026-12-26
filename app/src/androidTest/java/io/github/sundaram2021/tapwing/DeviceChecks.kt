@@ -47,6 +47,11 @@ class DeviceChecks : Instrumentation() {
     private var keyboardOnly = false
     private var notificationOnly = false
 
+    override fun newActivity(cl: ClassLoader, className: String, intent: Intent): Activity {
+        if (notificationOnly && className == MainActivity::class.java.name) return SpeechFixtureActivity()
+        return super.newActivity(cl, className, intent)
+    }
+
     override fun onCreate(arguments: Bundle?) {
         barOnly = arguments?.getString("barOnly") == "true"
         consentPhase = arguments?.getString("consentPhase")
@@ -420,6 +425,8 @@ class DeviceChecks : Instrumentation() {
                     results.putString("accessible_resume_and_terminal_stop", "PASS")
                     results.putString("connected_recovery_and_explicit_local", "PASS")
                 } finally { prefs.edit().clear().commit() }
+                checkRepeatedRetry(activity as SpeechFixtureActivity)
+                results.putString("single_recovery_listener", "PASS")
                 checkListeningNotification(activity)
                 results.putString("notification_ready_stop","PASS")
                 finish(Activity.RESULT_OK,results)
@@ -564,6 +571,40 @@ class DeviceChecks : Instrumentation() {
     }
 
     // Render only synthetic views, never the user's active window or shared content.
+    private fun checkRepeatedRetry(activity: SpeechFixtureActivity) {
+        val prefs = activity.getSharedPreferences("voice-setup", Activity.MODE_PRIVATE)
+        val root = activity.window.decorView
+        fun setupVisible() = root.items().filterIsInstance<TextView>().any { it.isShown && it.text == "Speech setup" }
+        fun repeatStarts() {
+            repeat(3) {
+                activity.resumeVoice()
+                activity.retrySpeech(true)
+                activity.retrySpeech(false)
+            }
+        }
+        try {
+            prefs.edit().putBoolean("enabled", true).putBoolean("cross", true).apply()
+            runOnMainSync {
+                activity.resumeVoice()
+                check(setupVisible())
+                activity.supported = true
+                activity.retrySpeech(true)
+                repeatStarts()
+                check(!setupVisible())
+            }
+            check(activity.started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            runOnMainSync {
+                repeatStarts()
+                check(!setupVisible() && activity.listeners == 1 && activity.input.starts == 1)
+                activity.input.failed(Voice.LANGUAGE)
+                check(setupVisible() && activity.input.stopped)
+            }
+        } finally {
+            runOnMainSync { activity.pauseHandsFree() }
+            prefs.edit().clear().commit()
+        }
+    }
+
     private fun checkKeyboardSetup(activity: MainActivity, results: Bundle) {
         check(android.os.Build.MODEL.contains("sdk", ignoreCase = true))
         val prefs = activity.getSharedPreferences("voice-setup", Activity.MODE_PRIVATE)

@@ -73,6 +73,19 @@ internal fun checkListeningNotification(activity: Activity) {
     }
 }
 
+internal class SpeechFixtureActivity : MainActivity() {
+    var supported = false
+    var listeners = 0
+    val started = java.util.concurrent.CountDownLatch(1)
+    val input = ControlledSpeech()
+    override fun hasLocalSpeech() = supported
+    override fun handsFreeInput(): StartupSpeech {
+        listeners++
+        started.countDown()
+        return input
+    }
+}
+
 internal class ControlledSpeech : StartupSpeech {
     override var onSpeech: () -> Unit = {}
     override var onReady: () -> Unit = {}

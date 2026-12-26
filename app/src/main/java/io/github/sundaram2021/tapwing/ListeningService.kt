@@ -82,7 +82,10 @@ class ListeningService : Service() {
     }
 
     fun begin(session: HandsFree) {
-        check(active === this && handsFree == null)
+        if (active !== this || handsFree != null) {
+            if (handsFree !== session) session.close()
+            return
+        }
         handsFree = session
         session.start()
     }

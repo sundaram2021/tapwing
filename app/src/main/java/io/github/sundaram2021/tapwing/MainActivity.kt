@@ -1184,10 +1184,12 @@ open class MainActivity : Activity() {
     }
 
     internal fun resumeVoice(startVoice: Boolean = true) {
+        if (setup || startingLease || microphoneLease || automatic) return
         if (startVoice && (!foreground || getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked ||
                 !getSystemService(android.os.PowerManager::class.java).isInteractive)) return pauseHandsFree()
         voiceRequested = startVoice && prefs.getBoolean("enabled",false)
         if (voiceRequested && session.state.muted) return toast("Unmute to resume.")
+        if (voiceRequested) ui.clearSpeechSetup()
         session.begin()
         dismissEditor()
         paused = false
@@ -1209,9 +1211,14 @@ open class MainActivity : Activity() {
 
     private fun accessReady() = grantsReady() && (!crossApp || microphoneLease)
 
+    internal open fun hasLocalSpeech() = Build.VERSION.SDK_INT >= 31 &&
+        android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+
+    internal open fun handsFreeInput(): StartupSpeech = Voice(applicationContext)
+
     private fun advanceSetup() {
         if (!setup || !foreground || permissionRequest != null || startingLease) return
-        if (voiceRequested && (Build.VERSION.SDK_INT < 31 || !android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this))) {
+        if (voiceRequested && !hasLocalSpeech()) {
             return languageSetup(retryContinuous = true, unavailable = true)
         }
         val missing = missingAccess()
@@ -1278,7 +1285,7 @@ open class MainActivity : Activity() {
                     if (pause) pauseHandsFree() else stop()
                     if (showMessage) ui.show(message)
                 }
-            }, validate = { item, request ->
+            }, input = handsFreeInput(), validate = { item, request ->
                 usageHold?.let { throw it }
                 if (android.os.SystemClock.elapsedRealtime() < retryAfter) {
                     throw ConnectionIssue("Please wait a few seconds before asking again.")
@@ -1327,8 +1334,16 @@ open class MainActivity : Activity() {
                         .onFailure { toast("Open Android Settings on this device.") }
                 }
                 .setPositiveButton("Retry") { _,_ ->
-                    if (retryContinuous) resumeVoice() else microphone()
+                    retrySpeech(retryContinuous)
                 }.show()
+        }
+    }
+
+    internal fun retrySpeech(continuous: Boolean) {
+        if (setup || startingLease || microphoneLease || automatic || listening || permissionRequest != null) return
+        if (continuous) resumeVoice() else {
+            ui.clearSpeechSetup()
+            microphone()
         }
     }
 
