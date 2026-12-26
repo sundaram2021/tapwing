@@ -124,7 +124,9 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
                         if (utteranceId == id) main.post { complete(false) }
                     }
                 })
-                if (engine.speak(text.take(3500), TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
+                val spoken = if (text.length <= 3500) text
+                    else text.take(3400) + ". The rest of the reply is on screen."
+                if (engine.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) {
                     complete(false)
                 }
             } catch (_: RuntimeException) { complete(false) }
