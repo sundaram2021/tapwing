@@ -16,7 +16,7 @@ class ListeningService : Service() {
     private val monitor = object : Runnable {
         override fun run() {
             if (available(this@ListeningService)) handler.postDelayed(this, 500)
-            else finish()
+            else finish(PAUSED)
         }
     }
 
@@ -67,7 +67,7 @@ class ListeningService : Service() {
             val readiness = object : ResultReceiver(handler) {
                 override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
                     if (owner !== receiver || resultCode == state) return
-                    if (!available(this@ListeningService)) return finish()
+                    if (!available(this@ListeningService)) return finish(PAUSED)
                     state = resultCode
                     try { manager.notify(43,notification(state)) } catch (_: RuntimeException) { finish() }
                 }
@@ -93,10 +93,10 @@ class ListeningService : Service() {
         handsFree = null
     }
 
-    private fun finish() {
+    private fun finish(result: Int = ENDED) {
         release()
         handler.removeCallbacks(monitor)
-        owner?.send(ENDED,null)
+        owner?.send(result,null)
         owner = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -123,6 +123,7 @@ class ListeningService : Service() {
         const val READY = 3
         const val STARTING = 4
         const val WAITING = 5
+        const val PAUSED = 6
         private const val CHANNEL = "listening"
         private const val STOP = "stop"
         fun available(context: Context): Boolean {

@@ -126,6 +126,41 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 check(!asked)
             } finally { runOnMainSync { missing.close() } }
         }
+        for (phase in listOf("validation", "readback", "permission")) {
+            val input = ControlledSpeech()
+            val output = ControlledSpeech()
+            val waiting = LinkedBlockingQueue<kotlin.coroutines.Continuation<String>>()
+            val clicks = LinkedBlockingQueue<String>()
+            var paused: Boolean? = null
+            lateinit var session: HandsFree
+            runOnMainSync {
+                session = HandsFree(activity, chat, io.github.sundaram2021.tapwing.cloud.Model("test", "test"),
+                    {}, { pause, _ -> paused = pause; session.close() }, input, output,
+                    validate = { _, _ -> kotlin.coroutines.suspendCoroutine { waiting.add(it) } },
+                    calculator = { task, _ -> clicks.add(task.expression); task.answer })
+                session.start()
+                if (phase == "readback") input.final("Tell me the time") else input.final("18 times 7")
+            }
+            try {
+                val late = if (phase == "readback") {
+                    check(output.reading.await(3, TimeUnit.SECONDS))
+                    null
+                } else checkNotNull(waiting.poll(3, TimeUnit.SECONDS))
+                runOnMainSync {
+                    if (phase == "permission") input.failed(Voice.PERMISSION)
+                    else session.screenOff.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
+                    check(paused == true && input.stopped && output.stopped && !session.canPress)
+                }
+                SystemClock.sleep(100)
+                runOnMainSync {
+                    session.screenOff.onReceive(activity, Intent(Intent.ACTION_SCREEN_ON))
+                    late?.resumeWith(Result.success("CALCULATE 18*7"))
+                    if (phase == "readback") output.finishReading()
+                }
+                SystemClock.sleep(550)
+                runOnMainSync { check(input.starts == 2 && clicks.isEmpty() && !session.canPress) }
+            } finally { runOnMainSync { session.close() } }
+        }
         for (phrase in listOf("cancel please", "never mind", "no I meant eight", "18 times 8", "no match", "no eight")) {
             val input = ControlledSpeech()
             val output = ControlledSpeech()

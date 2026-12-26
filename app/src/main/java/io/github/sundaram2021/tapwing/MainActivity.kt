@@ -122,8 +122,19 @@ open class MainActivity : Activity() {
     private var hasFeedback = false
     private var preparingChange = false
 
+    private val screenOff = ScreenOff {
+        pendingMic = false
+        permissionRequest = null
+        if (automatic || startingLease || setup || microphoneLease) pauseHandsFree()
+        else {
+            invalidate()
+            if (!session.state.stopped) ui.status()
+        }
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        screenOff.start(this)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         android.os.Trace.beginSection("Tapwing.home")
         try {
@@ -454,6 +465,7 @@ open class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        screenOff.close()
         if (compact.isInitialized()) compact.value.observe(false)
         endTalk()
         if (scope.isInitialized()) tasks.cancel()
@@ -1071,6 +1083,8 @@ open class MainActivity : Activity() {
     }
 
     internal fun resumeVoice(startVoice: Boolean = true) {
+        if (startVoice && (!foreground || getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked ||
+                !getSystemService(android.os.PowerManager::class.java).isInteractive)) return pauseHandsFree()
         voiceRequested = startVoice && prefs.getBoolean("enabled",false)
         if (voiceRequested && session.state.muted) return toast("Unmute to resume.")
         session.begin()
@@ -1118,7 +1132,8 @@ open class MainActivity : Activity() {
                         readiness = data?.getParcelable(ListeningService.CALLBACK)
                         microphoneLease = true
                         advanceSetup()
-                    } else stop()
+                    } else if (resultCode == ListeningService.PAUSED) pauseHandsFree()
+                    else stop()
                 }
             }
             ui.root.postDelayed(setupTimeout,10000)
@@ -1167,7 +1182,7 @@ open class MainActivity : Activity() {
 
     internal fun requireSetup(reason: String) {
         pauseHandsFree()
-        ui.voiceMode(false)
+        ui.voiceMode(prefs.getBoolean("enabled", false), true)
         ui.feedback(Feedback.ERROR,reason)
         if (foreground) ui.show(reason,button = "Setup") {
             if (prefs.getBoolean("enabled",false)) askHandsFree() else configureAccess(false,false)

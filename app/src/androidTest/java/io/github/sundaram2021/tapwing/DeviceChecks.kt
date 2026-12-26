@@ -372,6 +372,19 @@ class DeviceChecks : Instrumentation() {
                 check(Frames.link(targetContext) == Link.OFFLINE)
                 checkInterruptions(activity)
                 results.putString("simulated_readback_interruptions","PASS")
+                results.putString("brief_screen_off_and_permission_loss", "PASS")
+                val prefs = targetContext.getSharedPreferences("voice-setup", Activity.MODE_PRIVATE)
+                prefs.edit().putBoolean("enabled", true).apply()
+                try {
+                    runOnMainSync {
+                        (activity as MainActivity).requireSetup("Access revoked")
+                        val controls = activity.window.decorView.items()
+                        check(controls.any { it.contentDescription == "Resume" && it.isShown && it.isFocusable && it.isEnabled })
+                        controls.single { it.contentDescription == "Stop" }.performClick()
+                        check(controls.none { it.contentDescription == "Resume" && it.isShown })
+                    }
+                    results.putString("accessible_resume_and_terminal_stop", "PASS")
+                } finally { prefs.edit().clear().commit() }
                 checkListeningNotification(activity)
                 results.putString("notification_ready_stop","PASS")
                 finish(Activity.RESULT_OK,results)

@@ -1,12 +1,36 @@
 package io.github.sundaram2021.tapwing
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import android.os.Handler
 import android.os.Looper
 import io.github.sundaram2021.tapwing.cloud.*
 import io.github.sundaram2021.tapwing.core.*
 import kotlinx.coroutines.*
 import java.util.Date
+
+/** Screen-off is an edge: polling after a quick unlock cannot recover it. */
+internal class ScreenOff(private val pause: () -> Unit) : BroadcastReceiver() {
+    private var owner: Context? = null
+
+    fun start(context: Context) {
+        ContextCompat.registerReceiver(context, this, IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+        owner = context
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (owner != null && intent.action == Intent.ACTION_SCREEN_OFF) pause()
+    }
+
+    fun close() {
+        owner?.unregisterReceiver(this)
+        owner = null
+    }
+}
 
 /** Main-thread session. Speech input and output have independent cancellation generations. */
 class HandsFree(
@@ -22,6 +46,10 @@ class HandsFree(
     },
     private val calculator: (suspend (Calculation, () -> Boolean) -> String)? = null
 ) {
+    internal val screenOff = ScreenOff {
+        close()
+        end(true, "Screen off. Resume after unlocking.")
+    }
     private val handler = Handler(Looper.getMainLooper())
     private val scope = MainScope()
     private val prefs = context.getSharedPreferences("voice-setup", Context.MODE_PRIVATE)
@@ -53,6 +81,7 @@ class HandsFree(
     }
 
     fun start() {
+        screenOff.start(context)
         input.onSpeech = {
             if (action != null) interrupted = true
             supersede()
@@ -73,7 +102,7 @@ class HandsFree(
     }
 
     private fun arm() {
-        if (!allowed()) return end(false, "Access ended")
+        if (!allowed()) return end(true, "Access ended")
         ready = false
         handler.postDelayed(timeout, 6000)
         input.listen({ input.onSpeech(); control(it) }, { phrase ->
@@ -93,7 +122,7 @@ class HandsFree(
                 action = scope.launch(start = CoroutineStart.LAZY) {
                     // Do not begin a new action until interruption is armed.
                     withTimeoutOrNull(6500) { while (!ready) delay(25) }
-                    if (!ready || !allowed()) return@launch end(false, "Voice controls unavailable")
+                    if (!ready || !allowed()) return@launch end(true, "Voice controls unavailable")
                     if (request != speechRevision) return@launch
                     execute(phrase, request, correcting)
                 }
@@ -105,7 +134,7 @@ class HandsFree(
             ready = false
             handler.removeCallbacks(timeout)
             if (reason == Voice.SILENCE) failures = 0 else failures++
-            if (reason == Voice.LANGUAGE || reason == Voice.PERMISSION || failures >= 3) end(false, reason)
+            if (reason == Voice.LANGUAGE || reason == Voice.PERMISSION || failures >= 3) end(reason == Voice.PERMISSION, reason)
             else handler.postDelayed(listen, 250L * (failures + 1))
         })
     }
@@ -164,7 +193,7 @@ class HandsFree(
         currentCoroutineContext().ensureActive()
         action = null
         while (pendingSpeech) delay(25)
-        if (!allowed()) return end(false, "Access ended")
+        if (!allowed()) return end(true, "Access ended")
         status(message)
         handler.postDelayed(readTimeout, 15000)
         output.read(message, {
@@ -186,6 +215,8 @@ class HandsFree(
     }
 
     fun close() {
+        if (!scope.isActive) return
+        screenOff.close()
         supersede()
         scope.cancel()
         handler.removeCallbacksAndMessages(null)
