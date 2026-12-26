@@ -132,6 +132,7 @@ class ListeningService : Service() {
         @Suppress("DEPRECATION")
         private fun micAllowed(context: Context): Boolean {
             if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
+            if (context.getSystemService(android.media.AudioManager::class.java).isMicrophoneMute) return false
             val mode = context.getSystemService(AppOpsManager::class.java).checkOpNoThrow(
                 AppOpsManager.OPSTR_RECORD_AUDIO, android.os.Process.myUid(), context.packageName)
             return mode == AppOpsManager.MODE_ALLOWED || mode == AppOpsManager.MODE_DEFAULT

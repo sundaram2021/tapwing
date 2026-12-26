@@ -5,6 +5,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioManager
+import android.media.AudioRecordingConfiguration
+import android.media.MediaRecorder
+import android.os.Build
 import androidx.core.content.ContextCompat
 import android.os.Handler
 import android.os.Looper
@@ -14,17 +18,22 @@ import kotlinx.coroutines.*
 import java.util.Date
 
 /** Screen-off is an edge: polling after a quick unlock cannot recover it. */
-internal class ScreenOff(private val pause: () -> Unit) : BroadcastReceiver() {
+internal class ScreenOff(private val muteChanged: (() -> Unit)? = null, private val pause: () -> Unit) : BroadcastReceiver() {
     private var owner: Context? = null
 
     fun start(context: Context) {
-        ContextCompat.registerReceiver(context, this, IntentFilter(Intent.ACTION_SCREEN_OFF),
-            ContextCompat.RECEIVER_NOT_EXPORTED)
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (muteChanged != null) filter.addAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED)
+        ContextCompat.registerReceiver(context, this, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         owner = context
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (owner != null && intent.action == Intent.ACTION_SCREEN_OFF) pause()
+        if (owner == null) return
+        when (intent.action) {
+            Intent.ACTION_SCREEN_OFF -> pause()
+            AudioManager.ACTION_MICROPHONE_MUTE_CHANGED -> muteChanged?.invoke()
+        }
     }
 
     fun close() {
@@ -48,7 +57,7 @@ class HandsFree(
     private val calculator: (suspend (Calculation, () -> Boolean) -> String)? = null,
     private val recover: (ConnectionIssue) -> Unit = {}
 ) {
-    internal val screenOff = ScreenOff {
+    internal val screenOff = ScreenOff(::loseAccess) {
         close()
         end(true, "Screen off. Resume after unlocking.")
     }
@@ -56,6 +65,15 @@ class HandsFree(
     private val scope = MainScope()
     private val prefs = context.getSharedPreferences("voice-setup", Context.MODE_PRIVATE)
     private val ops = context.getSystemService(AppOpsManager::class.java)
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val recordings = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+            // A delayed snapshot can still show silencing after the switch is restored.
+            if (Build.VERSION.SDK_INT >= 29 && configs.any {
+                    it.clientAudioSource == MediaRecorder.AudioSource.VOICE_RECOGNITION && it.isClientSilenced
+                }) loseAccess()
+        }
+    }
     private val accessLost = java.util.concurrent.atomic.AtomicBoolean()
     internal val micChanges = AppOpsManager.OnOpChangedListener { op, pkg ->
         // A regrant can arrive before the revoke callback is processed.
@@ -80,7 +98,7 @@ class HandsFree(
 
     private var monitor: Job? = null
     private fun watchRequest() {
-        monitor?.cancel()
+        if (monitor?.isActive == true) return
         // The main thread may still be waiting for SCREEN_OFF when the device wakes.
         monitor = scope.launch(Dispatchers.IO) {
             while (isActive && checkAccess()) delay(25)
@@ -111,7 +129,6 @@ class HandsFree(
         speechRevision++
         action?.let {
             CalculatorAccess.connected?.clicks?.revoke()
-            monitor?.cancel()
             it.cancel()
             action = null
             busy = false
@@ -122,17 +139,21 @@ class HandsFree(
         if (!scope.isActive) return
         try {
             ops.startWatchingMode(AppOpsManager.OPSTR_RECORD_AUDIO, context.packageName, micChanges)
+            if (Build.VERSION.SDK_INT >= 29) audio.registerAudioRecordingCallback(recordings, handler)
         } catch (_: RuntimeException) {
             return end(true, "Could not monitor microphone access.")
         }
         screenOff.start(context)
-        input.onSpeech = {
+        input.onSpeech = speech@{
+            if (!scope.isActive || accessLost.get()) return@speech
             if (action != null) interrupted = true
             supersede()
             pendingSpeech = true
             ready = false
+            watchRequest()
         }
-        input.onReady = {
+        input.onReady = ready@{
+            if (!scope.isActive || accessLost.get()) return@ready
             ready = true
             handler.removeCallbacks(timeout)
             handler.postDelayed(timeout, 30000)
@@ -146,13 +167,13 @@ class HandsFree(
     }
 
     private fun scheduleArm(delayMs: Long) {
-        if (!scope.isActive || recoveryMessage != null) return
+        if (!scope.isActive || accessLost.get() || recoveryMessage != null) return
         handler.removeCallbacks(listen)
         handler.postDelayed(listen, delayMs)
     }
 
     private fun arm() {
-        if (!scope.isActive || recoveryMessage != null) return
+        if (!scope.isActive || accessLost.get() || recoveryMessage != null) return
         if (!allowed()) return end(true, "Access ended")
         ready = false
         handler.postDelayed(timeout, 6000)
@@ -166,7 +187,7 @@ class HandsFree(
             handler.removeCallbacks(timeout)
             failures = 0
             interrupted = false
-            if (control(phrase) || finishRecovery()) return@listen
+            if (control(phrase) || finishRecovery() || !checkAccess()) return@listen
             if (!busy) {
                 busy = true
                 status("Starting voice controls")
@@ -183,7 +204,8 @@ class HandsFree(
             }
             scheduleArm(100)
         }, { reason ->
-            if (!scope.isActive || finishRecovery()) return@listen
+            if (!scope.isActive || finishRecovery() || !checkAccess()) return@listen
+            if (!busy) monitor?.cancel()
             pendingSpeech = false
             ready = false
             handler.removeCallbacks(timeout)
@@ -285,7 +307,7 @@ class HandsFree(
         status(message)
         handler.postDelayed(readTimeout, 15000)
         output.read(message, {
-            monitor?.cancel()
+            if (!pendingSpeech) monitor?.cancel()
             handler.removeCallbacks(readTimeout)
             if (prompt) {
                 // The recognizer is already armed. Accept the answer immediately after the prompt.
@@ -297,6 +319,7 @@ class HandsFree(
             scope.launch {
                 delay(350)
                 while (pendingSpeech) delay(25)
+                monitor?.cancel()
                 busy = false
                 if (ready) status("Listening")
             }
@@ -320,6 +343,7 @@ class HandsFree(
         if (output is Voice) output.close() else output.stop()
         // Binder cleanup can block; neither speech stream should depend on it.
         ops.stopWatchingMode(micChanges)
+        if (Build.VERSION.SDK_INT >= 29) audio.unregisterAudioRecordingCallback(recordings)
         screenOff.close()
     }
 }

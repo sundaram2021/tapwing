@@ -166,6 +166,54 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
             waitForIdleSync()
             check(cleanups == 1 && endings == 1 && input.starts == 1 && output.spoken.isEmpty())
         }
+        for (phase in listOf("partial", "onset", "queued", "idle")) {
+            val input = ControlledSpeech()
+            val output = ControlledSpeech()
+            val blocked = java.util.concurrent.atomic.AtomicBoolean()
+            val sampled = java.util.concurrent.CountDownLatch(1)
+            val context = object : android.content.ContextWrapper(activity) {
+                override fun checkSelfPermission(permission: String): Int {
+                    if (permission == android.Manifest.permission.RECORD_AUDIO && blocked.get()) {
+                        sampled.countDown()
+                        return android.content.pm.PackageManager.PERMISSION_DENIED
+                    }
+                    return super.checkSelfPermission(permission)
+                }
+            }
+            val endings = LinkedBlockingQueue<Boolean>()
+            var validations = 0
+            var calculations = 0
+            lateinit var session: HandsFree
+            runOnMainSync {
+                session = HandsFree(context, chat, io.github.sundaram2021.tapwing.cloud.Model("test", "test"),
+                    {}, { pause, _ -> session.close(); endings.add(pause) }, input, output,
+                    validate = { _, _ -> validations++; "CALCULATE 18*7" },
+                    calculator = { task, _ -> calculations++; task.answer })
+                session.start()
+                when (phase) {
+                    "partial" -> input.partial("18 times")
+                    "onset" -> input.onSpeech()
+                    "queued" -> input.failed(Voice.SILENCE)
+                }
+                if (phase == "partial" || phase == "onset") {
+                    blocked.set(true)
+                    check(sampled.await(1, TimeUnit.SECONDS))
+                    blocked.set(false)
+                } else {
+                    session.screenOff.onReceive(context, Intent(android.media.AudioManager.ACTION_MICROPHONE_MUTE_CHANGED))
+                }
+                input.final("18 times 7")
+                input.failed(Voice.SILENCE)
+            }
+            try {
+                check(endings.poll(2, TimeUnit.SECONDS) == true)
+                SystemClock.sleep(350)
+                runOnMainSync {
+                    check(input.stopped && output.stopped && input.starts == 1 && endings.isEmpty())
+                    check(validations == 0 && calculations == 0 && output.spoken.isEmpty())
+                }
+            } finally { runOnMainSync { session.close() } }
+        }
         if (CalculatorAccess.connected == null) {
             val input = ControlledSpeech()
             val output = ControlledSpeech()
