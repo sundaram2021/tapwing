@@ -836,7 +836,7 @@ open class MainActivity : Activity() {
         }
         val frame = attachment
         val shared = sharedText
-        if (!cloudConsent) return requireSetup("Enable ChatGPT in setup")
+        if (!cloudConsent || !prefs.getBoolean("cloud",false)) return requireSetup("Enable ChatGPT in setup")
         if (frame != null || shared != null) {
             if (fromVoice && automatic) return requireSetup("Use manual input to share attachments")
             val approval = revision.next()
@@ -1078,6 +1078,9 @@ open class MainActivity : Activity() {
                 prefs.edit().putBoolean("enabled",withVoice).putBoolean("cross",background)
                     .putBoolean("calendar",choices[0]).putBoolean("sharing",choices[1])
                     .putBoolean("cloud",choices[2]).putBoolean("voiceWrites",choices[0] && choices[3]).apply()
+                invalidate()
+                cloudConsent = choices[2]
+                if (!cloudConsent) memory.clear()
                 if (!choices[1] && ScreenService.isSharing) ScreenService.stop(this)
                 resumeVoice()
             }.show()
