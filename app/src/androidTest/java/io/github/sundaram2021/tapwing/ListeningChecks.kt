@@ -131,17 +131,24 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 check(!asked)
             } finally { runOnMainSync { missing.close() } }
         }
-        for (mode in listOf("local", "missing", "expired", "rejected", "usage", "temporary")) {
+        val failures = mapOf("expired" to Recovery.INVALID_GRANT, "rejected" to Recovery.CHANGE_MODEL,
+            "usage" to Recovery.USAGE_LIMIT, "temporary" to Recovery.RETRY_LATER)
+        for (pause in listOf(false, true)) for (mode in listOf("local", "missing") + failures.keys) {
+            if (pause && mode !in failures) continue
             prefs.edit().putBoolean("cloud", mode != "local").apply()
             val input = ControlledSpeech()
             val output = ControlledSpeech()
             var calls = 0
             var clicks = 0
-            var recovery = false
+            val recovery = mutableListOf<Recovery?>()
+            var paused = false
             lateinit var session: HandsFree
             runOnMainSync {
                 val model = if (mode !in listOf("local", "missing")) io.github.sundaram2021.tapwing.cloud.Model("test", "test") else null
-                session = HandsFree(activity, chat, model, {}, { _, _ -> session.close() }, input, output,
+                session = HandsFree(activity, chat, model, {}, { value, _ ->
+                    paused = value
+                    session.close()
+                }, input, output,
                     validate = { _, _ ->
                         calls++
                         throw when (mode) {
@@ -152,17 +159,23 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                         }
                     },
                     calculator = { task, _ -> clicks++; task.answer },
-                    recover = { recovery = true })
+                    recover = { recovery.add(it.recovery) })
                 session.start()
                 input.final("18 times 7")
             }
             try {
                 val reply = checkNotNull(output.spoken.poll(3, TimeUnit.SECONDS))
                 runOnMainSync {
+                    if (pause) {
+                        check(recovery.single() == failures[mode])
+                        input.final("Pause")
+                        check(paused && input.stopped && output.stopped && !session.canPress)
+                    }
                     output.finishReading()
+                    check(paused == (mode != "local"))
                     check(calls == if (mode in listOf("local", "missing")) 0 else 1)
                     check(clicks == if (mode == "local") 1 else 0)
-                    check(recovery == (mode != "local"))
+                    check(if (mode == "local") recovery.isEmpty() else recovery.single() == failures[mode])
                     check(if (mode == "local") reply == "Calculator shows 126." else "ChatGPT" in reply)
                 }
             } finally { runOnMainSync { session.close() } }

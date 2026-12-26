@@ -46,7 +46,7 @@ class HandsFree(
         chat.ask(selected, request, null, null, null, calculator = true) {}
     },
     private val calculator: (suspend (Calculation, () -> Boolean) -> String)? = null,
-    private val recover: (ConnectionIssue) -> Unit = { end(true, it.hint) }
+    private val recover: (ConnectionIssue) -> Unit = {}
 ) {
     internal val screenOff = ScreenOff {
         close()
@@ -238,11 +238,14 @@ class HandsFree(
     private suspend fun recoveryPrompt(issue: ConnectionIssue) {
         currentCoroutineContext().ensureActive()
         action = null
+        // Pause or Stop may cancel playback without a completion callback.
+        recover(issue)
+        if (!scope.isActive) return
         status(issue.hint)
         fun finish() {
             if (!scope.isActive) return
             close()
-            recover(issue)
+            end(true, issue.hint)
         }
         handler.postDelayed({ finish() }, 15000)
         output.read(issue.hint, ::finish, ::finish)

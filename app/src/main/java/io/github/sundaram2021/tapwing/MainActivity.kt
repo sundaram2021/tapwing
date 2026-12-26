@@ -388,7 +388,7 @@ open class MainActivity : Activity() {
             else -> "Choose model"
         }
         ui.show(issue.hint, button = button) {
-            endTalk()
+            if (microphoneLease || startingLease) pauseHandsFree() else endTalk()
             when {
                 issue.needsSignIn -> signIn(true)
                 rejectedModel != null -> signIn(false)
@@ -1240,6 +1240,7 @@ open class MainActivity : Activity() {
             val service = ListeningService.active ?: return stop()
             val model = selected.takeIf { cloudConsent }
             val id = leaseGeneration
+            var recovering = false
             service.begin(HandsFree(applicationContext, chat, model, { message ->
                 if (leaseGeneration == id) {
                     readiness?.send(if (message == "Listening") ListeningService.READY else ListeningService.WAITING, null)
@@ -1248,7 +1249,7 @@ open class MainActivity : Activity() {
             }, { pause, message ->
                 if (leaseGeneration == id) {
                     if (pause) pauseHandsFree() else stop()
-                    ui.show(message)
+                    if (!pause || !recovering) ui.show(message)
                 }
             }, validate = { item, request ->
                 usageHold?.let { throw it }
@@ -1258,7 +1259,7 @@ open class MainActivity : Activity() {
                 chat.ask(item, request, null, null, null, calculator = true) {}
             }, recover = { issue ->
                 if (leaseGeneration == id) {
-                    pauseHandsFree()
+                    recovering = true
                     recoverConnection(issue)
                 }
             }))
