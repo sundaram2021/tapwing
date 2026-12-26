@@ -12,7 +12,6 @@ import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
-import android.view.Gravity
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -68,13 +67,11 @@ open class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        window.setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-        window.attributes = window.attributes.apply { y = (12 * resources.displayMetrics.density).toInt() }
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         android.os.Trace.beginSection("Tapwing.home")
         try {
             ui = Home(this)
-            setContentView(ui.root)
+            setContentView(ui.windowContent)
             session.update(muted = state?.getBoolean("muted") == true,
                 stopped = state?.getBoolean("stopped") == true, screenSharing = ScreenService.isSharing)
         } finally { android.os.Trace.endSection() }
@@ -294,7 +291,7 @@ open class MainActivity : Activity() {
             ui.show(value,true)
             return
         }
-        ui.show(value,true,"Replace selection") {
+        ui.show(value,true,"Replace selection", approval = true) {
             confirm("Replace the selected text?",value,"Replace") {
                 if (canReplace && sharedText == original && ui.response.text.toString() == value) {
                     setResult(RESULT_OK,Intent().putExtra(Intent.EXTRA_PROCESS_TEXT,value))
@@ -450,7 +447,7 @@ open class MainActivity : Activity() {
         cancelSession()
         session.stop()
         ui.status()
-        ui.show("Stopped. No further commands will run.")
+        ui.show("Stopped")
     }
     private fun clear() {
         cancelSession()
@@ -591,7 +588,7 @@ open class MainActivity : Activity() {
 
     private fun propose(command: Command, id: Long) {
         awaitingReview = true
-        ui.show(command.label(),button = "Review in Android") {
+        ui.show(command.label(),button = "Review in Android", approval = true) {
             if (revision.consume(id)) {
                 awaitingReview = false
                 endTalk()
@@ -655,7 +652,7 @@ open class MainActivity : Activity() {
         if (!session.canListen) return
         if (!foreground || attachment != null || sharedText != null || busy() || isFinishing || isDestroyed) return
         invalidate()
-        ui.handsFree.text = "End hands-free"
+        ui.handsFree.setText(R.string.end_hands_free)
         val loop = TalkSession(voice, { title, hint -> ui.status(title,hint,true) }, ::spokenTurn) { reason ->
             val hadProposal = awaitingReview
             endTalk()
@@ -675,7 +672,7 @@ open class MainActivity : Activity() {
         talk = null
         session.stop()
         ui.root.removeCallbacks(talkTimeout)
-        ui.handsFree.text = "Hands-free"
+        ui.handsFree.setText(R.string.hands_free)
         if (answering && keepAnswer) return
         if (answering) {
             invalidate()

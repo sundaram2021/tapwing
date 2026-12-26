@@ -73,6 +73,41 @@ class Home(private val ctx: Context) {
     }
 
     val root = stack()
+    private var pictureInPicture = false
+    private val pipStatus = text("", 14, MUTED)
+    private val pip = stack().apply {
+        setBackgroundColor(color(PAPER))
+        gravity = Gravity.CENTER
+        val name = text("Tapwing", 16, INK, true).apply {
+            gravity = Gravity.CENTER
+            compoundDrawablePadding = 5.dp()
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_wing, 0, 0, 0)
+        }
+        add(name, FIT)
+        add(pipStatus, FIT, top = 4)
+        visibility = View.GONE
+    }
+    val windowContent = FrameLayout(ctx).apply {
+        addView(root, FrameLayout.LayoutParams(MATCH, FIT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        addView(pip, FrameLayout.LayoutParams(MATCH, MATCH))
+        setOnApplyWindowInsetsListener { view, insets ->
+            val gutter = maxOf(10.dp(), (resources.displayMetrics.widthPixels - 420.dp()) / 2)
+            @Suppress("DEPRECATION")
+            if (pictureInPicture) view.setPadding(0, 0, 0, 0)
+            else view.setPadding(insets.systemWindowInsetLeft + gutter, insets.systemWindowInsetTop + 12.dp(),
+                insets.systemWindowInsetRight + gutter, insets.systemWindowInsetBottom + 8.dp())
+            insets
+        }
+    }
+
+    fun setPictureInPicture(enabled: Boolean) {
+        pictureInPicture = enabled
+        pip.visibility = if (enabled) View.VISIBLE else View.GONE
+        root.visibility = if (enabled) View.GONE else View.VISIBLE
+        windowContent.requestApplyInsets()
+        updateControls()
+    }
+
     private val panel = stack()
     private val title = text("Tapwing", 17, INK, true)
     val minimize = icon(R.drawable.ic_minimize, "Minimize", INK, PAPER)
@@ -87,7 +122,7 @@ class Home(private val ctx: Context) {
     val screen = control("Share screen", R.drawable.ic_share)
     val photo = icon(R.drawable.ic_photo, "Add image", INK, PAPER)
     val entry = EditText(ctx)
-    val handsFree = control("Hands-free", R.drawable.ic_voice)
+    val handsFree = control(ctx.getString(R.string.hands_free), R.drawable.ic_voice)
     val model = text("", 14, ACCENT, true)
     private val details = lazy(LazyThreadSafetyMode.NONE) { TaskPanel() }
     val preview get() = details.value.preview
@@ -158,7 +193,7 @@ class Home(private val ctx: Context) {
             visibility = View.GONE
         }
         content.add(subtitle)
-        result.apply { pad(8, 12); visibility = View.GONE }
+        result.apply { pad(8, 4); visibility = View.GONE }
         content.add(result)
 
         local.apply {
@@ -197,6 +232,7 @@ class Home(private val ctx: Context) {
 
     // Result-only controls, text selection and the bitmap view stay off the launch path.
     private inner class TaskPanel {
+        val heading = text("", 16, INK, true)
         val clear = text("Clear",14,ACCENT,true)
         val preview = ScreenPreview(ctx)
         val action = text("",15,WHITE,true)
@@ -207,7 +243,7 @@ class Home(private val ctx: Context) {
 
         init {
             val resultHeader = stack(true)
-            resultHeader.add(text("Review", 16, INK, true),0,FIT,1f)
+            resultHeader.add(heading, 0, FIT, 1f)
             resultHeader.add(share,48,48)
             resultHeader.add(read,48,48,left=5)
             clear.gravity = Gravity.CENTER
@@ -221,6 +257,7 @@ class Home(private val ctx: Context) {
                 contentDescription = "Selected frame. Tap to inspect"
             }
             result.add(preview)
+            extra.visibility = View.GONE
             extra.maxLines = 4
             result.add(extra,top=6)
             response.setTextIsSelectable(true)
@@ -280,7 +317,17 @@ class Home(private val ctx: Context) {
             state.minimized -> "Restore"
             else -> "Tapwing"
         }
-        title.contentDescription = if (state.minimized) "Restore Tapwing, ${title.text}" else null
+        if (pictureInPicture) {
+            pipStatus.text = when {
+                state.screenSharing -> if (state.muted) "Sharing · Muted" else "Sharing"
+                state.stopped -> "Stopped"
+                busy -> headline
+                state.muted -> "Muted"
+                result.visibility == View.VISIBLE -> "Task open"
+                else -> "Ready"
+            }
+        }
+        title.contentDescription = if (state.minimized) "Restore Tapwing" else null
         val showMute = busy || state.screenSharing || state.muted
         options.visibility = if (state.minimized || showMute) View.GONE else View.VISIBLE
         quit.visibility = if (active && !state.minimized) View.GONE else View.VISIBLE
@@ -300,13 +347,20 @@ class Home(private val ctx: Context) {
         updateWelcome()
     }
 
-    fun show(message: String, speakable: Boolean = false, button: String? = null, onClick: () -> Unit = {}) = with(details.value) {
+    fun show(message: String, speakable: Boolean = false, button: String? = null, approval: Boolean = false, onClick: () -> Unit = {}) = with(details.value) {
         if (result.visibility != View.VISIBLE) {
             result.visibility = View.VISIBLE
             updateWelcome()
             updateControls()
         }
         preview.marker = null
+        val compact = session?.stopped == true && button == null && !speakable
+        heading.text = when {
+            approval -> "Review"
+            compact -> message
+            else -> ""
+        }
+        response.visibility = if (compact) View.GONE else View.VISIBLE
         response.text = message
         read.visibility = if (speakable) View.VISIBLE else View.GONE
         share.visibility = read.visibility

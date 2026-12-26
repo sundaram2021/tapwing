@@ -1,12 +1,13 @@
 <resources>
     <string name="app_name">Tapwing</string>
-    <style name="Theme.Tapwing" parent="android:style/Theme.Material.Light.Dialog.NoActionBar">
+    <string name="hands_free">Hands-free</string>
+    <string name="end_hands_free">End hands-free</string>
+    <style name="Theme.Tapwing" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
+        <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:colorAccent">#244AD1</item>
-        <item name="android:backgroundDimAmount">0.12</item>
-        <item name="android:windowCloseOnTouchOutside">false</item>
-        <item name="android:windowMinWidthMinor">94%</item>
-        <item name="android:windowMinWidthMajor">60%</item>
     </style>
 </resources>
