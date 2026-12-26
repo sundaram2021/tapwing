@@ -34,6 +34,7 @@ class DeviceChecks : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         argumentsForPreview = arguments?.getString("preview") == "true"
+        sandboxChanges = arguments?.getString("deviceChanges") == "true"
         start()
     }
 
@@ -135,6 +136,12 @@ class DeviceChecks : Instrumentation() {
     override fun onStart() {
         val results = Bundle()
         try {
+            if (sandboxChanges) {
+                checkDeviceChanges(targetContext, results)
+                results.putString("status", "PASS")
+                finish(Activity.RESULT_OK, results)
+                return
+            }
             val intent = Intent(targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             val activity = startActivitySync(intent)
@@ -293,6 +300,11 @@ class DeviceChecks : Instrumentation() {
         home.setPictureInPicture(true)
         check(home.root.visibility == View.GONE)
         check(home.windowContent.items().filterIsInstance<TextView>().any { it.text == "Sharing · Muted" })
+        home.liveFrame(Bitmap.createBitmap(120, 240, Bitmap.Config.RGB_565))
+        check(home.windowContent.items().any { it.contentDescription == "Local screen preview" })
+        home.renderSession(idle.copy(screenSharing = true, paused = true, minimized = true))
+        check(home.windowContent.items().none { it.contentDescription == "Local screen preview" })
+        check((home.pause as TextView).text == "Resume")
         home.setPictureInPicture(false)
         check(home.root.visibility == View.VISIBLE)
         home.renderSession(idle)
@@ -304,4 +316,5 @@ class DeviceChecks : Instrumentation() {
     }
 
     private var argumentsForPreview = false
+    private var sandboxChanges = false
 }

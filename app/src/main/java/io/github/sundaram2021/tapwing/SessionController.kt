@@ -5,7 +5,8 @@ data class SessionState(
     val screenSharing: Boolean = false,
     val muted: Boolean = false,
     val stopped: Boolean = false,
-    val minimized: Boolean = false
+    val minimized: Boolean = false,
+    val paused: Boolean = false
 )
 
 /** Activity-owned; all transitions, including service notifications, run on the main thread. */
@@ -18,9 +19,10 @@ class SessionController(private val onChange: (SessionState) -> Unit) {
         screenSharing: Boolean = state.screenSharing,
         muted: Boolean = state.muted,
         stopped: Boolean = state.stopped,
-        minimized: Boolean = state.minimized
+        minimized: Boolean = state.minimized,
+        paused: Boolean = state.paused
     ) {
-        val next = SessionState(signedIn, screenSharing, muted, stopped, minimized)
+        val next = SessionState(signedIn, screenSharing, muted, stopped, minimized, screenSharing && paused)
         if (next == state) return
         state = next
         onChange(next)

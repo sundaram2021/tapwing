@@ -74,17 +74,27 @@ class Home(private val ctx: Context) {
 
     val root = stack()
     private var pictureInPicture = false
-    private val pipStatus by lazy(LazyThreadSafetyMode.NONE) { text("", 14, MUTED) }
+    private val pipStatus by lazy(LazyThreadSafetyMode.NONE) {
+        text("", 13, WHITE, true).apply {
+            background = shape(ACCENT, 20)
+            pad(10, 4)
+            gravity = Gravity.CENTER
+        }
+    }
+    private val liveSlot = FrameLayout(ctx).apply { visibility = View.GONE }
+    private var live: ImageView? = null
+    private val pipName by lazy(LazyThreadSafetyMode.NONE) {
+        text("Tapwing", 16, INK, true).apply {
+            gravity = Gravity.CENTER
+            compoundDrawablePadding = 5.dp()
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_wing, 0, 0, 0)
+        }
+    }
     private val pip by lazy(LazyThreadSafetyMode.NONE) {
         stack().apply {
             setBackgroundColor(color(PAPER))
             gravity = Gravity.CENTER
-            val name = text("Tapwing", 16, INK, true).apply {
-                gravity = Gravity.CENTER
-                compoundDrawablePadding = 5.dp()
-                setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_wing, 0, 0, 0)
-            }
-            add(name, FIT)
+            add(pipName, FIT)
             add(pipStatus, FIT, top = 4)
         }
     }
@@ -103,6 +113,7 @@ class Home(private val ctx: Context) {
     fun setPictureInPicture(enabled: Boolean) {
         if (pictureInPicture == enabled) return
         pictureInPicture = enabled
+        live?.let { placeLive(it) }
         if (enabled) windowContent.addView(pip, FrameLayout.LayoutParams(MATCH, MATCH))
         else windowContent.removeView(pip)
         root.visibility = if (enabled) View.GONE else View.VISIBLE
@@ -111,6 +122,14 @@ class Home(private val ctx: Context) {
     }
 
     private val panel = stack()
+    val pause = text("Pause", 14, WHITE, true).apply {
+        background = ripple(ACCENT, 24)
+        gravity = Gravity.CENTER
+        pad(10, 6)
+        minHeight = 48.dp()
+        isFocusable = true
+        visibility = View.GONE
+    }
     private val title = text("Tapwing", 17, INK, true)
     val minimize = icon(R.drawable.ic_minimize, "Minimize", INK, PAPER)
     val restore get() = title
@@ -157,7 +176,8 @@ class Home(private val ctx: Context) {
         header.add(title, 0, FIT, 1f)
         header.add(options, 48, 48)
         header.add(mute, 48, 48)
-        header.add(stop, 48, 48)
+        header.add(pause, FIT)
+        header.add(stop, 48, 48, left = 5)
         header.add(minimize, 48, 48)
         header.add(quit, 48, 48)
         root.add(header)
@@ -195,6 +215,7 @@ class Home(private val ctx: Context) {
             visibility = View.GONE
         }
         content.add(subtitle)
+        content.add(liveSlot, MATCH, 176)
         result.apply { pad(8, 4); visibility = View.GONE }
         content.add(result)
 
@@ -280,7 +301,8 @@ class Home(private val ctx: Context) {
     }
 
     private fun updateWelcome() {
-        welcome.visibility = if (result.visibility == View.GONE && headline.isBlank() && connect.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        val idle = session?.screenSharing != true && result.visibility == View.GONE && headline.isBlank()
+        welcome.visibility = if (idle && connect.visibility == View.VISIBLE) View.VISIBLE else View.GONE
     }
 
     fun status(title: String = "", hint: String = "", busy: Boolean = false) {
@@ -296,6 +318,8 @@ class Home(private val ctx: Context) {
     private var session: SessionState? = null
 
     fun renderSession(state: SessionState) {
+        if (state.paused || state.stopped || !state.screenSharing) liveFrame(null)
+        if ((state.paused || state.stopped) && details.isInitialized()) preview.marker = null
         session = state
         panel.visibility = if (state.minimized) View.GONE else View.VISIBLE
         title.isClickable = state.minimized
@@ -304,6 +328,9 @@ class Home(private val ctx: Context) {
         mute.setImageResource(if (state.muted) R.drawable.ic_muted else R.drawable.ic_mic)
         mute.contentDescription = if (state.muted) "Unmute" else "Mute"
         screen.text = if (state.screenSharing) "Review frame" else "Share screen"
+        pause.visibility = if (state.screenSharing) View.VISIBLE else View.GONE
+        pause.text = if (state.paused) "Resume" else "Pause"
+        title.setCompoundDrawablesRelativeWithIntrinsicBounds(if (state.screenSharing) 0 else R.drawable.ic_wing, 0, 0, 0)
         connect.text = if (state.signedIn) "Connect to ChatGPT" else "Sign in with ChatGPT"
         updateWelcome()
         updateControls()
@@ -313,7 +340,11 @@ class Home(private val ctx: Context) {
         val state = session ?: return
         val active = busy || state.screenSharing || (!state.stopped && result.visibility == View.VISIBLE)
         title.text = when {
-            state.screenSharing -> "Sharing"
+            state.screenSharing -> when {
+                state.paused -> "Paused"
+                state.minimized -> "Sharing"
+                else -> "Viewing locally"
+            }
             state.muted -> "Muted"
             headline.isNotBlank() -> headline
             state.minimized -> "Restore"
@@ -321,7 +352,11 @@ class Home(private val ctx: Context) {
         }
         if (pictureInPicture) {
             pipStatus.text = when {
-                state.screenSharing -> if (state.muted) "Sharing · Muted" else "Sharing"
+                state.screenSharing -> when {
+                    state.paused -> "Paused"
+                    state.muted -> "Sharing · Muted"
+                    else -> "Viewing locally"
+                }
                 state.stopped -> "Stopped"
                 busy -> headline
                 state.muted -> "Muted"
@@ -332,7 +367,7 @@ class Home(private val ctx: Context) {
         title.contentDescription = if (state.minimized) "Restore Tapwing" else null
         val showMute = busy || state.screenSharing || state.muted
         options.visibility = if (state.minimized || showMute) View.GONE else View.VISIBLE
-        quit.visibility = if (active && !state.minimized) View.GONE else View.VISIBLE
+        quit.visibility = if (state.screenSharing || (active && !state.minimized)) View.GONE else View.VISIBLE
         stop.visibility = if (active) View.VISIBLE else View.GONE
         mute.visibility = if (showMute) View.VISIBLE else View.GONE
         mic.visibility = if (busy || state.muted) View.GONE else View.VISIBLE
@@ -368,10 +403,47 @@ class Home(private val ctx: Context) {
         share.visibility = read.visibility
         action.visibility = if (button == null) View.GONE else View.VISIBLE
         action.text = button
-        if (button != null) action.setOnClickListener { onClick() } else action.setOnClickListener(null)
+        action.isEnabled = button != null
+        if (button != null) action.setOnClickListener {
+            if (approval) {
+                if (!it.isEnabled) return@setOnClickListener
+                it.isEnabled = false
+                it.setOnClickListener(null)
+            }
+            onClick()
+        } else action.setOnClickListener(null)
+    }
+
+    // A single borrowed frame moves with the panel. Never paint guidance onto live pixels.
+    fun liveFrame(bitmap: Bitmap?) {
+        if (bitmap == null || session?.paused == true || session?.stopped == true) {
+            val view = live ?: return
+            view.setImageDrawable(null)
+            (view.parent as? ViewGroup)?.removeView(view)
+            live = null
+            liveSlot.visibility = View.GONE
+            if (pictureInPicture) pipName.visibility = View.VISIBLE
+            return
+        }
+        val view = live ?: ImageView(ctx).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Local screen preview"
+            live = this
+            placeLive(this)
+        }
+        view.setImageBitmap(bitmap)
+    }
+
+    private fun placeLive(view: ImageView) {
+        (view.parent as? ViewGroup)?.removeView(view)
+        liveSlot.visibility = if (pictureInPicture) View.GONE else View.VISIBLE
+        pipName.visibility = if (pictureInPicture) View.GONE else View.VISIBLE
+        if (pictureInPicture) pip.addView(view, 0, LayoutParams(MATCH, 0, 1f))
+        else liveSlot.addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
     fun attachment(bitmap: Bitmap?, snippet: String?) = with(details.value) {
+        preview.marker = null
         preview.setImageBitmap(bitmap)
         preview.visibility = if (bitmap == null) View.GONE else View.VISIBLE
         extra.text = snippet
@@ -379,6 +451,7 @@ class Home(private val ctx: Context) {
     }
 
     fun reset() {
+        liveFrame(null)
         if (details.isInitialized()) {
             show("")
             attachment(null,null)

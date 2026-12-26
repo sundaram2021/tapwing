@@ -22,9 +22,15 @@ Windows users can run `gradlew.bat`. The minimum Android version is 8.0 (API 26)
 | `Timer 5 minutes` or `Alarm 7:30 am` | Review, then hand off to Clock |
 | `Maps coffee nearby` or `Search for train times` | Review a Maps or browser query |
 | `Calendar Dentist` | Prepare a calendar title in the native editor |
+| `Move Dentist to tomorrow` | Review one local event starting today; keep its time and duration |
+| `Set media volume to 30%` | Review the exact device volume step |
 | `Dial 5551234` or `Text 5551234 On my way` | Open a dialer or message draft after review |
 
 Tap **Try “timer 5 minutes” on device** to preview a timer. For any app handoff, check the preview and tap **Review in Android** to proceed. Editing the command cancels the pending approval. Check the destination app to confirm the action succeeded. Search and map results may require data. Tapwing requests no direct call or send permission.
+
+**Direct changes** come only from typed commands or final speech, not a model, screen or shared text. Confirm within 30 seconds. Tapwing checks the device again and reads back the result. Use Android split screen to keep the destination visible beside Tapwing. Stop cannot undo an already submitted change.
+
+Calendar permission is optional and grants broad read/write access. For a move, Tapwing checks today's exact title locally, shows the calendar, account and times, and refuses ambiguous matches, synced calendars, all-day or overnight events, guests and repeats. Many phones have no local calendar; use the native calendar editor instead. Calendar data isn't added to chat.
 
 ## Session controls
 
@@ -56,9 +62,9 @@ On Android 12 or later, install an offline speech language and an offline system
 ## Screen guidance
 
 1. Choose **Share screen → Choose screen**. Allow notifications for the Stop control and approve Android's capture prompt. Prefer a single app when available. If notifications are disabled, use **Add image** instead.
-2. Switch to the desired view. In the Tapwing notification, choose **Review frame** to end capture and inspect the latest frame, or **Stop** to discard it. Capture ends after one minute. Protected surfaces may appear blank.
-3. Inspect the preview, then ask a question with a connected ChatGPT model. Approve sending the displayed frame. Use **Clear** to discard it. For small text, crop an image before sharing it into Tapwing.
-4. Ask where to tap. If the model returns a valid location, a ring marks the suggestion in the preview. Tap the preview to enlarge it. Verify guidance yourself. Tapwing never taps the indicated spot.
+2. **Minimize** for a local PiP preview while using the other app. Tap the pinned window for controls. **Pause** detaches the capture surface and discards frames. **Resume** uses the remaining time. **Stop**, lock, Android revocation or the one-minute timeout ends viewing. Protected surfaces, including Tapwing itself, can appear black.
+3. Choose **Review frame** in PiP before expanding, or tap the notification to return. Inspect the still; capture continues separately. Ask a question with a connected ChatGPT model and approve sending that one image. No video or automatic uploads. Use **Clear** to end viewing and discard the task.
+4. Ask where to tap. A valid suggestion draws an arrow and callout on the reviewed still only. A changed local preview clears the cue. Tap the still to enlarge it. Verify guidance yourself. Tapwing never taps the indicated spot.
 5. Android's Share menu can pass an image or text for review. Tap a shared text snippet to read the full selection before sending. Shared material alone never starts an action.
 
 ## Connect ChatGPT

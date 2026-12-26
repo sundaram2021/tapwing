@@ -16,6 +16,22 @@ Expect `status=PASS`. The harness checks that **Sign in with ChatGPT** is the on
 - `selection=PASS` requires API 29+. A debug-only editor sends command-like text through **Edit on device → Clean up spaces** and receives the replacement only after confirmation. Older versions skip this check.
 - `keystore=PASS` checks persistence and removal with a separate test key and record. The harness also compresses a synthetic high-entropy image under the small-frame budget and times 1,000 warmed command parses. Parser timing excludes speech, drawing, startup, network and launching destination apps.
 
+## Live viewing and reviewed changes
+
+On a disposable emulator only, run the opt-in fixture after installing both APKs. It temporarily changes and restores media volume, creates a uniquely named local test calendar, checks ambiguous and stale moves, verifies the moved event and removes the fixture.
+
+```sh
+adb shell pm grant io.github.sundaram2021.tapwing android.permission.READ_CALENDAR
+adb shell pm grant io.github.sundaram2021.tapwing android.permission.WRITE_CALENDAR
+adb shell am instrument -w -e deviceChanges true io.github.sundaram2021.tapwing.test/io.github.sundaram2021.tapwing.DeviceChecks
+adb shell pm revoke io.github.sundaram2021.tapwing android.permission.READ_CALENDAR
+adb shell pm revoke io.github.sundaram2021.tapwing android.permission.WRITE_CALENDAR
+```
+
+Expect volume, calendar_move and status to pass. In split screen, open Sound settings and request “volume 30%”. Check that changing the request cancels approval, then confirm and compare the media slider with the reported step. For screen sharing, try both an app and the entire display. Minimize, navigate in Settings and check the preview follows. Review in PiP and expand: the still should not change as the live preview updates. Pause must clear both images, Resume must only show new pixels and Stop must remove the notification. Repeat with lock and timeout. No sign-in is needed for these checks.
+
+While a debug build is viewing, run `adb shell dumpsys activity service io.github.sundaram2021.tapwing/.capture.ScreenService`. The in-memory sample counts changed thumbnails only, from image acquisition through binding to the preview view. It excludes waiting for an image, scheduling before acquisition, composition, actual display and network time. On one Android 15 Google Play x86_64 emulator run (2 cores, 2816 MiB, SwiftShader), navigating Settings gave 62 samples, p50 47 ms and p95 327 ms. The count held during notification Pause and increased after Resume. Protected pixels weren't inspected. On timeout, verify the pinned window closes and Tapwing reopens normally.
+
 ## Check Minimize on Android 14
 
 1. Allow picture-in-picture (PiP) for Tapwing in Android Settings. Open the main Settings page, then launch Tapwing with `adb shell am start -n io.github.sundaram2021.tapwing/.MainActivity` so Settings is behind it.

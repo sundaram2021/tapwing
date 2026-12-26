@@ -32,7 +32,7 @@ class SelectionActivity : MainActivity()
 open class MainActivity : Activity() {
     private lateinit var ui: Home
     private val session = SessionController { ui.renderSession(it) }
-    private val compact = lazy { CompactWindow(this, ::stop) }
+    private val compact = lazy { CompactWindow(this, ::stop, ScreenService::togglePause, ::previewFrame) }
     private val memory = ConversationMemory()
     private var pendingMic = false
     private var permissionRequest: Int? = null
@@ -67,6 +67,11 @@ open class MainActivity : Activity() {
     private var pendingCapture = false
     private var cloudConsent = false
     private var wasCapturing = false
+    private var reviewingCapture = false
+    private var lastVersion = 0L
+    private var enlarged: AlertDialog? = null
+    private var pendingMove: DeviceChange.Move? = null
+    private var preparingChange = false
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -92,6 +97,7 @@ open class MainActivity : Activity() {
         })
         ui.connect.setOnClickListener { endTalk(); connect() }
         ui.stop.setOnClickListener { stop() }
+        ui.pause.setOnClickListener { ScreenService.togglePause() }
         ui.mute.setOnClickListener { toggleMute() }
         ui.minimize.setOnClickListener { minimize() }
         ui.restore.setOnClickListener { restore() }
@@ -107,15 +113,15 @@ open class MainActivity : Activity() {
         }
         ui.onText = { sharedText?.let { info("Shared text",it) } }
         ui.onPreview = { attachment?.let { image ->
-            AlertDialog.Builder(this).setView(ScreenPreview(this).apply {
+            enlarged = AlertDialog.Builder(this).setView(ScreenPreview(this).apply {
                 setImageBitmap(image)
                 marker = ui.preview.marker
                 adjustViewBounds = true
-            }).setPositiveButton("Close",null).show()
+            }).setPositiveButton("Close",null).setOnDismissListener { enlarged = null }.show()
         } }
         ui.handsFree.setOnClickListener { askHandsFree() }
         ui.entry.setOnClickListener { pauseVoice() }
-        ui.mic.setOnClickListener { if (busy()) stop() else microphone() }
+        ui.mic.setOnClickListener { if (voiceBusy()) stop() else microphone() }
         ui.send.setOnClickListener { submit(ui.entry.text.toString()) }
         ui.entry.setOnEditorActionListener { _, id, _ ->
             if (id != EditorInfo.IME_ACTION_SEND) false else {
@@ -127,7 +133,7 @@ open class MainActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                if (!awaitingReview) return
+                if (!awaitingReview && !preparingChange && pendingMove == null) return
                 endTalk()
                 invalidate()
                 ui.status()
@@ -155,17 +161,46 @@ open class MainActivity : Activity() {
     private fun observeCapture() {
         if (captureObserver != null) return
         captureObserver = tasks.launch {
-            ScreenService.active.collect { active ->
-                session.update(screenSharing = active)
-                if (active) {
-                    wasCapturing = true
-                    ui.status("Sharing locally", "Switch apps, then use the notification", true)
-                } else if (wasCapturing) {
-                    wasCapturing = false
-                    if (!busy()) ui.status()
+            ScreenService.active.collect { view ->
+                val transition = wasCapturing != view.sharing || session.state.paused != view.paused
+                session.update(screenSharing = view.sharing, paused = view.paused)
+                ui.liveFrame(view.thumbnail)
+                if (view.thumbnail != null) ScreenService.previewBound(view)
+                if (transition) {
+                    wasCapturing = view.sharing
+                    if (compact.isInitialized()) compact.value.refresh(session.state)
+                    when {
+                        !view.sharing || view.paused -> {
+                            pauseVoice()
+                            invalidate()
+                            discardReview()
+                            ui.status()
+                            ui.show(if (view.paused) "Viewing paused. Resume before the minute ends." else "Viewing stopped.")
+                            if (!view.sharing && isInPictureInPictureMode && !isFinishing) finish()
+                        }
+                        else -> ui.status("Viewing locally", "Minimize to follow another app")
+                    }
+                } else if (view.sharing && view.version != lastVersion) {
+                    if (awaitingReview) {
+                        invalidate()
+                        ui.show("Screen changed. Ask again to review the action.")
+                    }
+                    if (reviewingCapture) {
+                        enlarged?.dismiss()
+                        if (ui.preview.marker != null) ui.show("Screen changed. Review a fresh frame for guidance.")
+                    }
                 }
+                lastVersion = view.version
             }
         }
+    }
+
+    private fun discardReview() {
+        if (!reviewingCapture) return
+        enlarged?.dismiss()
+        reviewingCapture = false
+        attachment = null
+        ui.attachment(null, null)
     }
 
     private fun connect() {
@@ -260,8 +295,8 @@ open class MainActivity : Activity() {
         )
         AlertDialog.Builder(this).setTitle("Tapwing").setItems(items.toTypedArray()) { _, i ->
             when (i) {
-                0 -> info("Try a command", "Open Camera\nOpen Calculator\nWi-Fi settings\nOpen Bluetooth\nTimer 5 minutes\nAlarm 7:30 am\nMaps coffee nearby\nSearch for sunset times\nCalendar Lunch with Sam\nDial 5551234\nText 5551234 See you soon\n\nVoice uses the offline language installed on your phone. Commands are in English. For other questions, choose ChatGPT.")
-                1 -> info("Your data", "Tapwing has no account server, analytics or saved task history. Offline voice uses your device. Screen sharing keeps the latest frame in memory until you stop or review it. Clear removes the reviewed item.\n\nChatGPT requests go to OpenAI. External apps and your keyboard have their own privacy rules. Forgetting a connection clears local credentials. Revoke provider access separately in ChatGPT settings.")
+                0 -> info("Try a command", "Open Camera\nOpen Calculator\nWi-Fi settings\nOpen Bluetooth\nTimer 5 minutes\nAlarm 7:30 am\nMaps coffee nearby\nSearch for sunset times\nSet media volume to 30%\nCalendar Lunch with Sam\nMove Lunch with Sam to tomorrow\nDial 5551234\nText 5551234 See you soon\n\nVoice uses the offline language installed on your phone. Commands are in English. For other questions, choose ChatGPT.")
+                1 -> info("Your data", "Tapwing has no account server, analytics or saved task history. Offline voice uses your device. Screen sharing keeps the latest local frame and your reviewed still in memory. Pause and Stop discard both. Calendar moves are checked locally and require confirmation.\n\nChatGPT requests go to OpenAI. External apps and your keyboard have their own privacy rules. Forgetting a connection clears local credentials. Revoke provider access separately in ChatGPT settings.")
                 2 -> confirm("Forget ChatGPT?", "Remove this phone’s encrypted sign-in details and return to local commands. To revoke access, also disconnect in ChatGPT settings.", "Forget") {
                     clear()
                     cloudConsent = false
@@ -395,6 +430,7 @@ open class MainActivity : Activity() {
         private const val CAPTURE = 23
         private const val IMAGE = 24
         private const val TALK = 25
+        private const val CALENDAR = 26
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -432,9 +468,12 @@ open class MainActivity : Activity() {
         setIntent(Intent(this, MainActivity::class.java))
     }
 
-    private fun busy() = talk != null || task?.isActive == true || listening || ScreenService.isSharing
+    private fun voiceBusy() = talk != null || task?.isActive == true || listening
+    private fun busy() = voiceBusy() || ScreenService.isSharing
     private fun invalidate() {
         revision.next()
+        pendingMove = null
+        preparingChange = false
         browserReturn = null
         if (awaitingReview) ui.show("Previous action canceled.")
         awaitingReview = false
@@ -465,7 +504,7 @@ open class MainActivity : Activity() {
         pauseVoice()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.entry.windowToken,0)
         session.update(minimized = true)
-        if (this !is SelectionActivity && !compact.value.enter()) {
+        if (this !is SelectionActivity && !compact.value.enter(session.state)) {
             toast("Picture-in-picture unavailable. Tap Restore to return.")
         }
     }
@@ -497,6 +536,7 @@ open class MainActivity : Activity() {
         permissionRequest = null
         endTalk()
         invalidate()
+        discardReview()
         ScreenService.stop(this)
     }
 
@@ -571,21 +611,19 @@ open class MainActivity : Activity() {
         if (request.equals("stop",true)) return stop()
         session.begin()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.entry.windowToken,0)
-        if (ScreenService.isSharing) {
-            previewFrame()
-            return
-        }
         invalidate()
         ui.status()
         localReply(request)?.let {
             ui.show(it,true)
             return
         }
+        DeviceChange.parse(request)?.let { return prepareChange(it) }
         val local = Commands.parse(request)
         if (local != null) {
             propose(local,revision.next())
             return
         }
+        if (ScreenService.isSharing && attachment == null) return previewFrame()
         val model = selected
         if (model == null) {
             ui.show("Connect ChatGPT for that question, or try “open Camera”, “timer 5 minutes” or “Wi-Fi settings”.",
@@ -620,6 +658,7 @@ open class MainActivity : Activity() {
         ui.show("Waiting for ${model.name}…")
         work("Thinking…","Tap Stop to interrupt") { ticket ->
             answering = true
+            val startVersion = lastVersion
             val encoded = withContext(Dispatchers.Default) { image?.let { Frames.encode(it, Frames.budget(this@MainActivity)) } }
             val result = withContext(Dispatchers.IO) {
                 chat.ask(model,request,encoded,shared,previous) { delta ->
@@ -633,8 +672,12 @@ open class MainActivity : Activity() {
             when {
                 suggested != null -> propose(suggested,ticket)
                 guide != null -> {
-                    ui.show(guide.instruction,true)
-                    ui.preview.marker = guide
+                    if (reviewingCapture && startVersion != ScreenService.active.value.version) {
+                        ui.show("Screen changed. Review a fresh frame for guidance.")
+                    } else {
+                        ui.show("On the reviewed image: ${guide.instruction}",true)
+                        ui.preview.marker = guide
+                    }
                 }
                 session != null -> ui.show(result)
                 else -> presentText(result)
@@ -643,6 +686,58 @@ open class MainActivity : Activity() {
                 if (suggested != null) {
                     session.reply("${suggested.label()}. Tap Review to continue.", timer = suggested is Command.Timer)
                 } else session.reply(result, exchange = memory.previous)
+            }
+        }
+    }
+
+    private val calendarPermissions = arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+    private fun calendarAllowed() = calendarPermissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+    private fun prepareChange(change: DeviceChange) {
+        if (change is DeviceChange.Move && !calendarAllowed()) {
+            pendingMove = change
+            confirm("Allow Calendar access?", "Android grants access to all calendars. Tapwing checks today for one local, nonrepeating event named “${change.title}” without guests. Nothing moves until you confirm the calendar and times.", "Continue") {
+                if (pendingMove === change && permissionRequest == null) {
+                    permissionRequest = CALENDAR
+                    requestPermissions(calendarPermissions, CALENDAR)
+                }
+            }
+            return
+        }
+        work("Checking on device…", "Nothing changed yet") { id ->
+            preparingChange = true
+            val review = try {
+                withContext(Dispatchers.IO) { DeviceChanges(applicationContext).prepare(change) }
+            } finally {
+                if (revision.valid(id)) preparingChange = false
+            }
+            if (!revision.valid(id)) return@work
+            if (review == null) {
+                ui.show(if (change is DeviceChange.Move)
+                    "Need one matching timed event today on a local calendar, without guests or repeats. Check Calendar manually."
+                    else "Media volume is fixed on this device.")
+                return@work
+            }
+            val expires = android.os.SystemClock.elapsedRealtime() + 30_000
+            awaitingReview = true
+            ui.show(review.detail, button = review.button, approval = true) {
+                if (foreground && revision.consume(id)) {
+                    awaitingReview = false
+                    if (android.os.SystemClock.elapsedRealtime() >= expires ||
+                        getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) {
+                        ui.show("Review expired. Ask again to check the current state.")
+                    } else {
+                        ui.show("Applying on device…")
+                        work("Checking result…", "On this phone") { ticket ->
+                            val result = withContext(Dispatchers.IO) {
+                                try { review.apply() }
+                                catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { "Couldn’t verify the change. Check the device before trying again." }
+                            }
+                            if (revision.valid(ticket)) ui.show(result)
+                        }
+                    }
+                }
             }
         }
     }
@@ -748,7 +843,7 @@ open class MainActivity : Activity() {
             text.equals("what time is it",true) -> android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date())
             text.equals("what day is it",true) -> java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL).format(java.util.Date())
             text.equals("help",true) || text.equals("what can you do",true) ->
-                "Try a five minute timer, open Camera, Wi-Fi settings or ask what time it is."
+                "Try ‘volume 30%’, ‘move Lunch to tomorrow’ for a local event, ‘open Camera’ or ‘timer five minutes’."
             else -> null
         }
     }
@@ -758,6 +853,10 @@ open class MainActivity : Activity() {
         val local = session.command(text)
         invalidate()
         ui.entry.setText(text)
+        DeviceChange.parse(text)?.let {
+            endTalk()
+            return prepareChange(it)
+        }
         if (local != null) {
             propose(local,revision.next())
             val instruction = if (local is Command.Timer) "Tap Review or say a new duration." else "Tap Review to continue."
@@ -811,7 +910,7 @@ open class MainActivity : Activity() {
     private fun capture() {
         endTalk()
         if (ScreenService.isSharing) return previewFrame()
-        confirm("Share a screen locally?", "Tapwing keeps one frame in memory for up to a minute while sharing. Choose one app when possible. Use the notification to review the last frame or stop. Nothing goes to a model without your approval.", "Choose screen") {
+        confirm("Share a screen locally?", "Choose one app or your whole display. Minimize for a local live preview. Review keeps a separate still while viewing continues for up to one minute. Protected screens can be blank. Pause or Stop from the notification. Nothing goes to a model without your approval.", "Choose screen") {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 requestPermission(Manifest.permission.POST_NOTIFICATIONS, NOTIFY)
             } else beginCapture()
@@ -834,16 +933,19 @@ open class MainActivity : Activity() {
     }
 
     private fun previewFrame() {
-        val image = ScreenService.take(this)
+        if (ScreenService.active.value.paused) return toast("Resume viewing first.")
+        val image = ScreenService.snapshot()
         invalidate()
         ui.status()
         if (image == null) {
-            ui.show("No frame was available. Try sharing an app again.")
+            ui.show("No frame available yet. Switch to a visible app, then review again.")
             return
         }
+        reviewingCapture = true
         attachment = image
         sharedText = null
         review()
+        if (isInPictureInPictureMode) toast("Frame captured. Expand Tapwing to review.")
     }
 
     @Deprecated("Framework activity callback")
@@ -873,6 +975,13 @@ open class MainActivity : Activity() {
         super.onRequestPermissionsResult(code,permissions,grants)
         if (code != permissionRequest) return
         permissionRequest = null
+        if (code == CALENDAR) {
+            val move = pendingMove ?: return
+            pendingMove = null
+            if (calendarAllowed()) prepareChange(move)
+            else ui.show("Calendar permission not granted. No event changed.")
+            return
+        }
         if (grants.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
             ui.show(if (code == NOTIFY) "Notifications are needed for the Stop control. You can select an image instead." else "You can still type commands.")
         } else when (code) {
