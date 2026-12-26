@@ -648,7 +648,7 @@ open class MainActivity : Activity() {
                 speaking = false
                 scheduleListen()
             }
-            voice.read(speech ?: message, ::done, ::done)
+            voice.readIn(Voice.commandLocale, speech ?: message, ::done, ::done)
         }
     }
 

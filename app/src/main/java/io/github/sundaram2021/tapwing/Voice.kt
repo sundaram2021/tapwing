@@ -91,7 +91,10 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
         } catch (_: RuntimeException) { stop(); failed(UNAVAILABLE) }
     }
 
-    override fun read(text: String, done: () -> Unit, failed: () -> Unit) {
+    override fun read(text: String, done: () -> Unit, failed: () -> Unit) =
+        readIn(readLocale, text, done, failed)
+
+    fun readIn(locale: Locale, text: String, done: () -> Unit, failed: () -> Unit) {
         stop()
         val ticket = generation
         fun complete(success: Boolean) {
@@ -105,7 +108,7 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
             val engine = tts ?: return complete(false)
             try {
                 val local = engine.voices?.firstOrNull {
-                    it.locale.language == readLocale.language &&
+                    it.locale.language == locale.language &&
                         !it.isNetworkConnectionRequired &&
                         TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
                 }
