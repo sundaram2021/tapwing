@@ -48,6 +48,7 @@ class DeviceChecks : Instrumentation() {
     private var keyboardOnly = false
     private var notificationOnly = false
     private var switchTimeout = false
+    private var droppedSelect = false
 
     override fun newActivity(cl: ClassLoader, className: String, intent: Intent): Activity {
         if ((notificationOnly || missingPack || switchTimeout) && className == MainActivity::class.java.name) return SpeechFixtureActivity().apply { supported = missingPack }
@@ -61,6 +62,7 @@ class DeviceChecks : Instrumentation() {
         calculatorOnly = arguments?.getString("calculatorOnly") == "true"
         missingPack = arguments?.getString("missingPack") == "true"
         keyboardOnly = arguments?.getString("keyboardOnly") == "true"
+        droppedSelect = arguments?.getString("droppedSelect") == "true"
         switchTimeout = arguments?.getString("switchTimeout") == "true"
         notificationOnly = arguments?.getString("notificationOnly") == "true"
         super.onCreate(arguments)
@@ -390,7 +392,7 @@ class DeviceChecks : Instrumentation() {
             if (switchTimeout) {
                 check(Frames.link(targetContext) == Link.OFFLINE)
                 checkDelayedStop(activity as SpeechFixtureActivity)
-                results.putString("delayed_switch_stop", "PASS")
+                results.putString(if (droppedSelect) "fresh_scan_after_dropped_select" else "delayed_switch_stop", "PASS")
                 finish(Activity.RESULT_OK, results)
                 return
             }
@@ -619,13 +621,27 @@ class DeviceChecks : Instrumentation() {
             SystemClock.sleep(6000)
             runOnMainSync {
                 check(stop === control("Stop") && stop.hasFocus() && bounds(stop) == before)
-                check(stop.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
+                val click = android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK
+                if (droppedSelect) {
+                    // No click reaches the app. Scan the newly exposed cue instead.
+                    stop.clearFocus()
+                    check(!control("Speak").isShown)
+                    val dismiss = root.items().filterIsInstance<TextView>().single {
+                        it.isShown && it.text == "Listening ended. Dismiss"
+                    }
+                    check(dismiss.isFocusable && dismiss.isClickable && dismiss.performAccessibilityAction(click, null))
+                } else check(stop.performAccessibilityAction(click, null))
             }
             waitForIdleSync()
             runOnMainSync {
                 check(!android.graphics.Rect.intersects(before, bounds(control("Speak"))))
                 check(activity.listeners == 1 && activity.input.starts == 1 && activity.direct.starts == 0)
                 check(activity.probes == 0 && activity.requested == null && ListeningService.active == null)
+                check(control("Speak").performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
+            }
+            waitForIdleSync()
+            runOnMainSync {
+                check(activity.probes == 1 && activity.direct.starts == 1 && activity.listeners == 1)
             }
         } finally {
             runOnMainSync { activity.finish() }

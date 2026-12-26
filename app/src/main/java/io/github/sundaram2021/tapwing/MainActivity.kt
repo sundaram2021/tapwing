@@ -170,9 +170,9 @@ open class MainActivity : Activity() {
         }
         ui.connect.setOnClickListener { endTalk(); connect() }
         ui.stop.setOnClickListener { stop() }
+        ui.dismissTimeout.setOnClickListener { if (ui.awaitingStop) stop() }
         if (session.state.stopped && state?.getBoolean("awaitingStop") == true) {
             ui.holdStop(true)
-            ui.feedback(Feedback.GUIDE, LISTENING_ENDED)
         }
         ui.mute.setOnClickListener { toggleMute() }
         ui.minimize.setOnClickListener { minimize() }
@@ -573,7 +573,6 @@ open class MainActivity : Activity() {
     }
 
     companion object {
-        private const val LISTENING_ENDED = "Listening ended. Select Stop to dismiss."
         private const val MIC = 21
         private const val SETUP = 25
     }
@@ -699,7 +698,6 @@ open class MainActivity : Activity() {
         ui.status()
         spoken = false
         ui.show(timeout ?: "Stopped")
-        if (timeout != null) ui.feedback(Feedback.GUIDE, LISTENING_ENDED)
     }
     private fun clear() {
         cancelSession()

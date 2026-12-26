@@ -138,6 +138,11 @@ class Home(private val ctx: Context) {
     private val menu = icon(R.drawable.ic_wing, "Tapwing tools and sign-in", SKY, INK)
     private val composer = stack(true)
     private val bar = stack()
+    // A fresh scan target if Switch Access loses its pre-timeout Stop selection.
+    val dismissTimeout = control("Listening ended. Dismiss", R.drawable.ic_close).apply {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        visibility = View.GONE
+    }
     private val line = text("", 14, SKY, true).apply {
         gravity = Gravity.CENTER
         maxLines = 3
@@ -258,6 +263,7 @@ class Home(private val ctx: Context) {
         composer.add(voicePause, 48, 48, left = 4)
         composer.add(stop, 48, 48, left = 4)
         bar.add(offline)
+        bar.add(dismissTimeout)
         bar.add(line)
         bar.add(composer)
         root.add(bar)
@@ -467,7 +473,9 @@ class Home(private val ctx: Context) {
         voicePause.visibility = if (voiceActive && !state.minimized) View.VISIBLE else View.GONE
         voicePause.isEnabled = !state.muted
         voicePause.alpha = if (state.muted) 0.5f else 1f
+        dismissTimeout.visibility = if (awaitingStop) View.VISIBLE else View.GONE
         val message = when {
+            awaitingStop && phase == Feedback.IDLE -> ""
             phase == Feedback.QUESTION -> prompt.ifBlank { "Your input" }
             voicePaused && state.muted && phase == Feedback.IDLE && !busy -> "Open tools and Unmute to resume"
             voicePaused && phase == Feedback.IDLE && !busy -> "Paused"
@@ -481,7 +489,7 @@ class Home(private val ctx: Context) {
         if (line.text != message) line.text = message
         line.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
         if (details.isInitialized()) {
-            response.visibility = if (hasResult && message.isEmpty() && !voiceActive &&
+            response.visibility = if (!awaitingStop && hasResult && message.isEmpty() && !voiceActive &&
                 response.text.isNotBlank()) View.VISIBLE else View.GONE
             reviewAction.visibility = if (hasResult && !expanded && reviewAction.text.isNotBlank()) View.VISIBLE else View.GONE
         }
