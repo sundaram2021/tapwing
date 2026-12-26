@@ -1447,11 +1447,7 @@ open class MainActivity : Activity() {
         ui.root.postDelayed(listenAgain,delay)
     }
 
-    internal open suspend fun languageInstalled(): Boolean? {
-        // Android 12 exposes provider availability only. Handle language errors in dictate.
-        if (Build.VERSION.SDK_INT < 33) return true
-        return voice.installedLanguages()?.let { supportsCommandLocale(it, Voice.commandLocale) }
-    }
+    internal open fun directInput(): DirectTurn = voice.directTurn()
 
     private fun microphone() {
         if (speechProbe?.isActive == true || permissionRequest != null) return
@@ -1459,43 +1455,37 @@ open class MainActivity : Activity() {
         session.begin()
         if (!hasLocalSpeech()) return languageSetup(retryContinuous = false, unavailable = true)
         speechProbe = tasks.launch {
-            var timedOut = false
-            val installed = try {
-                withTimeout(3000) { languageInstalled() }
-            } catch (_: TimeoutCancellationException) {
-                timedOut = true
-                null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: RuntimeException) {
-                null
+            directInput().use { turn ->
+                var timedOut = false
+                val installed = try {
+                    withTimeout(3000) { turn.languageInstalled() }
+                } catch (_: TimeoutCancellationException) {
+                    timedOut = true
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: RuntimeException) {
+                    null
+                }
+                ensureActive()
+                if (!foreground || !canExecute() || !session.canListen || setup || startingLease || microphoneLease ||
+                    permissionRequest != null || !getSystemService(android.os.PowerManager::class.java).isInteractive) return@use
+                if (installed == null) {
+                    val hint = if (timedOut) "Speech check timed out. Choose Retry speech."
+                        else "Couldn’t check offline speech. Choose Retry speech."
+                    ui.feedback(Feedback.ERROR, hint)
+                    ui.show(hint, button = "Retry speech") { retrySpeech(false) }
+                    return@use
+                }
+                if (!installed) return@use languageSetup(false, unavailable = false)
+                ui.clearSpeechSetup()
+                if (!hasMicPermission()) {
+                    permissionRequest = MIC
+                    askForMic(MIC)
+                } else dictate(turn)
             }
-            ensureActive()
-            if (!foreground || !canExecute() || !session.canListen || setup || startingLease || microphoneLease ||
-                permissionRequest != null || !getSystemService(android.os.PowerManager::class.java).isInteractive) return@launch
-            if (installed == null) {
-                val hint = if (timedOut) "Speech check timed out. Choose Retry speech."
-                    else "Couldn’t check offline speech. Choose Retry speech."
-                ui.feedback(Feedback.ERROR, hint)
-                ui.show(hint, button = "Retry speech") { retrySpeech(false) }
-                return@launch
-            }
-            if (!installed) return@launch languageSetup(false, unavailable = false)
-            ui.clearSpeechSetup()
-            startDictation()
         }
     }
-
-    private fun startDictation() {
-        if (!hasMicPermission()) {
-            permissionRequest = MIC
-            askForMic(MIC)
-            return
-        }
-        dictate(directInput())
-    }
-
-    internal open fun directInput(): Speech = voice
 
     internal fun dictate(input: Speech) {
         if ((!foreground && !backgroundAllowed()) || !session.canListen) return

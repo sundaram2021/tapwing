@@ -24,6 +24,10 @@ interface StartupSpeech : Speech {
     var onSpeech: () -> Unit
 }
 
+internal interface DirectTurn : StartupSpeech, AutoCloseable {
+    suspend fun languageInstalled(): Boolean?
+}
+
 /** Each turn requires the platform's on-device speech recognizer. */
 class Voice(private val context: Context, private val readLocale: Locale = Locale.getDefault()) : StartupSpeech {
     companion object {
@@ -58,73 +62,116 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
         .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
         .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
 
-    @androidx.annotation.RequiresApi(33)
-    internal suspend fun installedLanguages(): List<String>? {
-        val probe = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        val result = CompletableDeferred<List<String>?>()
-        try {
-            probe.checkRecognitionSupport(recognitionIntent(), context.mainExecutor,
-                object : android.speech.RecognitionSupportCallback {
-                    override fun onSupportResult(support: android.speech.RecognitionSupport) {
-                        result.complete(support.installedOnDeviceLanguages)
-                    }
-
-                    override fun onError(error: Int) {
-                        result.complete(null)
-                    }
-                })
-            return result.await()
-        } finally {
-            probe.destroy()
-        }
-    }
+    internal fun directTurn(): DirectTurn = Turn(this)
 
     override fun listen(partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit) {
-        stop()
-        val ticket = generation
-        if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            failed(UNAVAILABLE)
-            return
+        Turn(this).listen(partial, final, failed)
+    }
+
+    // The activity owns the probe until listen transfers it to Voice. No shared probe
+    // cache: a canceled check can never destroy a later turn's recognizer.
+    private class Turn(private val owner: Voice) : DirectTurn, StartupSpeech by owner, RecognitionListener {
+        private var probe: SpeechRecognizer? = null
+        private val support = CompletableDeferred<Boolean?>()
+        private var ticket: Long? = null
+        private var closed = false
+        private var disconnected = false
+        private lateinit var partial: (String) -> Unit
+        private lateinit var final: (String) -> Unit
+        private lateinit var failed: (String) -> Unit
+        private val active get() = ticket == owner.generation
+
+        @androidx.annotation.RequiresApi(31)
+        private fun create(): SpeechRecognizer {
+            val mic = SpeechRecognizer.createOnDeviceSpeechRecognizer(owner.context)
+            probe = mic
+            mic.setRecognitionListener(this)
+            return mic
         }
-        try {
-            val mic = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            recognizer = mic
-            mic.setRecognitionListener(object : RecognitionListener {
-                private fun result(data: Bundle?) =
-                    data?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                override fun onPartialResults(partialResults: Bundle?) {
-                    if (generation == ticket) result(partialResults).takeIf { it.isNotBlank() }?.let(partial)
+
+        override suspend fun languageInstalled(): Boolean? {
+            // Android 12 exposes provider availability only.
+            if (Build.VERSION.SDK_INT < 33) return true
+            create().checkRecognitionSupport(owner.recognitionIntent(), owner.context.mainExecutor,
+                object : android.speech.RecognitionSupportCallback {
+                    override fun onSupportResult(result: android.speech.RecognitionSupport) {
+                        support.complete(supportsCommandLocale(result.installedOnDeviceLanguages, commandLocale))
+                    }
+                    override fun onError(error: Int) { support.complete(null) }
+                })
+            return support.await()
+        }
+
+        override fun close() {
+            closed = true
+            val unused = probe ?: return
+            probe = null
+            runCatching { unused.destroy() }
+        }
+
+        override fun listen(partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit) {
+            if (closed || disconnected || ticket != null || Build.VERSION.SDK_INT < 31 ||
+                !SpeechRecognizer.isOnDeviceRecognitionAvailable(owner.context)) {
+                failed(UNAVAILABLE)
+                return
+            }
+            owner.stop()
+            try {
+                val mic = probe ?: create()
+                this.partial = partial
+                this.final = final
+                this.failed = failed
+                owner.recognizer = mic
+                probe = null
+                ticket = owner.generation
+                mic.startListening(owner.recognitionIntent())
+            } catch (_: RuntimeException) {
+                close()
+                if (ticket == null || active) {
+                    owner.stop()
+                    failed(UNAVAILABLE)
                 }
-                override fun onResults(results: Bundle?) {
-                    if (generation != ticket) return
-                    stop()
-                    val value = result(results)
-                    if (value.isBlank()) failed(SILENCE) else final(value)
-                }
-                override fun onError(error: Int) {
-                    if (generation != ticket) return
-                    stop()
-                    failed(when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                            SILENCE
-                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> LANGUAGE
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> PERMISSION
-                        SpeechRecognizer.ERROR_AUDIO -> "Microphone error. Type or retry."
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech service busy. Type or retry."
-                        else -> UNAVAILABLE
-                    })
-                }
-                override fun onReadyForSpeech(params: Bundle?) {
-                    if (generation == ticket) onReady()
-                }
-                override fun onBeginningOfSpeech() { if (generation == ticket) onSpeech() }
-                override fun onEndOfSpeech() { if (generation == ticket) onSpeech() }
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
+            }
+        }
+
+        private fun result(data: Bundle?) =
+            data?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            if (active) result(partialResults).takeIf { it.isNotBlank() }?.let(partial)
+        }
+
+        override fun onResults(results: Bundle?) {
+            if (!active) return
+            owner.stop()
+            val value = result(results)
+            if (value.isBlank()) failed(SILENCE) else final(value)
+        }
+
+        override fun onError(error: Int) {
+            if (ticket == null) {
+                disconnected = true
+                support.complete(null)
+                return
+            }
+            if (!active) return
+            owner.stop()
+            failed(when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> SILENCE
+                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> LANGUAGE
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> PERMISSION
+                SpeechRecognizer.ERROR_AUDIO -> "Microphone error. Type or retry."
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech service busy. Type or retry."
+                else -> UNAVAILABLE
             })
-            mic.startListening(recognitionIntent())
-        } catch (_: RuntimeException) { stop(); failed(UNAVAILABLE) }
+        }
+
+        override fun onReadyForSpeech(params: Bundle?) { if (active) onReady() }
+        override fun onBeginningOfSpeech() { if (active) onSpeech() }
+        override fun onEndOfSpeech() { if (active) onSpeech() }
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
     override fun read(text: String, done: () -> Unit, failed: () -> Unit) =

@@ -83,15 +83,29 @@ internal class SpeechFixtureActivity : MainActivity() {
     var requested: Int? = null
     override fun hasMicPermission() = granted
     override fun askForMic(code: Int) { requested = code }
-    override fun directInput() = direct
+    var releasedProbes = 0
+    override fun directInput(): DirectTurn = object : DirectTurn, StartupSpeech by direct {
+        private var checked = false
+        override suspend fun languageInstalled(): Boolean {
+            check(!checked)
+            probes++
+            if (stallProbe) kotlinx.coroutines.awaitCancellation()
+            checked = packInstalled || supportsCommandLocale(emptyList(), Voice.commandLocale)
+            return checked
+        }
+        override fun listen(partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit) {
+            check(checked && granted)
+            checked = false
+            direct.listen(partial, final, failed)
+        }
+        override fun close() {
+            checked = false
+            releasedProbes++
+        }
+    }
     var packInstalled = false
     var stallProbe = false
     var probes = 0
-    override suspend fun languageInstalled(): Boolean {
-        probes++
-        if (stallProbe) kotlinx.coroutines.awaitCancellation()
-        return packInstalled || supportsCommandLocale(emptyList(), Voice.commandLocale)
-    }
     override fun hasLocalSpeech() = supported
     override fun handsFreeInput(): StartupSpeech {
         listeners++

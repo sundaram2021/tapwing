@@ -690,6 +690,7 @@ class DeviceChecks : Instrumentation() {
                 activity.granted = false
                 activity.requested = null
                 activity.retrySpeech(false)
+                check(activity.probes == activity.releasedProbes)
                 val code = checkNotNull(activity.requested)
                 callActivityOnPause(activity)
                 if (pause == "before grant") activity.pauseHandsFree()
@@ -822,6 +823,15 @@ class DeviceChecks : Instrumentation() {
                     key(KeyEvent.KEYCODE_ENTER)
                     focus("Speech setup")
                     check(activity.probes == 4 && activity.requested == null && activity.direct.starts == 0)
+                    check(activity.releasedProbes == 4)
+                    runOnMainSync {
+                        activity.stallProbe = true
+                        activity.retrySpeech(false)
+                        activity.pauseHandsFree()
+                    }
+                    waitForIdleSync()
+                    check(activity.probes == 5 && activity.releasedProbes == 5)
+                    check(activity.requested == null && activity.direct.starts == 0)
                     results.putString("manual_retry_after_timeout", "PASS")
                 } else results.putString("direct_speak_without_provider", "PASS")
             }
