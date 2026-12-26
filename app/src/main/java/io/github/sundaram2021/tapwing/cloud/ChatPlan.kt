@@ -96,6 +96,7 @@ limit instead of proposing a partial plan. If missing details, ask. Otherwise gi
         fun events(source: BufferedSource, calculator: Boolean = false, partial: (String) -> Unit): String {
             val text = StringBuilder()
             var last: Long? = null
+            var partStart = 0
             var textDone = false
             while (!source.exhausted()) {
                 val line = try {
@@ -124,7 +125,8 @@ limit instead of proposing a partial plan. If missing details, ask. Otherwise gi
                         }
                     }
                     "response.output_text.done" -> {
-                        if (calculator && textDone || event.opt("text") != text.toString()) inconsistent()
+                        if (calculator && textDone || event.opt("text") != text.substring(partStart)) inconsistent()
+                        partStart = text.length
                         textDone = true
                     }
                     "response.completed" -> {

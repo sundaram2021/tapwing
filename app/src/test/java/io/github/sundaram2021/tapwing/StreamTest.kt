@@ -23,6 +23,13 @@ class StreamTest {
             }
         }
     }
+    @Test fun eachTextPartHasItsOwnDoneEvent() {
+        fun part(value: String) = event("output_text.delta", value) +
+            """data: {"type":"response.output_text.done","text":"$value"}""" + "\n"
+        val stream = part("hello ") + part("world") + event("completed")
+        assertEquals("hello world", ChatPlan.events(Buffer().writeUtf8(stream)) {})
+    }
+
     @Test fun veryLongOutputIsBounded() {
         assertThrows(ConnectionIssue::class.java) {
             ChatPlan.events(Buffer().writeUtf8(event("output_text.delta","z".repeat(10001)))) {}
