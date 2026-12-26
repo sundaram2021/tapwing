@@ -217,6 +217,25 @@ class DeviceChecks : Instrumentation() {
             control("Take over and choose where to share").performClick()
         }
         clickDialog("Cancel")
+        for (result in listOf(Activity.RESULT_CANCELED, Activity.RESULT_OK)) {
+            val chooser = addMonitor(android.content.IntentFilter(Intent.ACTION_CHOOSER),
+                ActivityResult(result, null), true)
+            try {
+                verify { control("Take over and choose where to share").performClick() }
+                clickDialog("Take over")
+                val deadline = SystemClock.elapsedRealtime() + 30000
+                while (chooser.hits == 0 && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(100)
+                check(chooser.hits == 1)
+                waitForIdleSync()
+                verify {
+                    check(hasLabel("Your draft is still here. Tapwing can’t confirm sending."))
+                    check(field("Draft a reply").text.toString() == "My own caption")
+                    check(field("Poster title").text.toString() == "Edited walk")
+                }
+            } finally {
+                removeMonitor(chooser)
+            }
+        }
         verify {
             check(!editor.isFinishing)
             control("Close poster editor").performClick()

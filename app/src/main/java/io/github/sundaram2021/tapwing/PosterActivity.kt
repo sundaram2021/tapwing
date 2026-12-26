@@ -282,7 +282,8 @@ class PosterActivity : Activity() {
     @Deprecated("Platform activity result")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code,result,data)
-        if (code == SHARE) return status("Check the destination app. Delivery isn’t verified.")
+        // RESULT_CANCELED can also mean a share target returned without a result.
+        if (code == SHARE) return status("Your draft is still here. Tapwing can’t confirm sending.")
         val save = pendingSave
         pendingSave = null
         val uri = data?.data
