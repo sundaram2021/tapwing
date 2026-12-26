@@ -141,6 +141,57 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
         io.github.sundaram2021.tapwing.auth.ChatLogin(vault, network), network)
     try {
         prefs.edit().putBoolean("enabled",true).putBoolean("cross",true).putBoolean("calculator",true).putBoolean("paused",false).apply()
+        for (partialStop in listOf(false, true)) {
+            val input = ControlledSpeech()
+            val output = ControlledSpeech()
+            val calls = mutableListOf<String>()
+            lateinit var session: HandsFree
+            var ended = ""
+            runOnMainSync {
+                session = HandsFree(activity, chat, null, {}, { _, reason ->
+                    ended = reason
+                    session.close()
+                }, input, output, calculator = { task, allowed ->
+                    check(allowed())
+                    calls.add(task.expression)
+                    task.answer
+                })
+                session.start()
+                input.final("help")
+            }
+            try {
+                val guidance = checkNotNull(output.spoken.poll(3, TimeUnit.SECONDS))
+                runOnMainSync { output.finishReading() }
+                for (echo in listOf(guidance, "calculation time or date", guidance)) {
+                    SystemClock.sleep(550)
+                    runOnMainSync { input.final(echo) }
+                }
+                SystemClock.sleep(550)
+                runOnMainSync {
+                    check(output.spoken.isEmpty() && calls.isEmpty())
+                    input.final("18 times 7")
+                }
+                repeat(2) { turn ->
+                    check(output.spoken.poll(3, TimeUnit.SECONDS) == "Calculator shows 126.")
+                    if (turn == 0) {
+                        runOnMainSync { output.finishReading() }
+                        SystemClock.sleep(550)
+                        runOnMainSync { input.final("18 times 7") }
+                    }
+                }
+                runOnMainSync {
+                    input.partial("calculator shows")
+                    if (partialStop) input.partial("126, STOP!") else input.final("calculator shows 126 stop")
+                    check(ended == "Stopped" && input.stopped && output.stopped)
+                    output.finishReading()
+                    input.final("18 times 8")
+                }
+                SystemClock.sleep(450)
+                runOnMainSync {
+                    check(input.starts == 7 && calls == listOf("18*7", "18*7") && output.spoken.isEmpty())
+                }
+            } finally { runOnMainSync { session.close() } }
+        }
         prefs.edit().putBoolean("cloud", true).apply()
         run {
             val input = ControlledSpeech()

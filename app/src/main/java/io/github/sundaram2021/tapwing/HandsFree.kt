@@ -107,6 +107,18 @@ class HandsFree(
     }
 
     private val connected = prefs.getBoolean("cloud", false)
+    private var lastReadback = ""
+    private val separators = Regex("""[^\p{L}\p{N}]+""")
+    private fun words(text: String) = " " + text.lowercase().replace(separators, " ").trim() + " "
+
+    // Keep the last utterance across recognizer turns, not just until TTS reports done.
+    // Never strip playback and pass the remainder to the command parser.
+    private fun echoesReadback(text: String): Boolean {
+        if (lastReadback.isEmpty()) return false
+        val heard = words(text)
+        return lastReadback.contains(heard) || heard.contains(lastReadback)
+    }
+
     private var busy = false
     private var action: Job? = null
     private var interrupted = false
@@ -200,6 +212,10 @@ class HandsFree(
             failures = 0
             interrupted = false
             if (control(phrase) || finishRecovery() || !checkAccess()) return@listen
+            if (!busy && echoesReadback(phrase)) {
+                monitor?.cancel()
+                return@listen scheduleArm(100)
+            }
             if (!busy) {
                 busy = true
                 status("Starting voice controls")
@@ -238,10 +254,15 @@ class HandsFree(
     }
 
     private fun control(text: String): Boolean {
+        // A partial or final can merge speaker output and the user's Stop.
+        if (" stop " in words(text)) {
+            end(false, "Stopped")
+            return true
+        }
         val command = text.lowercase().replace(Regex("[.,!?]+"), " ").trim()
             .replace(Regex("\\s+"), " ").removePrefix("please ").removeSuffix(" please")
         return when (command) {
-            "stop", "stop listening", "cancel", "cancel that", "never mind", "nevermind", "mute" -> { end(false, "Stopped"); true }
+            "cancel", "cancel that", "never mind", "nevermind", "mute" -> { end(false, "Stopped"); true }
             "pause", "pause listening" -> { end(true, "Paused"); true }
             else -> false
         }
@@ -328,6 +349,7 @@ class HandsFree(
         if (!allowed()) return end(true, "Access ended")
         status(message)
         handler.postDelayed(readTimeout, 15000)
+        lastReadback = words(message)
         output.read(message, {
             if (!pendingSpeech) monitor?.cancel()
             handler.removeCallbacks(readTimeout)
