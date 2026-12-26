@@ -13,7 +13,7 @@ import android.widget.TextView
 import io.github.sundaram2021.tapwing.core.Speech
 import io.github.sundaram2021.tapwing.core.TaskPlan
 
-private class Transcript : Speech {
+private open class Transcript : Speech {
     lateinit var partial: (String) -> Unit
     lateinit var final: (String) -> Unit
     override fun listen(partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit) {
@@ -68,6 +68,23 @@ fun Instrumentation.checkTasks(results: Bundle) {
     val transcript = Transcript()
     val timers = addMonitor(IntentFilter(AlarmClock.ACTION_SET_TIMER),null,true)
     try {
+        val stopped = java.util.concurrent.CountDownLatch(1)
+        val stalled = object : Transcript(), StartupSpeech {
+            override var onReady: () -> Unit = {}
+            override fun stop() = stopped.countDown()
+        }
+        verify {
+            home.dictate(stalled)
+            check(has("Starting voice…"))
+        }
+        check(stopped.await(15,java.util.concurrent.TimeUnit.SECONDS))
+        verify {
+            stalled.onReady()
+            stalled.final(request)
+            check(has("Voice timed out. Type or retry."))
+            check(items().any { it.contentDescription == "Speak" })
+            results.putString("stalled_startup","PASS")
+        }
         verify {
             check(timers.hits == 0)
             tap("Tapwing tools and sign-in")

@@ -1271,9 +1271,21 @@ open class MainActivity : Activity() {
             else ui.feedback(Feedback.LISTENING,if (readyMessage) "Ready — what should I do?" else "Listening…")
             readyMessage = false
         }
-        if (input is Voice) {
+        if (input is StartupSpeech) {
             ui.status("Starting voice…","",true)
-            input.onReady = ::ready
+            val timeout = Runnable {
+                if (!current()) return@Runnable
+                listening = false
+                input.stop()
+                if (automatic) pauseHandsFree()
+                ui.status()
+                ui.feedback(Feedback.ERROR,"Voice timed out. Type or retry.")
+            }
+            ui.root.postDelayed(timeout,8000)
+            input.onReady = {
+                ui.root.removeCallbacks(timeout)
+                ready()
+            }
         } else ready()
         input.listen({}, { final ->
             if (current()) {

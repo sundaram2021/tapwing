@@ -14,15 +14,19 @@ import android.speech.tts.UtteranceProgressListener
 import io.github.sundaram2021.tapwing.core.Speech
 import java.util.Locale
 
+interface StartupSpeech : Speech {
+    var onReady: () -> Unit
+}
+
 /** Each turn requires the platform's on-device speech recognizer. */
-class Voice(private val context: Context) : Speech {
+class Voice(private val context: Context) : StartupSpeech {
     companion object {
         const val SILENCE = "No speech detected. Try again or type."
     }
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var generation = 0L
-    var onReady: () -> Unit = {}
+    override var onReady: () -> Unit = {}
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
