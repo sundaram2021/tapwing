@@ -112,6 +112,7 @@ open class MainActivity : Activity() {
     private val revision = Revision()
     private var task: Job? = null
     private var listening = false
+    private var dictationTimeout: Runnable? = null
     @Volatile private var selected: Model? = null
     private var models: List<Model> = emptyList()
     private var rejectedModel: String? = null
@@ -1418,7 +1419,13 @@ open class MainActivity : Activity() {
         ui.voiceMode(paused, paused)
     }
 
+    private fun cancelDictationTimeout() {
+        dictationTimeout?.let { ui.root.removeCallbacks(it) }
+        dictationTimeout = null
+    }
+
     private fun interruptAudio() {
+        cancelDictationTimeout()
         speechProbe?.cancel()
         ui.root.removeCallbacks(listenAgain)
         if (listening) readiness?.send(ListeningService.WAITING,null)
@@ -1503,8 +1510,29 @@ open class MainActivity : Activity() {
         readiness?.send(ListeningService.STARTING,null)
         val ticket = revision.next()
         fun current() = listening && (foreground || backgroundAllowed()) && revision.valid(ticket)
+        var started = false
+        val timeout = Runnable {
+            if (!current()) return@Runnable
+            dictationTimeout = null
+            listening = false
+            input.stop()
+            if (automatic) {
+                if (!accessReady()) return@Runnable requireSetup("Setup required")
+                pauseHandsFree(keepVolumeQuestion = true)
+            } else if (started && volumeQuestion == null) {
+                return@Runnable finishSession(HandsFree.SPEECH_TIMEOUT)
+            }
+            ui.status()
+            if (volumeQuestion != null) ui.feedback(Feedback.QUESTION,"Voice timed out. What percentage?")
+            else ui.feedback(Feedback.ERROR,"Voice timed out. Type or retry.")
+        }
+        cancelDictationTimeout()
+        dictationTimeout = timeout
         fun ready() {
-            if (!current()) return
+            if (started || !current()) return
+            started = true
+            ui.root.removeCallbacks(timeout)
+            ui.root.postDelayed(timeout, 30000)
             if (automatic && !accessReady()) return requireSetup("Setup required")
             readiness?.send(ListeningService.READY,null)
             if (volumeQuestion != null) ui.feedback(Feedback.QUESTION,"What percentage?")
@@ -1513,26 +1541,12 @@ open class MainActivity : Activity() {
         }
         if (input is StartupSpeech) {
             ui.status("Starting voice…","",true)
-            val timeout = Runnable {
-                if (!current()) return@Runnable
-                listening = false
-                input.stop()
-                if (automatic) {
-                    if (!accessReady()) return@Runnable requireSetup("Setup required")
-                    pauseHandsFree(keepVolumeQuestion = true)
-                }
-                ui.status()
-                if (volumeQuestion != null) ui.feedback(Feedback.QUESTION,"Voice timed out. What percentage?")
-                else ui.feedback(Feedback.ERROR,"Voice timed out. Type or retry.")
-            }
-            ui.root.postDelayed(timeout,8000)
-            input.onReady = {
-                ui.root.removeCallbacks(timeout)
-                ready()
-            }
+            ui.root.postDelayed(timeout, 8000)
+            input.onReady = ::ready
         } else ready()
         input.listen({}, { final ->
             if (current()) {
+                cancelDictationTimeout()
                 listening = false
                 readiness?.send(ListeningService.WAITING,null)
                 ui.status()
@@ -1547,6 +1561,7 @@ open class MainActivity : Activity() {
             }
         }, { message ->
             if (current()) {
+                cancelDictationTimeout()
                 listening = false
                 readiness?.send(ListeningService.WAITING,null)
                 if (automatic && message == Voice.SILENCE && ++silenceCount <= 12) {

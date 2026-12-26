@@ -643,6 +643,39 @@ class DeviceChecks : Instrumentation() {
             runOnMainSync {
                 check(activity.probes == 1 && activity.direct.starts == 1 && activity.listeners == 1)
             }
+            val direct = activity.direct
+            SystemClock.sleep(20000)
+            runOnMainSync {
+                check(!direct.stopped)
+                if (droppedSelect) {
+                    direct.onReady()
+                    direct.partial("18 times")
+                }
+            }
+            SystemClock.sleep(11000)
+            runOnMainSync {
+                check(direct.stopped && direct.starts == 1 && !control("Speak").isShown)
+                direct.onReady()
+                direct.final("Pause")
+                direct.failed(Voice.SILENCE)
+                val dismiss = root.items().filterIsInstance<TextView>().single {
+                    it.isShown && it.text == "Listening ended. Dismiss"
+                }
+                check(dismiss.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE)
+                check(dismiss.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
+            }
+            waitForIdleSync()
+            runOnMainSync {
+                check(direct.starts == 1 && activity.listeners == 1 && ListeningService.active == null)
+                check(control("Speak").isShown && control("Speak").performClick())
+            }
+            waitForIdleSync()
+            runOnMainSync {
+                check(direct.starts == 2)
+                direct.final("Stop")
+                check(control("Speak").isShown && !control("Stop").isShown)
+                check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "Stopped" })
+            }
         } finally {
             runOnMainSync { activity.finish() }
             prefs.edit().clear().commit()
