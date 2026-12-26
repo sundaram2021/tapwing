@@ -760,7 +760,9 @@ open class MainActivity : Activity() {
             if (fromVoice) return feedback(Feedback.QUESTION, "Use hands-free in other apps for Calculator.")
             val access = CalculatorAccess.connected
             if (!prefs.getBoolean("calculator",false) || access == null) {
-                ui.show("Enable Calculator in optional access.",button = "Setup") { configureAccess(false,false) }
+                ui.show("Enable Calculator in optional access.",button = "Setup")  {
+                    configureAccess(prefs.getBoolean("enabled", false), prefs.getBoolean("cross", false), startVoice = false)
+                }
                 return
             }
             return work("Calculator", "Stop cancels remaining keys") { ticket ->
