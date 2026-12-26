@@ -1150,11 +1150,12 @@ open class MainActivity : Activity() {
         }
         if (!accessReady()) return requireSetup("Setup required")
         ui.root.removeCallbacks(setupTimeout)
-        prefs.edit().putBoolean("paused",!voiceRequested && prefs.getBoolean("enabled",false)).apply()
+        paused = !voiceRequested && prefs.getBoolean("enabled",false)
+        prefs.edit().putBoolean("paused",paused).apply()
         setup = false
         if (!voiceRequested) {
-            ui.voiceMode(false)
-            ui.feedback(Feedback.GUIDE,"Ready — what should I do?")
+            ui.voiceMode(active = paused,paused = paused)
+            if (paused) ui.status("Paused") else ui.feedback(Feedback.GUIDE,"Ready — what should I do?")
             return
         }
         automatic = true

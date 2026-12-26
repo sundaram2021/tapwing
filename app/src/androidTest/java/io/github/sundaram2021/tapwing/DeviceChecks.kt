@@ -286,6 +286,7 @@ class DeviceChecks : Instrumentation() {
                 clickDialog("ChatGPT: send plain questions and recent context to OpenAI using your plan.")
                 clickDialog("Continue")
                 check(!prefs.getBoolean("cloud",true))
+                main { check(root.items().any { it.isShown && it.contentDescription == "Resume listening" }) }
                 blocked()
                 main { activity.toggleMute() }
                 blocked()
