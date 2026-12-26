@@ -654,7 +654,7 @@ open class MainActivity : Activity() {
 
     private fun runSteps(steps: List<Step>, previous: String = "") {
         val facts = steps.takeWhile { it == Step.Time || it == Step.Date }
-        val answer = facts.joinToString(" · ") {
+        val answer = facts.joinToString(" · ", prefix = if (previous.isBlank()) "" else "$previous · ") {
             val now = java.util.Date()
             if (it == Step.Time) android.text.format.DateFormat.getTimeFormat(this).format(now)
             else java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL).format(now)
@@ -671,7 +671,7 @@ open class MainActivity : Activity() {
         when (val step = steps.first()) {
             is Step.Lookup -> lookupEvent(step.title)
             is Step.Handoff -> if (canExecute()) launch(step.command,tail,previous)
-            is Step.Change -> prepareChange(step.change,tail)
+            is Step.Change -> prepareChange(step.change,tail,previous = previous)
             is Step.Design -> openPoster(step.subject,step.edits)
             is Step.Rewrite -> {
                 val source = sharedText ?: return ui.show("Share or select text first. Nothing changed.")
@@ -898,7 +898,7 @@ open class MainActivity : Activity() {
         !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked,
         byVoice,prefs.getBoolean("voiceWrites",false))
 
-    private fun prepareChange(change: DeviceChange, remaining: List<Step> = emptyList(), expected: DeviceChanges.Event? = null) {
+    private fun prepareChange(change: DeviceChange, remaining: List<Step> = emptyList(), expected: DeviceChanges.Event? = null, previous: String = "") {
         if (change is DeviceChange.Move && !moveAllowed()) return requireSetup(
             if (spoken && calendarAllowed()) "Type the move or enable voice writes" else "Calendar access needed")
         work("Checking on device…", "Nothing changed yet") { id ->
@@ -926,16 +926,17 @@ open class MainActivity : Activity() {
                 catch (_: Exception) { ChangeResult("Couldn’t verify the change. Check the device before trying again.") }
             }
             if (!revision.valid(id)) return@work
+            val summary = listOf(previous, result.message).filter { it.isNotBlank() }.joinToString(" · ")
             if (result.verified && remaining.isNotEmpty()) {
-                continueSteps(result.message,remaining)
+                continueSteps(summary,remaining)
             } else {
-                ui.show(result.message)
+                ui.show(summary)
                 if (result.verified) {
                     point(ui.response,"Verified",true)
-                    feedback(Feedback.VERIFIED,result.message)
+                    feedback(Feedback.VERIFIED,summary)
                 } else {
                     clearPointer()
-                    feedback(Feedback.ERROR,result.message)
+                    feedback(Feedback.ERROR,summary)
                 }
             }
         }
