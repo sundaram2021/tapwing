@@ -378,6 +378,18 @@ class DeviceChecks : Instrumentation() {
                     }
                     results.putString("offline_sign_in_retry", "PASS")
                 }
+                val pm = targetContext.packageManager
+                val calculator = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALCULATOR)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                @Suppress("DEPRECATION")
+                val launcher = pm.queryIntentActivities(calculator, 0).singleOrNull()?.activityInfo
+                val shortcut = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR)
+                if (launcher?.exported == true && shortcut.resolveActivity(pm) == null) {
+                    val command = checkNotNull(Commands.parse("open calculator"))
+                    val launch = checkNotNull(AndroidActions(targetContext).intent(command))
+                    check(launch.component == android.content.ComponentName(launcher.packageName, launcher.name))
+                    results.putString("calculator_launcher", "PASS")
+                }
                 val commands = listOf("open Camera","Wi-Fi settings","timer 3 minutes","alarm 8:05 am","maps New York")
                 repeat(100) { Commands.parse(commands[it % commands.size]) }
                 val samples = LongArray(1000) {
