@@ -27,6 +27,9 @@ sealed interface Step {
 }
 
 object TaskPlan {
+    fun canMoveEvent(calendarGranted: Boolean, unlocked: Boolean, spoken: Boolean, voiceWrites: Boolean) =
+        calendarGranted && unlocked && (!spoken || voiceWrites)
+
     private val polite = Regex("""^(?:(?:could|would|can) you |please |first )+""", RegexOption.IGNORE_CASE)
     private val separator = Regex("""(?:[,;.]? (?:and then|then) |; |,? and (?=(?:please |open |launch |set |start |move |make |turn |change |show |tell |what |draft |add |put |clean |search |find |use |create |volume |timer |alarm )))""", RegexOption.IGNORE_CASE)
     private val freeText = Regex("""^(?:text|sms|message|search|look up|find|maps|directions to|navigate to|calendar|new event) """, RegexOption.IGNORE_CASE)

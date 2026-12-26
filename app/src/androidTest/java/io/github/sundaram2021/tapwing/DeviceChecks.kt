@@ -244,6 +244,7 @@ class DeviceChecks : Instrumentation() {
             control("Close poster editor").performClick()
         }
         verify {
+            home.window.decorView.items().first { it.contentDescription == "Tapwing tools and sign-in" }.performClick()
             check(home.window.decorView.items().filterIsInstance<TextView>().any {
                 it.isShown && it.text.startsWith("Title: Hill Walk")
             }) { "Shared note missing after closing recreated editor" }

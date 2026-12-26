@@ -786,6 +786,7 @@ open class MainActivity : Activity() {
         }
         val event = lastEvent
         val pending = volumeQuestion
+        val spokenTail = spoken && pending != null
         if (automatic && !accessReady()) return requireSetup("Setup required")
         session.begin()
         invalidate()
@@ -798,6 +799,10 @@ open class MainActivity : Activity() {
             return prepareChange(DeviceChange.Move(event.title),expected = event)
         }
         if (pending != null) {
+            if (spokenTail && (TaskPlan.volumeAnswer(request) != null || request.first().isDigit() ||
+                request.first() in "+-−." || request.startsWith("minus ",true) || request.startsWith("negative ",true))) {
+                spoken = true
+            }
             TaskPlan.volumeAnswer(request)?.let { return runSteps(listOf(it) + pending) }
             if (request.first().isDigit() || request.first() in "+-−." ||
                 request.startsWith("minus ",true) || request.startsWith("negative ",true)) return runSteps(listOf(Step.AskVolume) + pending)
@@ -911,8 +916,13 @@ open class MainActivity : Activity() {
         }
     }
 
+    private fun moveAllowed() = TaskPlan.canMoveEvent(calendarAllowed(),
+        !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked,
+        spoken,prefs.getBoolean("voiceWrites",false))
+
     private fun prepareChange(change: DeviceChange, remaining: List<Step> = emptyList(), expected: DeviceChanges.Event? = null) {
-        if (change is DeviceChange.Move && !calendarAllowed()) return requireSetup("Calendar access needed")
+        if (change is DeviceChange.Move && !moveAllowed()) return requireSetup(
+            if (spoken && calendarAllowed()) "Type the move or enable voice writes" else "Calendar access needed")
         work("Checking on device…", "Nothing changed yet") { id ->
             preparingChange = true
             val review = try {
@@ -927,6 +937,7 @@ open class MainActivity : Activity() {
                     else "Media volume is fixed on this device.")
                 return@work
             }
+            if (change is DeviceChange.Move && !moveAllowed()) return@work requireSetup("Setup required")
             if (!canExecute()) return@work
             ui.feedback(Feedback.ACTING,review.button)
             if (foreground && ui.reveal(ui.response)) pointer.value.point(ui.response,review.button,kind = Feedback.ACTING)
@@ -1051,18 +1062,19 @@ open class MainActivity : Activity() {
 
     private fun configureAccess(withVoice: Boolean, background: Boolean) {
         val choices = booleanArrayOf(prefs.getBoolean("calendar",false),
-            prefs.getBoolean("sharing",false),prefs.getBoolean("cloud",false))
+            prefs.getBoolean("sharing",false),prefs.getBoolean("cloud",false),prefs.getBoolean("voiceWrites",false))
         setupDialog = AlertDialog.Builder(this).setTitle("Optional access")
             .setMultiChoiceItems(arrayOf(
-                "Calendar: read and move matching local events immediately. Android grants access to all calendars.",
+                "Calendar: read local events and move exact matches by typing. Android grants access to all calendars.",
                 "Screen sharing: local preview for one minute. Android asks once per session.",
-                "ChatGPT: send plain questions and recent context to OpenAI using your plan."
+                "ChatGPT: send plain questions and recent context to OpenAI using your plan.",
+                "Voice Calendar writes (requires Calendar): anyone nearby can move events immediately. Android does not verify the speaker."
             ),choices) { _, index, checked -> choices[index] = checked }
             .setNegativeButton("Cancel",null)
             .setPositiveButton("Continue") { _,_ ->
                 prefs.edit().putBoolean("enabled",withVoice).putBoolean("cross",background)
                     .putBoolean("calendar",choices[0]).putBoolean("sharing",choices[1])
-                    .putBoolean("cloud",choices[2]).apply()
+                    .putBoolean("cloud",choices[2]).putBoolean("voiceWrites",choices[0] && choices[3]).apply()
                 if (!choices[1] && ScreenService.isSharing) ScreenService.stop(this)
                 resumeVoice()
             }.show()

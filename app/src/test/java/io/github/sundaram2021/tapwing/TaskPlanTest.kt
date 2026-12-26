@@ -5,7 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskPlanTest {
-    @Test fun fullUtteranceKeepsOrderAndRequiresIndependentReviews() {
+    @Test fun calendarWritesNeedAccessUnlockAndSeparateSpokenConsent() {
+        for (access in listOf(false,true)) for (unlock in listOf(false,true)) {
+            assertEquals(access && unlock,TaskPlan.canMoveEvent(access,unlock,false,false))
+            assertFalse(TaskPlan.canMoveEvent(access,unlock,true,false))
+            assertEquals(access && unlock,TaskPlan.canMoveEvent(access,unlock,true,true))
+        }
+    }
+
+    @Test fun fullUtteranceKeepsOrder() {
         assertEquals(listOf(Step.Time, Step.Change(DeviceChange.Volume(30)), Step.Handoff(Command.Timer(300))),
             TaskPlan.parse("Could you please tell me the time, then set media volume to 30 percent and start a timer for five minutes?"))
         assertEquals(listOf(Step.Change(DeviceChange.Move("Crit")), Step.Handoff(Command.Open("Calendar"))),
