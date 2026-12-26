@@ -64,7 +64,7 @@ On Android 12 or later, install an offline speech language and an offline system
 ## Connect ChatGPT
 
 1. Tap **Sign in with ChatGPT**. OpenAI hosts the browser page and controls the login methods for your ChatGPT account. Sign-in and permission to use your plan are separate. Tapwing uses your eligible plan or enabled credits, not a developer API key.
-2. After connection, Tapwing selects the first model in your account's list. Tap its name to switch models or refresh the list. Recognized local commands still run through the on-device parser first.
+2. Return to Tapwing to check the result. A short foreground service keeps the local callback listener responsive while you switch apps. Stop cancels the attempt. If the browser hasn't responded within three minutes, retry in a fresh tab. After connection, Tapwing selects the first model in your account's list. Tap its name to switch models or refresh the list. Recognized local commands still run through the on-device parser first.
 3. Review **Send to ChatGPT?** before sending. Approval for plain chat covers follow-ups in the same task. An image or shared text requires approval each time.
 4. To return to local commands without deleting the connection, choose **Settings and help → Use offline commands only** while a model is selected.
 

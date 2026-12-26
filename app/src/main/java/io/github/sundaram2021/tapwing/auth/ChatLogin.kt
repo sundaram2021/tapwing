@@ -56,7 +56,7 @@ class ChatLogin(private val store: Vault, private val network: Transport) {
     private val resource = "https://api.openai.com/v1"
     private val auth = "https://auth.openai.com"
 
-    suspend fun connect(openBrowser: (String) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun connect(onReturn: () -> Unit, openBrowser: (String) -> Unit) = withContext(Dispatchers.IO) {
         val saved = store.registration()
         val returning = saved.optString("client")
         val state = secret()
@@ -77,14 +77,12 @@ class ChatLogin(private val store: Vault, private val network: Transport) {
                 .addQueryParameter("code_challenge_method", "S256").addQueryParameter("code_challenge", challenge)
                 .build()
             withContext(Dispatchers.Main) { openBrowser(url.toString()) }
-            val callback = withTimeoutOrNull(180000) { accept(server, state) }
-                ?: throw ConnectionIssue("Sign-in timed out. Try again.", needsSignIn = true)
+            val callback = withTimeoutOrNull(180000) { accept(server, state, returning) }
+                ?: throw ConnectionIssue("No response from the browser in 3 minutes. Retry and complete sign-in in the new tab.")
             callback to uri
         }
-        if (callback.queryParameter("error") != null) throw ConnectionIssue("Sign-in canceled or permission declined.")
+        withContext(Dispatchers.Main) { onReturn() }
         val issued = callback.queryParameter("client_id") ?: returning
-        require(issued.isNotBlank() && issued != "dynamic_agent_client")
-        require(returning.isBlank() || returning == issued)
         val response = token(FormBody.Builder()
             .add("grant_type", "authorization_code").add("code", requireNotNull(callback.queryParameter("code")))
             .add("code_verifier", verifier).add("redirect_uri", redirect), issued)
@@ -100,7 +98,7 @@ class ChatLogin(private val store: Vault, private val network: Transport) {
         Unit
     }
 
-    private suspend fun accept(server: ServerSocket, state: String): HttpUrl {
+    internal suspend fun accept(server: ServerSocket, state: String, returning: String): HttpUrl {
         server.soTimeout = 350
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -120,13 +118,31 @@ class ChatLogin(private val store: Vault, private val network: Transport) {
                 val path = line.toString().substringAfter("GET ").substringBefore(' ')
                 val url = "http://127.0.0.1:${server.localPort}$path".toHttpUrlOrNull() ?: return@use
                 if (url.queryParameterValues("state") != listOf(state) || url.encodedPath != "/auth/callback") return@use
-                val body = "Return to Tapwing to finish connecting. You can close this tab."
+                val failure = callbackFailure(url, returning)
+                val body = failure ?: "Response received. Return to Tapwing to check whether sign-in succeeded."
                 val reply = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n" +
                     "Content-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
                 runCatching { it.getOutputStream().write(reply.toByteArray()) }
+                if (failure != null) throw ConnectionIssue(failure)
                 return url
             }
         }
+    }
+
+    private fun callbackFailure(url: HttpUrl, returning: String): String? {
+        if ("error" in url.queryParameterNames) {
+            return if (url.queryParameter("error") == "access_denied") {
+                "Sign-in canceled or permission declined. Return to Tapwing."
+            } else "ChatGPT sign-in failed. Return to Tapwing to retry."
+        }
+        val clients = url.queryParameterValues("client_id")
+        val issued = if (clients.isEmpty()) returning else clients.singleOrNull()
+        if (issued.isNullOrBlank() || issued == "dynamic_agent_client" ||
+            (returning.isNotEmpty() && issued != returning) ||
+            url.queryParameterValues("code").singleOrNull().isNullOrBlank()) {
+            return "Incomplete or mismatched sign-in response. Return to Tapwing to retry."
+        }
+        return null
     }
 
     suspend fun access(): String = withContext(Dispatchers.IO) {

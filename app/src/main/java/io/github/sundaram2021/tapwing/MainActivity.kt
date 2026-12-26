@@ -17,6 +17,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import io.github.sundaram2021.tapwing.auth.ChatLogin
+import io.github.sundaram2021.tapwing.auth.SignInService
 import io.github.sundaram2021.tapwing.auth.Vault
 import io.github.sundaram2021.tapwing.capture.Frames
 import io.github.sundaram2021.tapwing.capture.ScreenService
@@ -191,12 +192,21 @@ open class MainActivity : Activity() {
         work("Connecting…","Return here after signing in", retry = { signIn(force) }) { ticket ->
             ui.show("Waiting for ChatGPT. Tap Stop to cancel.")
             if (force || !withContext(Dispatchers.IO) { vault.read().has("access") }) {
+                var endHandoff: (() -> Unit)? = null
                 try {
-                    login.connect { url ->
+                    login.connect(onReturn = {
+                        if (revision.valid(ticket)) {
+                            browserReturn = null
+                            ui.status("Checking ChatGPT account", "Stop cancels sign-in.", true)
+                            ui.show("Verifying the browser response…")
+                        }
+                    }) { url ->
                         if (Frames.link(this) == Link.OFFLINE) throw ConnectionIssue("Reconnect to sign in.")
+                        if (!foreground) throw ConnectionIssue("Return to Tapwing and retry sign-in.")
+                        endHandoff = SignInService.begin(this)
                         startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
                         browserReturn = {
-                            // A browser return is not a cancellation: token exchange may still be running.
+                            // Returning to the activity does not mean the browser sent a callback.
                             if (revision.valid(ticket)) {
                                 ui.status("Waiting for ChatGPT", "Stop cancels sign-in.", true)
                                 ui.show("If you finished signing in, wait here. If the browser didn’t load, retry.",
@@ -207,11 +217,13 @@ open class MainActivity : Activity() {
                 } catch (_: android.content.ActivityNotFoundException) {
                     throw ConnectionIssue("Install or enable a browser to sign in. Local commands still work.")
                 } finally {
+                    endHandoff?.invoke()
                     if (revision.valid(ticket)) browserReturn = null
                 }
             }
             if (!revision.valid(ticket)) return@work
             session.update(signedIn = true)
+            ui.status("Signed in to ChatGPT", "Loading models…", true)
             ui.show("Loading ChatGPT models…")
             val catalog = withContext(Dispatchers.IO) { chat.models() }
             if (revision.valid(ticket)) {

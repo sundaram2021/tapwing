@@ -11,8 +11,18 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
+import io.github.sundaram2021.tapwing.auth.ChatLogin
 import io.github.sundaram2021.tapwing.auth.Vault
 import io.github.sundaram2021.tapwing.capture.Frames
+import io.github.sundaram2021.tapwing.cloud.ConnectionIssue
+import io.github.sundaram2021.tapwing.cloud.Transport
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import org.json.JSONObject
 import java.io.File
 import io.github.sundaram2021.tapwing.core.*
@@ -55,6 +65,43 @@ class DeviceChecks : Instrumentation() {
             SystemClock.sleep(200)
         }
         error("Missing dialog action $label")
+    }
+
+    // Synthetic callbacks only: never open a browser or exchange a code.
+    private fun checkBrowserReturn(vault: Vault) = runBlocking {
+        val login = ChatLogin(vault, Transport())
+        val host = InetAddress.getByName("127.0.0.1")
+        suspend fun checkReturn(query: String, returning: String, message: String?) {
+            ServerSocket(0, 2, host).use { server ->
+                val result = async(Dispatchers.IO) {
+                    withTimeout(10000) {
+                        try {
+                            login.accept(server, "expected", returning)
+                            null
+                        } catch (e: ConnectionIssue) { e.hint }
+                    }
+                }
+                fun send(params: String) = Socket(host, server.localPort).use { socket ->
+                    socket.soTimeout = 5000
+                    val request = "GET /auth/callback?$params HTTP/1.1\r\nHost: 127.0.0.1:${server.localPort}\r\n\r\n"
+                    socket.getOutputStream().write(request.toByteArray())
+                    socket.getInputStream().bufferedReader().readText()
+                }
+                check(send("state=old&error=access_denied").isEmpty())
+                val reply = send("state=expected&$query")
+                val failure = result.await()
+                if (message == null) {
+                    check(failure == null && reply.contains("Response received"))
+                } else {
+                    check(failure != null && failure.contains(message) && reply.endsWith(failure))
+                }
+            }
+        }
+        checkReturn("error=access_denied", "", "declined")
+        checkReturn("code=sample", "", "Incomplete")
+        checkReturn("client_id=new&code=sample", "known", "mismatched")
+        checkReturn("client_id=new&code=sample", "", null)
+        checkReturn("code=sample", "known", null)
     }
 
     private fun roundTrip() {
@@ -192,6 +239,8 @@ class DeviceChecks : Instrumentation() {
                 }
                 check(vault.read().length() == 0)
                 results.putString("keystore","PASS")
+                checkBrowserReturn(vault)
+                results.putString("local_browser_return", "PASS")
                 runOnMainSync { checkPanel(activity) }
                 results.putString("panel", "PASS")
             }
