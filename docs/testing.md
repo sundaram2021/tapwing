@@ -32,6 +32,10 @@ Expect volume, calendar_move and status to pass. In split screen, open Sound set
 
 ## Calculator and interruption fixtures
 
+For fast sleep/wake or microphone revoke/regrant trials, record validation return, Calculator callback entry, inner guard, button dispatch, displayed formula, readback and recorder release separately. Callback entry is not a button click. The fixture injects a lost sample followed by restored access, or a recording AppOp change, including between the simulated display check and dispatch. Confirm no dispatch and no automatic restart. Repeat with OS events and a real Calculator before release.
+
+During voice work and readback, Tapwing checks for loss independently of the main thread at a nominal 25 ms interval. Neither scheduling nor event delivery has a hard deadline. A transition entirely between samples with callbacks still pending can escape detection. Android also cannot retract an already dispatched accessibility action.
+
 Do not run `uiautomator dump` during an active Calculator test. In the Android 12 lab it temporarily unbound Tapwing’s accessibility service. Use instrumentation results or passive video for timing; inspect the result tree only after completion. Confirm the service is bound again before the next run.
 
 For connected recovery, run the notification-only fixture with Calculator accessibility disabled. It simulates validation failures and checks that missing models, expired credentials, rejected models, usage limits and temporary errors never dispatch a local calculation. Only a new request in explicitly selected local mode may skip validation. The same fixture injects screen-off during validation and playback, then a late response after 100 ms. It does not verify physical microphone release.

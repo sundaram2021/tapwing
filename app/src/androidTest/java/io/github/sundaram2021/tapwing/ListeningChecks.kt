@@ -167,7 +167,7 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 }
             } finally { runOnMainSync { session.close() } }
         }
-        for (phase in listOf("validation", "readback", "permission", "regrant", "dispatch")) {
+        for (phase in listOf("validation", "readback", "permission", "regrant", "dispatch", "quickWake", "wakeAtDispatch")) {
             val input = ControlledSpeech()
             val output = ControlledSpeech()
             val waiting = LinkedBlockingQueue<kotlin.coroutines.Continuation<String>>()
@@ -175,6 +175,10 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
             var paused: Boolean? = null
             var callbacks = 0
             lateinit var session: HandsFree
+            fun quickWake() {
+                check(!session.checkAccess(false))
+                check(!session.checkAccess(true))
+            }
             fun micChanged() = session.micChanges.onOpChanged(AppOpsManager.OPSTR_RECORD_AUDIO, activity.packageName)
             runOnMainSync {
                 session = HandsFree(activity, chat, io.github.sundaram2021.tapwing.cloud.Model("test", "test"),
@@ -184,7 +188,7 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                         callbacks++
                         val display = Display(1, "", null)
                         dispatchKey(display, { "1" }, {
-                            if (phase == "dispatch") micChanged()
+                            if (phase == "dispatch") micChanged() else if (phase == "wakeAtDispatch") quickWake()
                             display
                         }, allowed, { clicks.add(it) })
                         task.answer
@@ -200,7 +204,8 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 runOnMainSync {
                     when (phase) {
                         "permission" -> input.failed(Voice.PERMISSION)
-                        "dispatch" -> late!!.resumeWith(Result.success("CALCULATE 18*7"))
+                        "quickWake" -> quickWake()
+                        "dispatch", "wakeAtDispatch" -> late!!.resumeWith(Result.success("CALCULATE 18*7"))
                         "regrant" -> { micChanged(); micChanged() }
                         else -> session.screenOff.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
                     }
@@ -208,12 +213,12 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 waitForIdleSync()
                 runOnMainSync {
                     check(paused == true && input.stopped && output.stopped && !session.canPress)
-                    check(callbacks == if (phase == "dispatch") 1 else 0)
+                    check(callbacks == if (phase in listOf("dispatch", "wakeAtDispatch")) 1 else 0)
                 }
                 SystemClock.sleep(100)
                 runOnMainSync {
                     session.screenOff.onReceive(activity, Intent(Intent.ACTION_SCREEN_ON))
-                    if (phase != "dispatch") late?.resumeWith(Result.success("CALCULATE 18*7"))
+                    if (phase !in listOf("dispatch", "wakeAtDispatch")) late?.resumeWith(Result.success("CALCULATE 18*7"))
                     if (phase == "readback") output.finishReading()
                 }
                 SystemClock.sleep(550)

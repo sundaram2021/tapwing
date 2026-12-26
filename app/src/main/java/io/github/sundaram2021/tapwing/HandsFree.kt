@@ -56,26 +56,35 @@ class HandsFree(
     private val scope = MainScope()
     private val prefs = context.getSharedPreferences("voice-setup", Context.MODE_PRIVATE)
     private val ops = context.getSystemService(AppOpsManager::class.java)
-    private val micLost = java.util.concurrent.atomic.AtomicBoolean()
+    private val accessLost = java.util.concurrent.atomic.AtomicBoolean()
     internal val micChanges = AppOpsManager.OnOpChangedListener { op, pkg ->
         // A regrant can arrive before the revoke callback is processed.
-        if (op == AppOpsManager.OPSTR_RECORD_AUDIO && pkg == context.packageName) loseMic()
+        if (op == AppOpsManager.OPSTR_RECORD_AUDIO && pkg == context.packageName) loseAccess()
     }
 
-    private fun loseMic() {
-        if (!scope.isActive || !micLost.compareAndSet(false, true)) return
+    private fun loseAccess() {
+        if (!scope.isActive || !accessLost.compareAndSet(false, true)) return
         CalculatorAccess.connected?.clicks?.revoke()
         handler.post {
             if (scope.isActive) {
                 close()
-                end(true, "Microphone access changed. Resume when ready.")
+                end(true, "Screen or microphone access changed. Resume when ready.")
             }
         }
     }
 
-    private fun checkMic(): Boolean {
-        if (!ListeningService.micAllowed(context)) loseMic()
-        return !micLost.get()
+    internal fun checkAccess(available: Boolean = ListeningService.voiceAccess(context)): Boolean {
+        if (!available) loseAccess()
+        return !accessLost.get()
+    }
+
+    private var monitor: Job? = null
+    private fun watchRequest() {
+        monitor?.cancel()
+        // The main thread may still be waiting for SCREEN_OFF when the device wakes.
+        monitor = scope.launch(Dispatchers.IO) {
+            while (isActive && checkAccess()) delay(25)
+        }
     }
 
     private val connected = prefs.getBoolean("cloud", false)
@@ -92,14 +101,15 @@ class HandsFree(
     private val timeout = Runnable { end(false, "Speech timed out. Try again.") }
     private val listen = Runnable { arm() }
 
-    private fun allowed() = scope.isActive && ListeningService.available(context) &&
+    private fun allowed() = scope.isActive && checkAccess() && ListeningService.notificationsAvailable(context) &&
         prefs.getBoolean("enabled", false) && prefs.getBoolean("cross", false) &&
-        !prefs.getBoolean("paused", true) && prefs.getBoolean("cloud", false) == connected && !micLost.get()
+        !prefs.getBoolean("paused", true) && prefs.getBoolean("cloud", false) == connected && !accessLost.get()
 
     private fun supersede() {
         speechRevision++
         action?.let {
             CalculatorAccess.connected?.clicks?.revoke()
+            monitor?.cancel()
             it.cancel()
             action = null
             busy = false
@@ -149,21 +159,14 @@ class HandsFree(
             if (!busy) {
                 busy = true
                 status("Starting voice controls")
+                watchRequest()
                 val request = speechRevision
                 action = scope.launch(start = CoroutineStart.LAZY) {
                     // Do not begin a new action until interruption is armed.
                     withTimeoutOrNull(6500) { while (!ready) delay(25) }
                     if (!ready || !allowed()) return@launch end(true, "Voice controls unavailable")
                     if (request != speechRevision) return@launch
-                    // Runtime revocation need not change AppOps. Sample only during active work.
-                    val monitor = launch(Dispatchers.Default) {
-                        while (isActive && checkMic()) delay(25)
-                    }
-                    try {
-                        execute(phrase, request, correcting)
-                    } finally {
-                        monitor.cancel()
-                    }
+                    execute(phrase, request, correcting)
                 }
                 action?.start()
             }
@@ -207,8 +210,8 @@ class HandsFree(
                         if (!calculation.authorized(reply)) return speak("The calculation did not match. Nothing entered.")
                     }
                     status("Checking Calculator")
-                    if (!checkMic() || !canPress || request != speechRevision) return speak("Calculation interrupted.")
-                    val actual = access(calculation) { checkMic() && canPress && request == speechRevision }
+                    if (!canPress || request != speechRevision) return speak("Calculation interrupted.")
+                    val actual = access(calculation) { canPress && request == speechRevision }
                     "Calculator shows $actual."
                 }
                 step == Step.Time ->
@@ -253,6 +256,7 @@ class HandsFree(
         status(message)
         handler.postDelayed(readTimeout, 15000)
         output.read(message, {
+            monitor?.cancel()
             handler.removeCallbacks(readTimeout)
             if (prompt) {
                 // The recognizer is already armed. Accept the answer immediately after the prompt.
