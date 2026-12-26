@@ -41,8 +41,10 @@ fun Instrumentation.checkTasks(results: Bundle) {
     }
     fun type(text: String) {
         val field = items().filterIsInstance<EditText>().single()
+        check(field.requestFocus())
         field.setText(text)
         field.onEditorAction(EditorInfo.IME_ACTION_SEND)
+        check(!field.hasFocus()) { "Submitted editor could reopen the keyboard over review" }
     }
     fun verify(block: () -> Unit) {
         var failure: Throwable? = null

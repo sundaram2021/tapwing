@@ -736,6 +736,11 @@ open class MainActivity : Activity() {
         feedback(Feedback.QUESTION,"Review the next step",fact?.let { "$it. Review the next step." })
     }
 
+    private fun dismissEditor() {
+        ui.root.requestFocus()
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.entry.windowToken,0)
+    }
+
     private fun submit(raw: String, fromVoice: Boolean = false) {
         endTalk()
         val request = raw.trim()
@@ -748,7 +753,7 @@ open class MainActivity : Activity() {
         val timer = timerTail
         val pending = volumeQuestion
         session.begin()
-        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.entry.windowToken,0)
+        dismissEditor()
         invalidate()
         spoken = fromVoice
         ui.status()
@@ -1254,6 +1259,7 @@ open class MainActivity : Activity() {
         if (code == LOOKUP) {
             val title = pendingLookup ?: return
             pendingLookup = null
+            dismissEditor()
             if (checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) lookupEvent(title)
             else ui.show("Calendar permission not granted. No event read.")
             return
@@ -1261,6 +1267,7 @@ open class MainActivity : Activity() {
         if (code == CALENDAR) {
             val move = pendingMove ?: return
             pendingMove = null
+            dismissEditor()
             if (calendarAllowed()) prepareChange(move.change,move.remaining,move.expected)
             else ui.show("Calendar permission not granted. No event changed.")
             return

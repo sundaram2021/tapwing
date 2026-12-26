@@ -51,6 +51,8 @@ Original-signed SHA-256 values reported by the upgrade tester:
 
 ### Task and recovery checks
 
+**Keyboard checks on f90ecb2:** On Android 15 one recorded correction stalled in key dispatch (5,147 ms timeout). Independent runs reached the ten-minute review with Gboard closed and open at Send; the latter had no ANR warning over the next 12.1 seconds. This does not establish the cause or rule out recurrence. On Android 11 at 320×640 dp the keyboard returned after Calendar permission, leaving only 22 of 48 px of the confirmation visible. No event moved. The runtime now moves focus off the editor on submit and on Calendar permission return, without approving the review.
+
 
 | Cases | Measured or asserted on Android, not a desktop pass |
 |---|---|
