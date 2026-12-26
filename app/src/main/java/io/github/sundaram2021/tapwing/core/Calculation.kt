@@ -1,5 +1,6 @@
 package io.github.sundaram2021.tapwing.core
 
+import java.text.NumberFormat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 
@@ -55,12 +56,14 @@ suspend fun Calculation.enter(pad: Keypad, allowed: () -> Boolean): String = wit
     }
     var current = await { true }
     val window = current.window
+    val grouped = NumberFormat.getIntegerInstance().format(answer.toInt()).replace("\u202f", "").replace(" ", "").replace("−", "-")
     check(current.formula.isEmpty() || current.result != null) // preserve unfinished work
     for ((index, key) in (expression + "=").withIndex()) {
         check(allowed() && pad.press(current, key))
         current = await {
             check(it.window == window)
-            if (key == '=') it.result == answer && (it.formula.isEmpty() || it.formula == expression || it.formula == answer)
+            if (key == '=') (it.result == answer || it.result == grouped) &&
+                (it.formula.isEmpty() || it.formula == expression || it.formula == it.result)
             else it.formula == expression.take(index + 1) && it.result == null
         }
     }

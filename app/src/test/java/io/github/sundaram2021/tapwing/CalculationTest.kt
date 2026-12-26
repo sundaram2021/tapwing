@@ -44,11 +44,12 @@ data: {"type":"response.completed"}
         var keys = ""
         var changeWindow = false
         var accepted = true
+        var result = "126"
         override fun display() = shown
         override fun press(expected: Display, key: Char): Boolean {
             check(expected == shown)
             keys += key
-            shown = Display(if (changeWindow) 4 else 3, keys.trimEnd('='), if (key == '=') "126" else null)
+            shown = Display(if (changeWindow) 4 else 3, keys.trimEnd('='), if (key == '=') result else null)
             return accepted
         }
     }
@@ -57,6 +58,11 @@ data: {"type":"response.completed"}
         val pad = Fake()
         assertEquals("126", task.enter(pad) { true })
         assertEquals("18*7=", pad.keys)
+    }
+
+    @Test fun acceptLocaleGroupedInteger() = runBlocking {
+        val pad = Fake().apply { result = java.text.NumberFormat.getIntegerInstance().format(1000) }
+        assertEquals(pad.result, checkNotNull(Calculation.parse("999+1")).enter(pad) { true })
     }
 
     @Test fun neverRetryUnacknowledgedClick() = runBlocking {
