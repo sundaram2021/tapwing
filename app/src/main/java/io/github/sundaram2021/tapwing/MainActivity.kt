@@ -725,6 +725,8 @@ open class MainActivity : Activity() {
                 if (revision.valid(id)) ui.show("Timed out. Try again when you’re ready.")
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: CalculatorFailure) {
+                if (revision.valid(id)) ui.show(e.hint)
             } catch (e: ConnectionIssue) {
                 if (!revision.valid(id)) return@launch
                 if (e.needsSignIn || e.recovery != null) {
@@ -897,14 +899,16 @@ open class MainActivity : Activity() {
                 yield()
                 fun sameMode() = prefs.getBoolean("cloud", false) == connected &&
                     (!connected || cloudConsent && selected == model)
-                if (!sameMode()) return@work
+                val enter = access.prepare()
+                if (!sameMode() || !revision.valid(ticket) || !prefs.getBoolean("calculator", false)) return@work
                 if (connected) {
-                    val reply = withTimeout(12000) { chat.ask(checkNotNull(model), request, null, null, null, calculator = true) {} }
+                    val reply = withTimeoutOrNull(12000) { chat.ask(checkNotNull(model), request, null, null, null, calculator = true) {} }
+                        ?: return@work ui.show("ChatGPT timed out. Nothing entered.")
                     if (!calculation.authorized(reply)) return@work ui.show("Calculation did not match. Nothing entered.")
                 }
                 if (!foreground || !hasWindowFocus() || ui.entry.hasFocus()) return@work ui.show("Return to Tapwing and try again.")
                 calculatorLaunched = true
-                val actual = access.run(calculation) {
+                val actual = enter(calculation) {
                     prefs.getBoolean("calculator",false) &&
                         !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked &&
                         getSystemService(android.os.PowerManager::class.java).isInteractive && sameMode() && revision.valid(ticket)

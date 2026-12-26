@@ -296,17 +296,19 @@ class HandsFree(
                     if (connected && model == null) {
                         return recoveryPrompt(ConnectionIssue("Connect ChatGPT and choose a model before calculating."))
                     }
-                    val access = calculator ?: CalculatorAccess.connected?.let { it::run }
+                    val access = calculator ?: CalculatorAccess.connected?.prepare()
                         ?: return speak("Enable Tapwing Calculator access in Android settings.")
+                    if (!canPress || request != speechRevision) return speak("Calculation interrupted. Nothing entered.")
                     if (connected && model != null) {
                         status("Asking ChatGPT")
-                        val reply = withTimeout(12000) { validate(model, text) }
+                        val reply = withTimeoutOrNull(12000) { validate(model, text) }
+                            ?: return speak("ChatGPT timed out. Nothing entered.")
                         currentCoroutineContext().ensureActive()
                         if (request != speechRevision) return
                         if (!calculation.authorized(reply)) return speak("The calculation did not match. Nothing entered.")
                     }
                     status("Checking Calculator")
-                    if (!canPress || request != speechRevision) return speak("Calculation interrupted.")
+                    if (!canPress || request != speechRevision) return speak("Calculation interrupted. Nothing entered.")
                     val actual = access(calculation) { canPress && request == speechRevision }
                     "Calculator shows $actual."
                 }
@@ -318,15 +320,17 @@ class HandsFree(
                 correcting || text.contains("meant", ignoreCase = true) -> return guide(correction, prompt = true)
                 else -> return guide("Ask for a calculation, time or date.")
             }
+        } catch (failure: CalculatorFailure) {
+            failure.hint
         } catch (_: TimeoutCancellationException) {
-            "Timed out. No result verified."
+            CalculatorFailure.POSSIBLE_INPUT
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (issue: ConnectionIssue) {
             if (issue.needsSignIn || issue.recovery != null) return recoveryPrompt(issue)
             issue.hint
         } catch (_: Exception) {
-            "No verified result. Check Calculator before trying again."
+            "No result verified. Check Calculator for possible input."
         }
         if (request == speechRevision) speak(message)
     }

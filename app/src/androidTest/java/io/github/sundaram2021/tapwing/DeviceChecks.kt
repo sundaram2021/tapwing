@@ -44,6 +44,7 @@ class DeviceChecks : Instrumentation() {
     private var consentPhase: String? = null
     private var volumeTimeout = false
     private var calculatorOnly = false
+    private var missingCalculator = false
     private var missingPack = false
     private var keyboardOnly = false
     private var notificationOnly = false
@@ -60,6 +61,7 @@ class DeviceChecks : Instrumentation() {
         consentPhase = arguments?.getString("consentPhase")
         volumeTimeout = arguments?.getString("volumeTimeout") == "true"
         calculatorOnly = arguments?.getString("calculatorOnly") == "true"
+        missingCalculator = arguments?.getString("missingCalculator") == "true"
         missingPack = arguments?.getString("missingPack") == "true"
         keyboardOnly = arguments?.getString("keyboardOnly") == "true"
         droppedSelect = arguments?.getString("droppedSelect") == "true"
@@ -372,15 +374,19 @@ class DeviceChecks : Instrumentation() {
                         root.items().filterIsInstance<EditText>().single().setText("Calculate 18 times 7")
                         root.items().single { it.contentDescription == "Send command" }.performClick()
                     }
+                    val expected = if (missingCalculator) CalculatorFailure.MISSING else "Calculator shows 126."
                     var verified = false
                     while (!verified && SystemClock.elapsedRealtime() - before < 18000) {
                         SystemClock.sleep(50)
                         runOnMainSync {
-                            verified = root.items().filterIsInstance<TextView>().any { it.text.toString() == "Calculator shows 126." }
+                            verified = root.items().filterIsInstance<TextView>().any { it.text.toString() == expected }
                         }
                     }
-                    check(verified) { "No verified result" }
-                    results.putLong("typed_calculator_ms", SystemClock.elapsedRealtime() - before)
+                    check(verified) { "Expected: $expected" }
+                    if (missingCalculator) {
+                        checkMissingCalculator(activity)
+                        results.putString("missing_calculator_typed_and_voice_no_validation", "PASS")
+                    } else results.putLong("typed_calculator_ms", SystemClock.elapsedRealtime() - before)
                     results.putString("status", "PASS")
                 } finally {
                     prefs.edit().clear().commit()
@@ -587,7 +593,30 @@ class DeviceChecks : Instrumentation() {
         }
     }
 
-    // Render only synthetic views, never the user's active window or shared content.
+    private fun checkMissingCalculator(activity: Activity) {
+        check(Frames.link(activity) == Link.OFFLINE)
+        val prefs = activity.getSharedPreferences("voice-setup", Activity.MODE_PRIVATE)
+        prefs.edit().putBoolean("enabled", true).putBoolean("cross", true)
+            .putBoolean("paused", false).putBoolean("cloud", true).apply()
+        val network = Transport()
+        val chat = io.github.sundaram2021.tapwing.cloud.ChatPlan(ChatLogin(Vault(activity, testOnly = true), network), network)
+        val input = ControlledSpeech()
+        val output = ControlledSpeech()
+        var asked = false
+        lateinit var session: HandsFree
+        runOnMainSync {
+            session = HandsFree(activity, chat, io.github.sundaram2021.tapwing.cloud.Model("test", "test"),
+                {}, { _, _ -> session.close() }, input, output,
+                validate = { _, _ -> asked = true; error("Unexpected cloud call") })
+            session.start()
+            input.final("Calculate eighteen times seven")
+        }
+        try {
+            check(output.spoken.poll(5, java.util.concurrent.TimeUnit.SECONDS) == CalculatorFailure.MISSING)
+            check(!asked)
+        } finally { runOnMainSync { session.close() } }
+    }
+
     private fun checkDelayedStop(activity: SpeechFixtureActivity) {
         val prefs = activity.getSharedPreferences("voice-setup", Activity.MODE_PRIVATE)
         val root = activity.window.decorView

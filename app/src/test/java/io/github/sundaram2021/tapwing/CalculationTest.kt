@@ -83,6 +83,10 @@ data: {"type":"response.completed","response":{"status":"completed","output":[{"
     }
 
     private class Fake : Keypad {
+        var missing: Char? = null
+        override val attempted get() = keys.isNotEmpty()
+        override suspend fun supports(expected: Display, keys: Set<Char>) =
+            expected == shown && keys.none { it == missing }
         var shown = Display(3, "", null)
         var keys = ""
         var changeWindow = false
@@ -169,9 +173,50 @@ data: {"type":"response.completed","response":{"status":"completed","output":[{"
         assertEquals(pad.result, checkNotNull(Calculation.parse("999+1")).enter(pad) { true })
     }
 
+    @Test fun requireExactlyOneEligibleCalculator() {
+        assertEquals("system", chooseCalculator(listOf("system")))
+        for (apps in listOf(emptyList(), listOf("first", "second"))) {
+            val failure = assertThrows(CalculatorFailure::class.java) { chooseCalculator(apps) }
+            assertEquals(if (apps.isEmpty()) CalculatorFailure.MISSING else CalculatorFailure.AMBIGUOUS, failure.hint)
+        }
+    }
+
+    @Test fun missingKeyOrDraftNeverStartsEntry() = runBlocking {
+        for (key in "18*7=") {
+            val pad = Fake().apply { missing = key }
+            val failure = runCatching { task.enter(pad) { true } }.exceptionOrNull()
+            assertEquals(CalculatorFailure.LAYOUT, (failure as CalculatorFailure).hint)
+            assertEquals("", pad.keys)
+        }
+        val draft = Fake().apply { shown = Display(3, "12", null) }
+        val failure = runCatching { task.enter(draft) { true } }.exceptionOrNull()
+        assertEquals(CalculatorFailure.DRAFT, (failure as CalculatorFailure).hint)
+        assertEquals("", draft.keys)
+    }
+
+    @Test fun noClickVersusPartialOrUnverifiedEntry() = runBlocking {
+        for (n in 0..5) {
+            val pad = Fake()
+            val error = runCatching { task.enter(pad) { pad.keys.length < n } }.exceptionOrNull()
+            assertEquals(if (n == 0) CalculatorFailure.UNAVAILABLE else CalculatorFailure.POSSIBLE_INPUT,
+                (error as CalculatorFailure).hint)
+        }
+    }
+
+    @Test fun formulaWithoutFinalConfirmationTimesOutAfterEquals() = runBlocking {
+        val pad = Fake()
+        val preview = object : Keypad by pad {
+            override suspend fun display() = pad.shown.copy(result = null)
+        }
+        val failure = runCatching { task.enter(preview) { true } }.exceptionOrNull()
+        assertEquals(CalculatorFailure.POSSIBLE_INPUT, (failure as CalculatorFailure).hint)
+        assertEquals("18*7=", pad.keys)
+    }
+
     @Test fun neverRetryUnacknowledgedClick() = runBlocking {
         val pad = Fake().apply { accepted = false }
-        assertTrue(runCatching { task.enter(pad) { true } }.isFailure)
+        val error = runCatching { task.enter(pad) { true } }.exceptionOrNull()
+        assertEquals(CalculatorFailure.POSSIBLE_INPUT, (error as CalculatorFailure).hint)
         assertEquals("1", pad.keys)
     }
 

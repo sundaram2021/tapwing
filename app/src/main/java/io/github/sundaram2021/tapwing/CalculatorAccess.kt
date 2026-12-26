@@ -6,6 +6,7 @@ import android.content.pm.ApplicationInfo
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import io.github.sundaram2021.tapwing.core.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
@@ -37,16 +38,44 @@ class CalculatorAccess : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    suspend fun run(task: Calculation, allowed: () -> Boolean): String {
-        val intent = packages.mapNotNull { packageManager.getLaunchIntentForPackage(it) }
-            .filter { it.resolveActivityInfo(packageManager, 0)?.applicationInfo?.flags?.and(ApplicationInfo.FLAG_SYSTEM) == ApplicationInfo.FLAG_SYSTEM }
-            .single()
+    private fun target(): Intent = try {
+        chooseCalculator(packages.mapNotNull { pkg ->
+            val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return@mapNotNull null
+            val info = intent.resolveActivityInfo(packageManager, 0) ?: return@mapNotNull null
+            intent.takeIf {
+                it.component?.packageName == pkg && info.packageName == pkg && info.enabled &&
+                    info.exported && info.applicationInfo.enabled &&
+                    info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0
+            }
+        })
+    } catch (_: RuntimeException) {
+        throw CalculatorFailure(CalculatorFailure.UNAVAILABLE)
+    }
+
+    internal suspend fun prepare(): suspend (Calculation, () -> Boolean) -> String {
+        val component = withContext(Dispatchers.IO) { target().component }
+        if (connected !== this) throw CalculatorFailure(CalculatorFailure.UNAVAILABLE)
+        return { task, allowed ->
+            // Validation can take seconds. Never switch apps underneath it.
+            val intent = target()
+            if (intent.component != component) throw CalculatorFailure(CalculatorFailure.UNAVAILABLE)
+            run(intent, task, allowed)
+        }
+    }
+
+    private suspend fun run(intent: Intent, task: Calculation, allowed: () -> Boolean): String {
         val pkg = checkNotNull(intent.component).packageName
         clicks.revoke()
         val ticket = ++generation
         fun valid() = allowed() && generation == ticket && connected === this
-        check(valid())
-        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (!valid()) throw CalculatorFailure(CalculatorFailure.UNAVAILABLE)
+        try {
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: RuntimeException) {
+            throw CalculatorFailure(CalculatorFailure.UNAVAILABLE)
+        }
         return task.enter(Pad(pkg, ::valid), ::valid)
     }
 
@@ -88,6 +117,14 @@ class CalculatorAccess : AccessibilityService() {
             return display
         }
 
+        @Volatile override var attempted = false
+            private set
+
+        override suspend fun supports(expected: Display, keys: Set<Char>) = withContext(Dispatchers.IO) {
+            val window = root() ?: return@withContext false
+            keys.all { isActive && verifiedButton(expected, it, window) != null }
+        }
+
         override suspend fun press(expected: Display, key: Char): Boolean {
             // Drain queued interruption callbacks before resolving any node.
             val permit = clicks.prepare()
@@ -99,11 +136,15 @@ class CalculatorAccess : AccessibilityService() {
                     authorized = {
                         root()?.windowId == expected.window && valid() && isActive && clicks.claim(permit)
                     },
-                    click = { it.performAction(AccessibilityNodeInfo.ACTION_CLICK) })
+                    click = {
+                        // Even a negative acknowledgement cannot prove the click was ignored.
+                        attempted = true
+                        it.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    })
             }
         }
 
-        private fun verifiedButton(expected: Display, key: Char): AccessibilityNodeInfo? {
+        private fun verifiedButton(expected: Display, key: Char, window: AccessibilityNodeInfo? = root()): AccessibilityNodeInfo? {
             val id = when (key) {
                 '*' -> "op_mul"
                 '/' -> "op_div"
@@ -112,7 +153,7 @@ class CalculatorAccess : AccessibilityService() {
                 '=' -> "eq"
                 else -> "digit_$key"
             }
-            val root = root() ?: return null
+            val root = window ?: return null
             val button = root.node(id) ?: return null
             if (root.windowId != expected.window || !button.refresh() || !button.isEnabled ||
                 !button.isClickable || !button.isVisibleToUser || button.isEditable ||

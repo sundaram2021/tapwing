@@ -1,6 +1,10 @@
 package io.github.sundaram2021.tapwing.core
 
 import java.text.NumberFormat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 
@@ -39,7 +43,26 @@ data class Calculation private constructor(val expression: String, val answer: S
 
 data class Display(val window: Int, val formula: String, val result: String?)
 
+internal class CalculatorFailure(val hint: String) : Exception(hint) {
+    companion object {
+        const val POSSIBLE_INPUT = "Keys may have been entered. No verified result. Check Calculator before continuing."
+        const val DRAFT = "Tapwing entered nothing. Finish or clear the existing Calculator input first."
+        const val LAYOUT = "Nothing entered. Can’t verify all required keys. Check the Calculator keypad."
+        const val MISSING = "Nothing entered. No supported system Calculator found. Check that a built-in Google or Android Calculator is enabled."
+        const val AMBIGUOUS = "Nothing entered. Two supported system Calculators found. Tapwing needs exactly one enabled."
+        const val UNAVAILABLE = "Nothing entered. Couldn’t verify Calculator. Check the app and accessibility access."
+    }
+}
+
+internal fun <T> chooseCalculator(eligible: List<T>): T = when (eligible.size) {
+    0 -> throw CalculatorFailure(CalculatorFailure.MISSING)
+    1 -> eligible.single()
+    else -> throw CalculatorFailure(CalculatorFailure.AMBIGUOUS)
+}
+
 interface Keypad {
+    val attempted: Boolean
+    suspend fun supports(expected: Display, keys: Set<Char>): Boolean
     suspend fun display(): Display?
     suspend fun press(expected: Display, key: Char): Boolean
 }
@@ -65,7 +88,21 @@ internal inline fun <T : Any> dispatchKey(
 }
 
 /** Never repeat a click, even if Android loses its acknowledgement. */
-suspend fun Calculation.enter(pad: Keypad, allowed: () -> Boolean): String {
+suspend fun Calculation.enter(pad: Keypad, allowed: () -> Boolean): String = try {
+    enterVerified(pad, allowed)
+} catch (failure: CalculatorFailure) {
+    throw failure
+} catch (failure: Exception) {
+    currentCoroutineContext().ensureActive()
+    if (failure is CancellationException && failure !is TimeoutCancellationException) throw failure
+    throw CalculatorFailure(when {
+        pad.attempted -> CalculatorFailure.POSSIBLE_INPUT
+        failure is TimeoutCancellationException -> "Nothing entered. Calculator timed out. Check that its display is visible."
+        else -> CalculatorFailure.UNAVAILABLE
+    })
+}
+
+private suspend fun Calculation.enterVerified(pad: Keypad, allowed: () -> Boolean): String {
     suspend fun await(ready: (Display) -> Boolean): Display {
         while (true) {
             delay(40)
@@ -79,7 +116,9 @@ suspend fun Calculation.enter(pad: Keypad, allowed: () -> Boolean): String {
     return withTimeout(6_000) {
         val window = current.window
         val grouped = NumberFormat.getIntegerInstance().format(answer.toInt()).replace("\u202f", "").replace(" ", "").replace("−", "-")
-        check(current.formula.isEmpty() || current.result != null) // preserve unfinished work
+        check(allowed())
+        if (current.formula.isNotEmpty() && current.result == null) throw CalculatorFailure(CalculatorFailure.DRAFT)
+        if (!pad.supports(current, (expression + "=").toSet())) throw CalculatorFailure(CalculatorFailure.LAYOUT)
         for ((index, key) in (expression + "=").withIndex()) {
             check(allowed() && pad.press(current, key))
             current = await {
