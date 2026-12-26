@@ -1240,7 +1240,6 @@ open class MainActivity : Activity() {
             val service = ListeningService.active ?: return stop()
             val model = selected.takeIf { cloudConsent }
             val id = leaseGeneration
-            var recovering = false
             service.begin(HandsFree(applicationContext, chat, model, { message ->
                 if (leaseGeneration == id) {
                     readiness?.send(if (message == "Listening") ListeningService.READY else ListeningService.WAITING, null)
@@ -1248,8 +1247,9 @@ open class MainActivity : Activity() {
                 }
             }, { pause, message ->
                 if (leaseGeneration == id) {
+                    val showMessage = !pause || recoveryHint == null
                     if (pause) pauseHandsFree() else stop()
-                    if (!pause || !recovering) ui.show(message)
+                    if (showMessage) ui.show(message)
                 }
             }, validate = { item, request ->
                 usageHold?.let { throw it }
@@ -1259,8 +1259,7 @@ open class MainActivity : Activity() {
                 chat.ask(item, request, null, null, null, calculator = true) {}
             }, recover = { issue ->
                 if (leaseGeneration == id) {
-                    recovering = true
-                    recoverConnection(issue)
+                    voiceRecovery(issue)
                 }
             }))
         } else scheduleListen()
@@ -1297,7 +1296,15 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun pauseHandsFree(keepVolumeQuestion: Boolean = false) {
+    private var recoveryHint: String? = null
+
+    internal fun voiceRecovery(issue: ConnectionIssue) {
+        recoveryHint = issue.hint
+        recoverConnection(issue)
+    }
+
+    internal fun pauseHandsFree(keepVolumeQuestion: Boolean = false) {
+        val hint = recoveryHint
         val pending = if (keepVolumeQuestion) volumeQuestion else null
         endTalk()
         invalidate()
@@ -1306,9 +1313,11 @@ open class MainActivity : Activity() {
         prefs.edit().putBoolean("paused",true).apply()
         ui.status("Paused","Resume when ready")
         ui.voiceMode(true,true)
+        if (hint != null) ui.feedback(Feedback.ERROR, hint)
     }
 
     private fun endTalk() {
+        recoveryHint = null
         automatic = false
         setup = false
         ui.root.removeCallbacks(setupTimeout)
