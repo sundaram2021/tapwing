@@ -856,7 +856,7 @@ open class MainActivity : Activity() {
                 else -> {
                     presentText(result)
                     point(ui.response,"ChatGPT")
-                    feedback(Feedback.GUIDE,"Reply ready")
+                    feedback(Feedback.GUIDE,"Reply ready",result)
                 }
             }
         }
