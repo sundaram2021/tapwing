@@ -97,6 +97,20 @@ data: {"type":"response.completed","response":{"status":"completed","output":[{"
         }
     }
 
+    @Test fun stopRevokesPendingClickEvenAfterAuthorization() {
+        val permit = ClickPermit()
+        val first = permit.prepare()
+        val display = Display(1, "18", null)
+        assertFalse(dispatchKey(display, { "multiply" }, { display }, {
+            permit.revoke()
+            permit.claim(first)
+        }, { error("Click after Stop") }))
+        val next = permit.prepare()
+        assertFalse(permit.claim(first))
+        assertTrue(permit.claim(next))
+        assertFalse(permit.claim(next))
+    }
+
     @Test fun invalidateAtDispatchBoundary() {
         val expected = Display(3, "18", null)
         for (change in listOf("focus", "window", "formula", "speech", "lock", "cancel", "none")) {

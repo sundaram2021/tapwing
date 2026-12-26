@@ -44,6 +44,14 @@ interface Keypad {
     suspend fun press(expected: Display, key: Char): Boolean
 }
 
+/** Stop and click compete for the same one-shot permit. Never hold a lock across Binder. */
+internal class ClickPermit {
+    private val pending = java.util.concurrent.atomic.AtomicReference<Any?>()
+    fun prepare() = Any().also { pending.set(it) }
+    fun revoke() = pending.set(null)
+    fun claim(token: Any) = pending.compareAndSet(token, null)
+}
+
 /** No suspension or dispatcher hop between the last checks and the platform action. */
 internal inline fun <T : Any> dispatchKey(
     expected: Display,

@@ -18,16 +18,19 @@ class CalculatorAccess : AccessibilityService() {
         private val packages = listOf("com.google.android.calculator", "com.android.calculator2")
     }
 
+    internal val clicks = ClickPermit()
     @Volatile private var generation = 0L
 
     override fun onServiceConnected() { connected = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() {
+        clicks.revoke()
         generation++
         ListeningService.stopActive()
     }
     override fun onUnbind(intent: Intent?): Boolean {
         if (connected === this) {
+            clicks.revoke()
             connected = null
             ListeningService.stopActive()
         }
@@ -39,6 +42,7 @@ class CalculatorAccess : AccessibilityService() {
             .filter { it.resolveActivityInfo(packageManager, 0)?.applicationInfo?.flags?.and(ApplicationInfo.FLAG_SYSTEM) == ApplicationInfo.FLAG_SYSTEM }
             .single()
         val pkg = checkNotNull(intent.component).packageName
+        clicks.revoke()
         val ticket = ++generation
         fun valid() = allowed() && generation == ticket && connected === this
         check(valid())
@@ -86,12 +90,15 @@ class CalculatorAccess : AccessibilityService() {
 
         override suspend fun press(expected: Display, key: Char): Boolean {
             // Drain queued interruption callbacks before resolving any node.
+            val permit = clicks.prepare()
             yield()
             return withContext(Dispatchers.IO) {
                 dispatchKey(expected,
                     resolve = { verifiedButton(expected, key) },
                     display = { readDisplay() },
-                    authorized = { valid() && isActive },
+                    authorized = {
+                        root()?.windowId == expected.window && valid() && isActive && clicks.claim(permit)
+                    },
                     click = { it.performAction(AccessibilityNodeInfo.ACTION_CLICK) })
             }
         }
