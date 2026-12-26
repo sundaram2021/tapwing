@@ -435,6 +435,7 @@ open class MainActivity : Activity() {
         clearPointer()
         foreground = false
         if (!backgroundAllowed()) {
+            if (listening) ui.status()
             interruptAudio()
             if (preparingChange || calculatorPending && !calculatorLaunched) invalidate()
         }
