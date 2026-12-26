@@ -126,9 +126,17 @@ class ListeningService : Service() {
         const val PAUSED = 6
         private const val CHANNEL = "listening"
         private const val STOP = "stop"
+        @Suppress("DEPRECATION")
+        internal fun micAllowed(context: Context): Boolean {
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
+            val mode = context.getSystemService(AppOpsManager::class.java).checkOpNoThrow(
+                AppOpsManager.OPSTR_RECORD_AUDIO, android.os.Process.myUid(), context.packageName)
+            return mode == AppOpsManager.MODE_ALLOWED || mode == AppOpsManager.MODE_DEFAULT
+        }
+
         fun available(context: Context): Boolean {
             val notifications = context.getSystemService(NotificationManager::class.java)
-            return context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+            return micAllowed(context) &&
                 notifications.areNotificationsEnabled() &&
                 notifications.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE &&
                 !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked &&

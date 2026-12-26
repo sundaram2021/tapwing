@@ -1,5 +1,6 @@
 package io.github.sundaram2021.tapwing
 
+import android.app.AppOpsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -54,6 +55,29 @@ class HandsFree(
     private val handler = Handler(Looper.getMainLooper())
     private val scope = MainScope()
     private val prefs = context.getSharedPreferences("voice-setup", Context.MODE_PRIVATE)
+    private val ops = context.getSystemService(AppOpsManager::class.java)
+    private val micLost = java.util.concurrent.atomic.AtomicBoolean()
+    internal val micChanges = AppOpsManager.OnOpChangedListener { op, pkg ->
+        // A regrant can arrive before the revoke callback is processed.
+        if (op == AppOpsManager.OPSTR_RECORD_AUDIO && pkg == context.packageName) loseMic()
+    }
+
+    private fun loseMic() {
+        if (!scope.isActive || !micLost.compareAndSet(false, true)) return
+        CalculatorAccess.connected?.clicks?.revoke()
+        handler.post {
+            if (scope.isActive) {
+                close()
+                end(true, "Microphone access changed. Resume when ready.")
+            }
+        }
+    }
+
+    private fun checkMic(): Boolean {
+        if (!ListeningService.micAllowed(context)) loseMic()
+        return !micLost.get()
+    }
+
     private val connected = prefs.getBoolean("cloud", false)
     private var busy = false
     private var action: Job? = null
@@ -70,7 +94,7 @@ class HandsFree(
 
     private fun allowed() = scope.isActive && ListeningService.available(context) &&
         prefs.getBoolean("enabled", false) && prefs.getBoolean("cross", false) &&
-        !prefs.getBoolean("paused", true) && prefs.getBoolean("cloud", false) == connected
+        !prefs.getBoolean("paused", true) && prefs.getBoolean("cloud", false) == connected && !micLost.get()
 
     private fun supersede() {
         speechRevision++
@@ -83,6 +107,11 @@ class HandsFree(
     }
 
     fun start() {
+        try {
+            ops.startWatchingMode(AppOpsManager.OPSTR_RECORD_AUDIO, context.packageName, micChanges)
+        } catch (_: RuntimeException) {
+            return end(true, "Could not monitor microphone access.")
+        }
         screenOff.start(context)
         input.onSpeech = {
             if (action != null) interrupted = true
@@ -126,7 +155,15 @@ class HandsFree(
                     withTimeoutOrNull(6500) { while (!ready) delay(25) }
                     if (!ready || !allowed()) return@launch end(true, "Voice controls unavailable")
                     if (request != speechRevision) return@launch
-                    execute(phrase, request, correcting)
+                    // Runtime revocation need not change AppOps. Sample only during active work.
+                    val monitor = launch(Dispatchers.Default) {
+                        while (isActive && checkMic()) delay(25)
+                    }
+                    try {
+                        execute(phrase, request, correcting)
+                    } finally {
+                        monitor.cancel()
+                    }
                 }
                 action?.start()
             }
@@ -170,8 +207,8 @@ class HandsFree(
                         if (!calculation.authorized(reply)) return speak("The calculation did not match. Nothing entered.")
                     }
                     status("Checking Calculator")
-                    if (!canPress || request != speechRevision) return speak("Calculation interrupted.")
-                    val actual = access(calculation) { canPress && request == speechRevision }
+                    if (!checkMic() || !canPress || request != speechRevision) return speak("Calculation interrupted.")
+                    val actual = access(calculation) { checkMic() && canPress && request == speechRevision }
                     "Calculator shows $actual."
                 }
                 step == Step.Time ->
@@ -235,6 +272,7 @@ class HandsFree(
 
     fun close() {
         if (!scope.isActive) return
+        ops.stopWatchingMode(micChanges)
         screenOff.close()
         supersede()
         scope.cancel()

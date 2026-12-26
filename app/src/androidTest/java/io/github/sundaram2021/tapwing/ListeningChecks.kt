@@ -1,6 +1,9 @@
 package io.github.sundaram2021.tapwing
 
 import android.app.Activity
+import android.app.AppOpsManager
+import io.github.sundaram2021.tapwing.core.Display
+import io.github.sundaram2021.tapwing.core.dispatchKey
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
@@ -164,18 +167,28 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 }
             } finally { runOnMainSync { session.close() } }
         }
-        for (phase in listOf("validation", "readback", "permission")) {
+        for (phase in listOf("validation", "readback", "permission", "regrant", "dispatch")) {
             val input = ControlledSpeech()
             val output = ControlledSpeech()
             val waiting = LinkedBlockingQueue<kotlin.coroutines.Continuation<String>>()
             val clicks = LinkedBlockingQueue<String>()
             var paused: Boolean? = null
+            var callbacks = 0
             lateinit var session: HandsFree
+            fun micChanged() = session.micChanges.onOpChanged(AppOpsManager.OPSTR_RECORD_AUDIO, activity.packageName)
             runOnMainSync {
                 session = HandsFree(activity, chat, io.github.sundaram2021.tapwing.cloud.Model("test", "test"),
                     {}, { pause, _ -> paused = pause; session.close() }, input, output,
                     validate = { _, _ -> kotlin.coroutines.suspendCoroutine { waiting.add(it) } },
-                    calculator = { task, _ -> clicks.add(task.expression); task.answer })
+                    calculator = { task, allowed ->
+                        callbacks++
+                        val display = Display(1, "", null)
+                        dispatchKey(display, { "1" }, {
+                            if (phase == "dispatch") micChanged()
+                            display
+                        }, allowed, { clicks.add(it) })
+                        task.answer
+                    })
                 session.start()
                 if (phase == "readback") input.final("Tell me the time") else input.final("18 times 7")
             }
@@ -185,14 +198,22 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                     null
                 } else checkNotNull(waiting.poll(3, TimeUnit.SECONDS))
                 runOnMainSync {
-                    if (phase == "permission") input.failed(Voice.PERMISSION)
-                    else session.screenOff.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
+                    when (phase) {
+                        "permission" -> input.failed(Voice.PERMISSION)
+                        "dispatch" -> late!!.resumeWith(Result.success("CALCULATE 18*7"))
+                        "regrant" -> { micChanged(); micChanged() }
+                        else -> session.screenOff.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
+                    }
+                }
+                waitForIdleSync()
+                runOnMainSync {
                     check(paused == true && input.stopped && output.stopped && !session.canPress)
+                    check(callbacks == if (phase == "dispatch") 1 else 0)
                 }
                 SystemClock.sleep(100)
                 runOnMainSync {
                     session.screenOff.onReceive(activity, Intent(Intent.ACTION_SCREEN_ON))
-                    late?.resumeWith(Result.success("CALCULATE 18*7"))
+                    if (phase != "dispatch") late?.resumeWith(Result.success("CALCULATE 18*7"))
                     if (phase == "readback") output.finishReading()
                 }
                 SystemClock.sleep(550)
