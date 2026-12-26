@@ -61,7 +61,16 @@ data: {"type":"response.completed","response":{"status":"completed","output":[{"
         for (valid in listOf(added + delta + done + sparse, done + sparse, delta + full, delta + done + full)) {
             assertTrue(task.authorized(read(valid)))
         }
-        for (bad in listOf(delta + sparse, added + delta + sparse, delta + done,
+        fun phase(stream: String, phase: String) =
+            stream.replace(""""role":"assistant"""", """"role":"assistant","phase":"$phase"""")
+        val continuing = event("completed", """"response":{"id":"resp1","end_turn":false}""")
+        assertTrue(task.authorized(read(phase(done, "final_answer") + continuing.replace("false", "true"))))
+        for (bad in listOf(
+            phase(added, "partial_answer") + delta + phase(done, "partial_answer") + continuing,
+            delta + phase(done, "commentary") + sparse, delta + phase(done, "partial_answer") + sparse,
+            delta + done + continuing, delta + phase(full, "commentary"),
+            phase(added, "partial_answer") + delta + done + sparse,
+            delta + sparse, added + delta + sparse, delta + done,
             delta + done + done + sparse, delta + done.replace("msg1", "msg2") + sparse,
             delta + done.replace("18*7", "18+7") + sparse, done + full.replace("18*7", "18+7"),
             done + full.replace("msg1", "msg2"), done + full.replace(item, "$item,$item"),

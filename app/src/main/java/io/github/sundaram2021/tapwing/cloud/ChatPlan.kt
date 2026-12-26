@@ -89,6 +89,11 @@ limit instead of proposing a partial plan. If missing details, ask. Otherwise gi
             private var finalized: String? = null
             private var doneText: String? = null
 
+            private fun requireFinalIfSpecified(value: JSONObject) {
+                if (!value.isNull("phase") && value.opt("phase") != "final_answer" ||
+                    !value.isNull("end_turn") && value.opt("end_turn") != true) inconsistent()
+            }
+
             private fun identify(id: String?, index: Int?) {
                 if (id != null) {
                     if (id.isBlank() || messageId != null && messageId != id) inconsistent()
@@ -106,16 +111,19 @@ limit instead of proposing a partial plan. If missing details, ask. Otherwise gi
                     return null
                 }
                 if (item.optString("type") != "message" || item.optString("role") != "assistant") inconsistent()
+                requireFinalIfSpecified(item)
                 identify(if (item.has("id")) item.optString("id") else null, index)
                 if (!complete) return null
                 checkStatus(item)
                 val parts = item.optJSONArray("content") ?: inconsistent()
                 val part = parts.optJSONObject(0) ?: inconsistent()
                 if (parts.length() != 1 || part.optString("type") != "output_text") inconsistent()
+                requireFinalIfSpecified(part)
                 return part.opt("text") as? String ?: inconsistent()
             }
 
             fun observe(event: JSONObject) {
+                requireFinalIfSpecified(event)
                 if (event.optString("status") in setOf("failed", "cancelled", "incomplete") ||
                     !event.isNull("error")) inconsistent()
                 val index = if (event.has("output_index")) event.optInt("output_index", -1) else null
@@ -147,6 +155,7 @@ limit instead of proposing a partial plan. If missing details, ask. Otherwise gi
             }
 
             fun finish(response: JSONObject, streamed: String): String {
+                requireFinalIfSpecified(response)
                 var answer = finalized
                 if (response.has("output")) {
                     val items = response.optJSONArray("output") ?: inconsistent()
