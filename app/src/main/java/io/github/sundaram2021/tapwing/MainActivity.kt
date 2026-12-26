@@ -1175,6 +1175,7 @@ open class MainActivity : Activity() {
     }
 
     private fun languageSetup() {
+        val retryContinuous = automatic
         pauseHandsFree()
         ui.voiceMode(false)
         ui.feedback(Feedback.ERROR,"Offline speech unavailable. Type or install a language.")
@@ -1187,7 +1188,7 @@ open class MainActivity : Activity() {
                     runCatching { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
                 }
                 .setPositiveButton("Retry") { _,_ ->
-                    if (prefs.getBoolean("enabled",false)) resumeVoice() else microphone()
+                    if (retryContinuous) resumeVoice() else microphone()
                 }.show()
         }
     }
