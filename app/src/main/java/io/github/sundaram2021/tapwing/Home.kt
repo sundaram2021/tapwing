@@ -117,7 +117,7 @@ class Home(private val ctx: Context) {
     val quit = icon(R.drawable.ic_close, "Quit Tapwing", INK, PAPER)
     val stop = icon(R.drawable.ic_stop, "Stop", WHITE, INK)
     val mute = icon(R.drawable.ic_mic, "Mute", INK, PAPER)
-    val connect = text("Continue with ChatGPT", 15, WHITE, true)
+    val connect = text("Sign in with ChatGPT", 15, WHITE, true)
     val options = icon(R.drawable.ic_settings, "Settings and help", INK, PAPER)
     val mic = icon(R.drawable.ic_mic, "Speak", INK)
     val send = icon(R.drawable.ic_send, "Send command", WHITE, INK)
@@ -304,7 +304,7 @@ class Home(private val ctx: Context) {
         mute.setImageResource(if (state.muted) R.drawable.ic_muted else R.drawable.ic_mic)
         mute.contentDescription = if (state.muted) "Unmute" else "Mute"
         screen.text = if (state.screenSharing) "Review frame" else "Share screen"
-        connect.text = if (state.signedIn) "Connect to ChatGPT" else "Continue with ChatGPT"
+        connect.text = if (state.signedIn) "Connect to ChatGPT" else "Sign in with ChatGPT"
         updateWelcome()
         updateControls()
     }

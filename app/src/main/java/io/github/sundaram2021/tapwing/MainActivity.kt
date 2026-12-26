@@ -167,21 +167,9 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun providers() {
-        AlertDialog.Builder(this).setTitle("Choose a mode")
-            .setItems(arrayOf("On device  •  Works offline", "Continue with ChatGPT")) { _, i ->
-                if (i == 0) {
-                    clear()
-                    selected = null
-                    cloudConsent = false
-                    ui.account("On device",null)
-                } else connect()
-            }.setNegativeButton("Cancel",null).show()
-    }
-
     private fun connect() {
         if (models.isNotEmpty()) return pickModel()
-        confirm("Continue with ChatGPT","Eligible accounts can authorize plan usage separately from sign-in. Tapwing saves the connection encrypted on this phone. Plain chat context stays in memory until cleared. You can remove the connection in Settings.", "Continue") {
+        confirm("Sign in with ChatGPT","OpenAI handles sign-in in your browser. Any login options there are for your ChatGPT account. Plan access requires separate permission. Tapwing encrypts the connection on this phone. You can remove it in Settings.", "Continue") {
             signIn(false)
         }
     }
@@ -253,10 +241,12 @@ open class MainActivity : Activity() {
     }
 
     private fun options() {
-        AlertDialog.Builder(this).setTitle("Tapwing").setItems(arrayOf(
+        val items = listOfNotNull(
             "Commands and examples", "Privacy and data", "Forget ChatGPT connection", "Add Quick Settings tile", "Clear current task",
-            "Choose mode", if (session.state.muted) "Unmute" else "Mute"
-        )) { _, i ->
+            if (session.state.muted) "Unmute" else "Mute",
+            if (selected != null) "Use offline commands only" else null
+        )
+        AlertDialog.Builder(this).setTitle("Tapwing").setItems(items.toTypedArray()) { _, i ->
             when (i) {
                 0 -> info("Try a command", "Open Camera\nOpen Calculator\nWi-Fi settings\nOpen Bluetooth\nTimer 5 minutes\nAlarm 7:30 am\nMaps coffee nearby\nSearch for sunset times\nCalendar Lunch with Sam\nDial 5551234\nText 5551234 See you soon\n\nVoice uses the offline language installed on your phone. Commands are in English. For other questions, choose ChatGPT.")
                 1 -> info("Your data", "Tapwing has no account server, analytics or saved task history. Offline voice uses your device. Screen sharing keeps the latest frame in memory until you stop or review it. Clear removes the reviewed item.\n\nChatGPT requests go to OpenAI. External apps and your keyboard have their own privacy rules. Forgetting a connection clears local credentials. Revoke provider access separately in ChatGPT settings.")
@@ -275,8 +265,12 @@ open class MainActivity : Activity() {
                 }
                 3 -> addTile()
                 4 -> clear()
-                5 -> providers()
-                6 -> toggleMute()
+                5 -> toggleMute()
+                6 -> {
+                    clear()
+                    selected = null
+                    ui.account("On device", null)
+                }
             }
         }.show()
     }

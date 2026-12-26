@@ -9,7 +9,7 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w io.github.sundaram2021.tapwing.test/io.github.sundaram2021.tapwing.DeviceChecks
 ```
 
-Expect `status=PASS`. The harness checks the **Continue with ChatGPT** and **Hands-free** controls, deferred result panel, timer shortcut and alarm preview. Editing, **Stop** and **Clear** must dismiss the pending **Review** heading.
+Expect `status=PASS`. The harness checks that **Sign in with ChatGPT** is the only sign-in control, plus **Hands-free**, deferred result panel, timer shortcut and alarm preview. Editing, **Stop** and **Clear** must dismiss the pending **Review** heading.
 
 - `fresh_approval=PASS` checks that changing the five-minute timer to ten minutes requires a new preview before handoff.
 - `panel=PASS` checks synthetic layout states, including a model label and compact sharing controls. It does not sign in, start screen capture or enter system picture-in-picture.
@@ -79,7 +79,7 @@ After Android received `am send-trim-memory io.github.sundaram2021.tapwing RUNNI
 | Test | Expectation |
 | --- | --- |
 | Airplane mode and no connected account | Typed timers and settings show a preview without sign-in. Only **Review in Android** should launch the destination. |
-| **Settings and help → Choose mode** | Only **On device** and **Continue with ChatGPT** appear. Switching to local mode clears the task without forgetting the connection. |
+| **Settings and help → Use offline commands only** | Appears only with a model selected. Clears the task without forgetting the connection or showing a provider picker. |
 | Mute during listening, then unmute | Voice input stops. Typing stays available. Unmuting alone does not restart listening. |
 | EDGE emulation, 3G and a metered hotspot | The UI accepts Stop. Requests do not silently retry. Confirm upload size separately from latency. |
 | Low-memory Android, or Android heap class at most 128 MiB | Cap the longer edge at 576 px and compressed JPEG at 24 KiB. The normal maximum is 1,024 px and 88 KiB. Base64 adds about a third to payload size. |

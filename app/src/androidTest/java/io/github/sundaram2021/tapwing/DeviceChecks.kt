@@ -98,7 +98,11 @@ class DeviceChecks : Instrumentation() {
                 runOnMainSync {
                     runCatching {
                         fun find(title: String) = root.items().filterIsInstance<TextView>().first { it.text.toString() == title }
-                        check(find("Continue with ChatGPT").isShown)
+                        val signIns = root.items().filterIsInstance<TextView>().filter {
+                            it.isShown && it.isClickable && (it.text.startsWith("Sign in") || it.text.startsWith("Continue with"))
+                        }
+                        check(signIns.single().text.toString() == "Sign in with ChatGPT")
+                        results.putString("chatgpt_only", "PASS")
                         check(find("Hands-free").isShown)
                         check(root.items().none { it is ScreenPreview })
                         check(root.items().filterIsInstance<TextView>().none { it.text.toString() == "Current task" })
@@ -132,7 +136,7 @@ class DeviceChecks : Instrumentation() {
                 if (android.os.Build.VERSION.SDK_INT >= 29 && Frames.link(targetContext) == Link.OFFLINE) {
                     runOnMainSync {
                         root.items().filterIsInstance<TextView>().first {
-                            it.isShown && it.text == "Continue with ChatGPT"
+                            it.isShown && it.text == "Sign in with ChatGPT"
                         }.performClick()
                     }
                     clickDialog("Continue")
