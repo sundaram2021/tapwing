@@ -12,6 +12,7 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import io.github.sundaram2021.tapwing.cloud.*
 import io.github.sundaram2021.tapwing.core.*
 import kotlinx.coroutines.*
@@ -111,6 +112,7 @@ class HandsFree(
     private var interrupted = false
     private val correction = "Please say the full calculation again, including both numbers and the operation."
     private var failures = 0
+    private var rapidSilences = 0
     @Volatile private var ready = false
     @Volatile private var pendingSpeech = false
     @Volatile private var speechRevision = 0L
@@ -152,17 +154,6 @@ class HandsFree(
             ready = false
             watchRequest()
         }
-        input.onReady = ready@{
-            if (!scope.isActive || accessLost.get()) return@ready
-            ready = true
-            handler.removeCallbacks(timeout)
-            handler.postDelayed(timeout, 30000)
-            if (interrupted && !busy && !pendingSpeech) {
-                interrupted = false
-                busy = true
-                scope.launch { speak("Request canceled. $correction", prompt = true) }
-            } else if (!busy) status("Listening")
-        }
         arm()
     }
 
@@ -176,9 +167,25 @@ class HandsFree(
         if (!scope.isActive || accessLost.get() || recoveryMessage != null) return
         if (!allowed()) return end(true, "Access ended")
         ready = false
+        var finished = false
+        var readyAt: Long? = null
+        input.onReady = ready@{
+            if (finished || readyAt != null || !scope.isActive || accessLost.get()) return@ready
+            readyAt = SystemClock.elapsedRealtime()
+            ready = true
+            handler.removeCallbacks(timeout)
+            handler.postDelayed(timeout, 30000)
+            if (interrupted && !busy && !pendingSpeech) {
+                interrupted = false
+                busy = true
+                scope.launch { speak("Request canceled. $correction", prompt = true) }
+            } else if (!busy) status("Listening")
+        }
         handler.postDelayed(timeout, 6000)
-        input.listen({ if (scope.isActive) { input.onSpeech(); control(it) } }, { phrase ->
-            if (!scope.isActive) return@listen
+        input.listen({ if (!finished && scope.isActive) { input.onSpeech(); control(it) } }, { phrase ->
+            if (finished || !scope.isActive) return@listen
+            finished = true
+            rapidSilences = 0
             val correcting = interrupted || action != null
             // A recognizer can deliver a final transcript without onset or partials.
             supersede()
@@ -204,12 +211,22 @@ class HandsFree(
             }
             scheduleArm(100)
         }, { reason ->
-            if (!scope.isActive || finishRecovery() || !checkAccess()) return@listen
+            if (finished || !scope.isActive) return@listen
+            finished = true
+            ready = false
+            if (finishRecovery() || !checkAccess()) return@listen
             if (!busy) monitor?.cancel()
             pendingSpeech = false
-            ready = false
             handler.removeCallbacks(timeout)
-            if (reason == Voice.SILENCE) failures = 0 else failures++
+            if (reason == Voice.SILENCE) {
+                failures = 0
+                val listeningMs = readyAt?.let { SystemClock.elapsedRealtime() - it } ?: 0L
+                rapidSilences = if (listeningMs < 1000) rapidSilences + 1 else 0
+                if (rapidSilences >= 4) {
+                    close()
+                    return@listen end(true, "Speech keeps ending early. Check the microphone and choose Resume.")
+                }
+            } else failures++
             if (reason == Voice.LANGUAGE || reason == Voice.UNAVAILABLE || reason == Voice.PERMISSION || failures >= 3) end(reason == Voice.PERMISSION, reason)
             else scheduleArm(250L * (failures + 1))
         })

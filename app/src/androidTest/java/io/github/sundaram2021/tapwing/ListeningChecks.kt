@@ -166,6 +166,38 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
             waitForIdleSync()
             check(cleanups == 1 && endings == 1 && input.starts == 1 && output.spoken.isEmpty())
         }
+        for (case in listOf("rapid", "quiet", "stop")) {
+            val input = ControlledSpeech()
+            val output = ControlledSpeech()
+            val endings = LinkedBlockingQueue<Boolean>()
+            lateinit var session: HandsFree
+            runOnMainSync {
+                session = HandsFree(activity, chat, null, {}, { pause, _ -> session.close(); endings.add(pause) }, input, output)
+                session.start()
+            }
+            try {
+                repeat(4) { index ->
+                    if (case == "quiet" && index == 2) SystemClock.sleep(1100)
+                    runOnMainSync {
+                        check(input.starts == index + 1)
+                        if (case == "stop" && index == 3) input.final("Stop")
+                        else input.failed(Voice.SILENCE)
+                        input.onReady()
+                        input.final("18 times 7")
+                        check(!session.canPress)
+                    }
+                    SystemClock.sleep(350)
+                }
+                runOnMainSync {
+                    if (case == "quiet") {
+                        check(input.starts == 5 && !input.stopped && endings.isEmpty())
+                    } else {
+                        check(input.starts == 4 && input.stopped && endings.single() == (case == "rapid"))
+                    }
+                    check(output.spoken.isEmpty())
+                }
+            } finally { runOnMainSync { session.close() } }
+        }
         for (phase in listOf("partial", "onset", "queued", "idle")) {
             val input = ControlledSpeech()
             val output = ControlledSpeech()
