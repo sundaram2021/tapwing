@@ -1311,7 +1311,7 @@ open class MainActivity : Activity() {
         if (startingLease) stopService(Intent(this,ListeningService::class.java))
         microphoneLease = false
         startingLease = false
-        ui.voiceMode(false)
+        ui.voiceMode(paused, paused)
     }
 
     private fun interruptAudio() {
