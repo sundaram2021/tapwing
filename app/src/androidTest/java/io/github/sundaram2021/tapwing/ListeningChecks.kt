@@ -7,6 +7,8 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.ResultReceiver
 import android.os.SystemClock
+import io.github.sundaram2021.tapwing.cloud.ConnectionIssue
+import io.github.sundaram2021.tapwing.cloud.Recovery
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -125,6 +127,42 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 check(output.spoken.poll(3, TimeUnit.SECONDS)?.contains("Enable Tapwing Calculator") == true)
                 check(!asked)
             } finally { runOnMainSync { missing.close() } }
+        }
+        for (mode in listOf("local", "missing", "expired", "rejected", "usage", "temporary")) {
+            prefs.edit().putBoolean("cloud", mode != "local").apply()
+            val input = ControlledSpeech()
+            val output = ControlledSpeech()
+            var calls = 0
+            var clicks = 0
+            var recovery = false
+            lateinit var session: HandsFree
+            runOnMainSync {
+                val model = if (mode !in listOf("local", "missing")) io.github.sundaram2021.tapwing.cloud.Model("test", "test") else null
+                session = HandsFree(activity, chat, model, {}, { _, _ -> session.close() }, input, output,
+                    validate = { _, _ ->
+                        calls++
+                        throw when (mode) {
+                            "rejected" -> ConnectionIssue("Change ChatGPT model", recovery = Recovery.CHANGE_MODEL)
+                            "usage" -> ConnectionIssue("ChatGPT usage", recovery = Recovery.USAGE_LIMIT)
+                            "temporary" -> ConnectionIssue("ChatGPT unavailable", recovery = Recovery.RETRY_LATER)
+                            else -> ConnectionIssue("Reconnect ChatGPT", true, Recovery.INVALID_GRANT)
+                        }
+                    },
+                    calculator = { task, _ -> clicks++; task.answer },
+                    recover = { recovery = true })
+                session.start()
+                input.final("18 times 7")
+            }
+            try {
+                val reply = checkNotNull(output.spoken.poll(3, TimeUnit.SECONDS))
+                runOnMainSync {
+                    output.finishReading()
+                    check(calls == if (mode in listOf("local", "missing")) 0 else 1)
+                    check(clicks == if (mode == "local") 1 else 0)
+                    check(recovery == (mode != "local"))
+                    check(if (mode == "local") reply == "Calculator shows 126." else "ChatGPT" in reply)
+                }
+            } finally { runOnMainSync { session.close() } }
         }
         for (phase in listOf("validation", "readback", "permission")) {
             val input = ControlledSpeech()

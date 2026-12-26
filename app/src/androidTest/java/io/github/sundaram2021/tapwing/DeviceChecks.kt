@@ -16,6 +16,7 @@ import io.github.sundaram2021.tapwing.auth.Vault
 import io.github.sundaram2021.tapwing.capture.Frames
 import io.github.sundaram2021.tapwing.cloud.ConnectionIssue
 import io.github.sundaram2021.tapwing.cloud.Transport
+import io.github.sundaram2021.tapwing.cloud.Recovery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -377,13 +378,33 @@ class DeviceChecks : Instrumentation() {
                 prefs.edit().putBoolean("enabled", true).apply()
                 try {
                     runOnMainSync {
-                        (activity as MainActivity).requireSetup("Access revoked")
+                        val home = activity as MainActivity
+                        prefs.edit().putBoolean("cloud", true).apply()
+                        val root = home.window.decorView
+                        root.items().filterIsInstance<EditText>().single().setText("18 times 7")
+                        root.items().single { it.contentDescription == "Send command" }.performClick()
+                        fun hasAction(label: String) = root.items().filterIsInstance<TextView>().any {
+                            it.text == label && it.isShown && it.isFocusable && it.isEnabled
+                        }
+                        check(hasAction("Connect ChatGPT"))
+                        home.selectModel(io.github.sundaram2021.tapwing.cloud.Model("rejected","Synthetic"))
+                        home.recoverConnection(ConnectionIssue("Model unavailable", recovery = Recovery.CHANGE_MODEL))
+                        check(hasAction("Refresh models"))
+                        home.recoverConnection(ConnectionIssue("Usage limit", recovery = Recovery.USAGE_LIMIT))
+                        check(hasAction("Check usage"))
+                        home.recoverConnection(ConnectionIssue("Expired", true))
+                        check(hasAction("Reconnect ChatGPT"))
+                        check(prefs.getBoolean("cloud", false))
+                        home.useLocalMode()
+                        check(!prefs.getBoolean("cloud", true))
+                        home.requireSetup("Access revoked")
                         val controls = activity.window.decorView.items()
                         check(controls.any { it.contentDescription == "Resume" && it.isShown && it.isFocusable && it.isEnabled })
                         controls.single { it.contentDescription == "Stop" }.performClick()
                         check(controls.none { it.contentDescription == "Resume" && it.isShown })
                     }
                     results.putString("accessible_resume_and_terminal_stop", "PASS")
+                    results.putString("connected_recovery_and_explicit_local", "PASS")
                 } finally { prefs.edit().clear().commit() }
                 checkListeningNotification(activity)
                 results.putString("notification_ready_stop","PASS")

@@ -44,7 +44,8 @@ class HandsFree(
     private val validate: suspend (Model, String) -> String = { selected, request ->
         chat.ask(selected, request, null, null, null, calculator = true) {}
     },
-    private val calculator: (suspend (Calculation, () -> Boolean) -> String)? = null
+    private val calculator: (suspend (Calculation, () -> Boolean) -> String)? = null,
+    private val recover: (ConnectionIssue) -> Unit = { end(true, it.hint) }
 ) {
     internal val screenOff = ScreenOff {
         close()
@@ -53,6 +54,7 @@ class HandsFree(
     private val handler = Handler(Looper.getMainLooper())
     private val scope = MainScope()
     private val prefs = context.getSharedPreferences("voice-setup", Context.MODE_PRIVATE)
+    private val connected = prefs.getBoolean("cloud", false)
     private var busy = false
     private var action: Job? = null
     private var interrupted = false
@@ -68,7 +70,7 @@ class HandsFree(
 
     private fun allowed() = scope.isActive && ListeningService.available(context) &&
         prefs.getBoolean("enabled", false) && prefs.getBoolean("cross", false) &&
-        !prefs.getBoolean("paused", true) && (model == null || prefs.getBoolean("cloud", false))
+        !prefs.getBoolean("paused", true) && prefs.getBoolean("cloud", false) == connected
 
     private fun supersede() {
         speechRevision++
@@ -155,9 +157,12 @@ class HandsFree(
         val message = try {
             when {
                 calculation != null && prefs.getBoolean("calculator",false) -> {
+                    if (connected && model == null) {
+                        return recoveryPrompt(ConnectionIssue("Connect ChatGPT and choose a model before calculating."))
+                    }
                     val access = calculator ?: CalculatorAccess.connected?.let { it::run }
                         ?: return speak("Enable Tapwing Calculator access in Android settings.")
-                    if (model != null) {
+                    if (connected && model != null) {
                         status("Asking ChatGPT")
                         val reply = withTimeout(12000) { validate(model, text) }
                         currentCoroutineContext().ensureActive()
@@ -182,11 +187,25 @@ class HandsFree(
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (issue: ConnectionIssue) {
+            if (issue.needsSignIn || issue.recovery != null) return recoveryPrompt(issue)
             issue.hint
         } catch (_: Exception) {
             "No verified result. Check Calculator before trying again."
         }
         if (request == speechRevision) speak(message)
+    }
+
+    private suspend fun recoveryPrompt(issue: ConnectionIssue) {
+        currentCoroutineContext().ensureActive()
+        action = null
+        status(issue.hint)
+        fun finish() {
+            if (!scope.isActive) return
+            close()
+            recover(issue)
+        }
+        handler.postDelayed({ finish() }, 15000)
+        output.read(issue.hint, ::finish, ::finish)
     }
 
     private suspend fun speak(message: String, prompt: Boolean = false) {

@@ -309,6 +309,7 @@ class Home(private val ctx: Context) {
             result.add(extra,top=6)
             bar.addView(response, 0, LayoutParams(MATCH, FIT))
             action.apply {
+                isFocusable = true
                 textSize = 15f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setTextColor(color(INK))

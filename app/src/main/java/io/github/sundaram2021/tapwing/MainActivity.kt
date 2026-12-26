@@ -108,11 +108,14 @@ open class MainActivity : Activity() {
     private val revision = Revision()
     private var task: Job? = null
     private var listening = false
-    private var selected: Model? = null
+    @Volatile private var selected: Model? = null
     private var models: List<Model> = emptyList()
+    private var rejectedModel: String? = null
+    private var usageHold: ConnectionIssue? = null
+    private var retryAfter = 0L
     private var attachment: Bitmap? = null
     private var sharedText: String? = null
-    private var cloudConsent = false
+    @Volatile private var cloudConsent = false
     private var wasCapturing = false
     private var enlarged: AlertDialog? = null
     private var lastEvent: DeviceChanges.Event? = null
@@ -222,7 +225,7 @@ open class MainActivity : Activity() {
         ui.root.post {
             if (!isDestroyed && !isFinishing) tasks.launch {
                 val connected = withContext(Dispatchers.IO) {
-                    runCatching { vault.read().has("sub") }.getOrDefault(false)
+                    runCatching { vault.read().has("access") }.getOrDefault(false)
                 }
                 if (accountGeneration == generation) {
                     session.update(signedIn = connected)
@@ -290,10 +293,14 @@ open class MainActivity : Activity() {
             ui.show("Loading ChatGPT models…")
             val catalog = withContext(Dispatchers.IO) { chat.models() }
             if (revision.valid(ticket)) {
-                models = catalog
-                selectModel(catalog.first())
-                ui.show("ChatGPT connected.")
-                ui.root.post { if (foreground) onboard() }
+                models = catalog.filterNot { it.id == rejectedModel }
+                if (models.isEmpty()) {
+                    ui.show("No alternative model available. Try later or choose offline commands.",
+                        button = "Refresh models") { signIn(false) }
+                    return@work
+                }
+                ui.show("Choose a ChatGPT model.", button = "Choose model") { pickModel() }
+                if (foreground) pickModel()
             }
         }
     }
@@ -305,7 +312,9 @@ open class MainActivity : Activity() {
             invalidate()
             ui.status()
             selectModel(models[i])
+            ui.show("Model selected. Ask a new question.")
             d.dismiss()
+            ui.root.post { if (foreground) onboard() }
         }.setPositiveButton("Refresh") { _,_ -> signIn(false) }.setNegativeButton("Close",null).show()
     }
 
@@ -314,9 +323,76 @@ open class MainActivity : Activity() {
             if (microphoneLease || startingLease) pauseHandsFree()
             memory.clear()
         }
+        rejectedModel = null
         selected = item
         cloudConsent = prefs.getBoolean("cloud",false)
         ui.account("ChatGPT", "${item.name}  ▾")
+    }
+
+    internal fun useLocalMode() {
+        clear()
+        prefs.edit().putBoolean("cloud", false).apply()
+        cloudConsent = false
+        selected = null
+        ui.account("On device", null)
+        onboard()
+    }
+
+    private fun planPaused(): Boolean {
+        val issue = usageHold
+        if (issue != null) {
+            recoverConnection(issue)
+            return true
+        }
+        if (android.os.SystemClock.elapsedRealtime() >= retryAfter) return false
+        ui.show("Please wait a few seconds before asking again.")
+        return true
+    }
+
+    internal fun recoverConnection(issue: ConnectionIssue) {
+        hasFeedback = true
+        ui.feedback(Feedback.ERROR, issue.hint)
+        when (issue.recovery) {
+            Recovery.USAGE_LIMIT -> {
+                usageHold = issue
+                ui.show(issue.hint, button = "Check usage") {
+                    info("ChatGPT usage", "Open ChatGPT Settings → Usage to check your limit. When available, ask again.")
+                    usageHold = null
+                }
+                return
+            }
+            Recovery.RETRY_LATER -> {
+                retryAfter = android.os.SystemClock.elapsedRealtime() + 3000
+                ui.show(issue.hint)
+                return
+            }
+            Recovery.CHANGE_MODEL -> {
+                rejectedModel = selected?.id ?: rejectedModel
+                models = emptyList()
+            }
+            else -> Unit
+        }
+        memory.clear()
+        selected = null
+        if (issue.needsSignIn) {
+            models = emptyList()
+            session.update(signedIn = false)
+        }
+        ui.account("ChatGPT", null)
+        val button = when {
+            issue.needsSignIn -> "Reconnect ChatGPT"
+            rejectedModel != null -> "Refresh models"
+            models.isEmpty() -> "Connect ChatGPT"
+            else -> "Choose model"
+        }
+        ui.show(issue.hint, button = button) {
+            endTalk()
+            when {
+                issue.needsSignIn -> signIn(true)
+                rejectedModel != null -> signIn(false)
+                else -> connect()
+            }
+        }
     }
 
     private fun options() {
@@ -324,7 +400,7 @@ open class MainActivity : Activity() {
             "Commands and examples", "Privacy and data", "Forget ChatGPT connection", "Add Quick Settings tile", "Clear current task",
             if (session.state.muted) "Unmute" else "Mute",
             "Set up optional access",
-            if (selected != null) "Use offline commands only" else null
+            if (selected != null || prefs.getBoolean("cloud", false)) "Use offline commands only" else null
         )
         AlertDialog.Builder(this).setTitle("Tapwing").setItems(items.toTypedArray()) { _, i ->
             when (i) {
@@ -333,6 +409,9 @@ open class MainActivity : Activity() {
                 2 -> confirm("Forget ChatGPT?", "Remove this phone’s encrypted sign-in details and return to local commands. To revoke access, also disconnect in ChatGPT settings.", "Forget") {
                     clear()
                     prefs.edit().clear().apply()
+                    rejectedModel = null
+                    usageHold = null
+                    retryAfter = 0L
                     cloudConsent = false
                     selected = null
                     models = emptyList()
@@ -349,11 +428,7 @@ open class MainActivity : Activity() {
                 5 -> toggleMute()
                 6 -> configureAccess(prefs.getBoolean("enabled",false),prefs.getBoolean("cross",false),
                     startVoice = !prefs.getBoolean("paused",false))
-                7 -> {
-                    clear()
-                    selected = null
-                    ui.account("On device", null)
-                }
+                7 -> useLocalMode()
             }
         }.show()
     }
@@ -618,17 +693,8 @@ open class MainActivity : Activity() {
                 throw e
             } catch (e: ConnectionIssue) {
                 if (!revision.valid(id)) return@launch
-                if (e.needsSignIn) {
-                    val identified = withContext(Dispatchers.IO) {
-                        runCatching { vault.read().has("sub") }.getOrDefault(false)
-                    }
-                    session.update(signedIn = identified)
-                    models = emptyList()
-                    selected = null
-                    cloudConsent = false
-                    memory.clear()
-                    ui.account("On device",null)
-                    ui.show(e.hint,button = "Sign in again") { signIn(true) }
+                if (e.needsSignIn || e.recovery != null) {
+                    recoverConnection(e)
                 } else if (retry != null) ui.show(e.hint,button = "Retry",onClick = retry)
                 else ui.show(e.hint)
             } catch (e: Exception) {
@@ -771,6 +837,12 @@ open class MainActivity : Activity() {
         }
         Calculation.parse(request)?.let { calculation ->
             if (fromVoice) return feedback(Feedback.QUESTION, "Use hands-free in other apps for Calculator.")
+            val connected = prefs.getBoolean("cloud", false)
+            val model = selected
+            if (connected && planPaused()) return
+            if (connected && (!cloudConsent || model == null)) {
+                return recoverConnection(ConnectionIssue("Connect ChatGPT and choose a model before calculating."))
+            }
             val access = CalculatorAccess.connected
             if (!prefs.getBoolean("calculator",false) || access == null) {
                 ui.show("Enable Calculator in optional access.",button = "Setup")  {
@@ -783,9 +855,11 @@ open class MainActivity : Activity() {
                 calculatorPending = true
                 calculatorLaunched = false
                 yield()
-                val model = selected
-                if (cloudConsent && model != null && prefs.getBoolean("cloud",false)) {
-                    val reply = withTimeout(12000) { chat.ask(model, request, null, null, null, calculator = true) {} }
+                fun sameMode() = prefs.getBoolean("cloud", false) == connected &&
+                    (!connected || cloudConsent && selected == model)
+                if (!sameMode()) return@work
+                if (connected) {
+                    val reply = withTimeout(12000) { chat.ask(checkNotNull(model), request, null, null, null, calculator = true) {} }
                     if (!calculation.authorized(reply)) return@work ui.show("Calculation did not match. Nothing entered.")
                 }
                 if (!foreground || !hasWindowFocus() || ui.entry.hasFocus()) return@work ui.show("Return to Tapwing and try again.")
@@ -793,7 +867,7 @@ open class MainActivity : Activity() {
                 val actual = access.run(calculation) {
                     prefs.getBoolean("calculator",false) &&
                         !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked &&
-                        getSystemService(android.os.PowerManager::class.java).isInteractive && revision.valid(ticket)
+                        getSystemService(android.os.PowerManager::class.java).isInteractive && sameMode() && revision.valid(ticket)
                 }
                 ui.show("Calculator shows $actual.",true)
             }
@@ -816,6 +890,7 @@ open class MainActivity : Activity() {
             feedback(Feedback.QUESTION,"Connect ChatGPT or try a local task")
             return
         }
+        if (planPaused()) return
         if (!cloudConsent || !prefs.getBoolean("cloud",false)) return requireSetup("Enable ChatGPT in setup")
         if (Frames.link(this) == Link.OFFLINE) {
             ui.show("You’re offline. Local commands are ready. Nothing has been queued.")
@@ -1085,6 +1160,7 @@ open class MainActivity : Activity() {
     internal fun resumeVoice(startVoice: Boolean = true) {
         if (startVoice && (!foreground || getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked ||
                 !getSystemService(android.os.PowerManager::class.java).isInteractive)) return pauseHandsFree()
+        if (startVoice && prefs.getBoolean("cloud", false) && planPaused()) return
         voiceRequested = startVoice && prefs.getBoolean("enabled",false)
         if (voiceRequested && session.state.muted) return toast("Unmute to resume.")
         session.begin()
@@ -1172,6 +1248,11 @@ open class MainActivity : Activity() {
                 if (leaseGeneration == id) {
                     if (pause) pauseHandsFree() else stop()
                     ui.show(message)
+                }
+            }, recover = { issue ->
+                if (leaseGeneration == id) {
+                    pauseHandsFree()
+                    recoverConnection(issue)
                 }
             }))
         } else scheduleListen()

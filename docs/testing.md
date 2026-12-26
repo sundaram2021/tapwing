@@ -32,6 +32,10 @@ Expect volume, calendar_move and status to pass. In split screen, open Sound set
 
 ## Calculator and interruption fixtures
 
+Do not run `uiautomator dump` during an active Calculator test. In the Android 12 lab it temporarily unbound Tapwing’s accessibility service. Use instrumentation results or passive video for timing; inspect the result tree only after completion. Confirm the service is bound again before the next run.
+
+For connected recovery, run the notification-only fixture with Calculator accessibility disabled. It simulates validation failures and checks that missing models, expired credentials, rejected models, usage limits and temporary errors never dispatch a local calculation. Only a new request in explicitly selected local mode may skip validation. The same fixture injects screen-off during validation and playback, then a late response after 100 ms. It does not verify physical microphone release.
+
 Allow up to 10 seconds for the initial Calculator display and a separate 6 seconds for the entire verified key sequence. A live preview with DEL visible is not a final result. Interrupt during startup as well as between keys; no delayed click should follow cancellation.
 
 Use a fresh, disposable Android SDK emulator without accounts or other accessibility services. Install both APKs as above. Use separate clean app data for each fixture.

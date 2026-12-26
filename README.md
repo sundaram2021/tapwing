@@ -72,7 +72,7 @@ Cross-app listening supports arithmetic, time and date only. Use typing or foreg
 ## Connect ChatGPT
 
 1. Open the wing in the bottom field and tap **Sign in with ChatGPT**. OpenAI hosts the browser page and controls the login methods for your ChatGPT account. Sign-in and permission to use your plan are separate. Tapwing uses your eligible plan or enabled credits, not a developer API key.
-2. Return to Tapwing to check the result. A short foreground service keeps the local callback listener responsive while you switch apps. Stop cancels the attempt. If the browser hasn't responded within three minutes, retry in a fresh tab. After connection, Tapwing selects the first model in your account's list. Tap its name to switch models or refresh the list. Recognized local commands still run through the on-device parser first.
+2. Return to Tapwing to check the result. A short foreground service keeps the local callback listener responsive while you switch apps. Stop cancels the attempt. If the browser hasn't responded within three minutes, retry in a fresh tab. After connection, choose a model from your account’s list. With ChatGPT enabled, missing or expired access blocks arithmetic until you reconnect or choose a model and submit a fresh request. Choose **Use offline commands only** in Settings to switch back deliberately. Tap its name to switch models or refresh the list. Recognized local commands still run through the on-device parser first.
 3. Enable plain ChatGPT questions in optional access. This may include the last eligible plain exchange. Shared material requires approval each time.
 4. To return to local commands without deleting the connection, choose **Settings and help → Use offline commands only** while a model is selected.
 
