@@ -129,6 +129,29 @@ class DeviceChecks : Instrumentation() {
                     }.exceptionOrNull()?.let { failures.add(it.stackTraceToString()) }
                 }
                 check(failures.isEmpty()) { failures.first() }
+                if (android.os.Build.VERSION.SDK_INT >= 29 && Frames.link(targetContext) == Link.OFFLINE) {
+                    runOnMainSync {
+                        root.items().filterIsInstance<TextView>().first {
+                            it.isShown && it.text == "Continue with ChatGPT"
+                        }.performClick()
+                    }
+                    clickDialog("Continue")
+                    runOnMainSync {
+                        fun button(name: String) = root.items().filterIsInstance<TextView>().first {
+                            it.isShown && it.text.toString() == name
+                        }
+                        button("Retry").performClick()
+                        check(button("Retry").isShown)
+                        check(root.items().filterIsInstance<TextView>().any {
+                            it.isShown && it.text.startsWith("You’re offline")
+                        })
+                        root.items().filterIsInstance<EditText>().single().setText("timer 3 minutes")
+                        root.items().first { it.contentDescription == "Send command" }.performClick()
+                        check(button("Set a timer for 3 min").isShown)
+                        button("Clear").performClick()
+                    }
+                    results.putString("offline_sign_in_retry", "PASS")
+                }
                 val commands = listOf("open Camera","Wi-Fi settings","timer 3 minutes","alarm 8:05 am","maps New York")
                 repeat(100) { Commands.parse(commands[it % commands.size]) }
                 val samples = LongArray(1000) {

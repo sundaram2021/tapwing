@@ -36,6 +36,7 @@ open class MainActivity : Activity() {
     private var pendingMic = false
     private var permissionRequest: Int? = null
     private var accountGeneration = 0
+    private var browserReturn: (() -> Unit)? = null
     private val voiceHolder = lazy { Voice(this) }
     private val voice by voiceHolder
     private fun voiceIfReady() = if (voiceHolder.isInitialized()) voice else null
@@ -186,18 +187,44 @@ open class MainActivity : Activity() {
     }
 
     private fun signIn(force: Boolean) {
+        if (Frames.link(this) == Link.OFFLINE) {
+            invalidate()
+            session.begin()
+            ui.status()
+            ui.show("You’re offline. Reconnect to sign in or use local commands.",button = "Retry") { signIn(force) }
+            return
+        }
         ++accountGeneration
         if (force) {
             memory.clear()
             cloudConsent = false
         }
         if (ScreenService.isSharing) ScreenService.stop(this)
-        work("Connecting…","Return here after signing in") { ticket ->
+        work("Connecting…","Return here after signing in", retry = { signIn(force) }) { ticket ->
+            ui.show("Waiting for ChatGPT. Tap Stop to cancel.")
             if (force || !withContext(Dispatchers.IO) { vault.read().has("access") }) {
-                login.connect { url -> startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                try {
+                    login.connect { url ->
+                        if (Frames.link(this) == Link.OFFLINE) throw ConnectionIssue("Reconnect to sign in.")
+                        startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+                        browserReturn = {
+                            // A browser return is not a cancellation: token exchange may still be running.
+                            if (revision.valid(ticket)) {
+                                ui.status("Waiting for ChatGPT", "Stop cancels sign-in.", true)
+                                ui.show("If you finished signing in, wait here. If the browser didn’t load, retry.",
+                                    button = "Retry") { signIn(force) }
+                            }
+                        }
+                    }
+                } catch (_: android.content.ActivityNotFoundException) {
+                    throw ConnectionIssue("Install or enable a browser to sign in. Local commands still work.")
+                } finally {
+                    if (revision.valid(ticket)) browserReturn = null
+                }
             }
             if (!revision.valid(ticket)) return@work
             session.update(signedIn = true)
+            ui.show("Loading ChatGPT models…")
             val catalog = withContext(Dispatchers.IO) { chat.models() }
             if (revision.valid(ticket)) {
                 models = catalog
@@ -319,6 +346,7 @@ open class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        browserReturn?.invoke()
         if (pendingMic) {
             pendingMic = false
             if (session.canListen) microphone()
@@ -401,6 +429,7 @@ open class MainActivity : Activity() {
     private fun busy() = talk != null || task?.isActive == true || listening || ScreenService.isSharing
     private fun invalidate() {
         revision.next()
+        browserReturn = null
         if (awaitingReview) ui.show("Previous action canceled.")
         awaitingReview = false
         answering = false
@@ -483,7 +512,7 @@ open class MainActivity : Activity() {
     }
 
     /** Serializes UI ownership, while allowing a local request to cancel pending network I/O. */
-    private fun work(label: String, hint: String, block: suspend (Long) -> Unit) {
+    private fun work(label: String, hint: String, retry: (() -> Unit)? = null, block: suspend (Long) -> Unit) {
         session.begin()
         invalidate()
         val id = revision.next()
@@ -508,9 +537,13 @@ open class MainActivity : Activity() {
                     memory.clear()
                     ui.account("On device",null)
                     ui.show(e.hint,button = "Sign in again") { signIn(true) }
-                } else ui.show(e.hint)
+                } else if (retry != null) ui.show(e.hint,button = "Retry",onClick = retry)
+                else ui.show(e.hint)
             } catch (e: Exception) {
-                if (revision.valid(id)) ui.show(when (e) {
+                if (!revision.valid(id)) return@launch
+                if (e is IOException && retry != null) {
+                    ui.show("Couldn’t finish the connection. Local commands still work.",button = "Retry",onClick = retry)
+                } else ui.show(when (e) {
                     is IOException -> "Couldn’t finish the connection. Local commands still work."
                     is SecurityException -> "Permission unavailable. Check app permissions and try again."
                     else -> "Couldn’t complete that request. Check the selected content or reconnect."
