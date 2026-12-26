@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -30,7 +31,7 @@ class SelectionActivity : MainActivity()
 
 open class MainActivity : Activity() {
     private lateinit var ui: Home
-    private val session = SessionController {}
+    private val session = SessionController { ui.renderSession(it) }
     private val memory = ConversationMemory()
     private var pendingMic = false
     private var permissionRequest: Int? = null
@@ -67,13 +68,8 @@ open class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        @Suppress("DEPRECATION")
-        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
-        else {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-        }
+        window.setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+        window.attributes = window.attributes.apply { y = (12 * resources.displayMetrics.density).toInt() }
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         android.os.Trace.beginSection("Tapwing.home")
         try {
@@ -89,7 +85,13 @@ open class MainActivity : Activity() {
                 return true
             }
         })
-        ui.providers.setOnClickListener { endTalk(); providers() }
+        ui.connect.setOnClickListener { endTalk(); connect() }
+        ui.stop.setOnClickListener { stop() }
+        ui.mute.setOnClickListener { toggleMute() }
+        ui.minimize.setOnClickListener { minimize() }
+        ui.restore.setOnClickListener { restore() }
+        ui.quit.setOnClickListener { quit() }
+        ui.renderSession(session.state)
         ui.options.setOnClickListener { endTalk(); options() }
         ui.model.setOnClickListener { endTalk(); pickModel() }
         ui.screen.setOnClickListener { capture() }
@@ -109,7 +111,7 @@ open class MainActivity : Activity() {
         ui.handsFree.setOnClickListener { askHandsFree() }
         ui.entry.setOnClickListener { pauseVoice() }
         ui.mic.setOnClickListener { if (busy()) stop() else microphone() }
-        ui.send.setOnClickListener { if (busy() && !answering) stop() else submit(ui.entry.text.toString()) }
+        ui.send.setOnClickListener { submit(ui.entry.text.toString()) }
         ui.entry.setOnEditorActionListener { _, id, _ ->
             if (id != EditorInfo.IME_ACTION_SEND) false else {
                 submit(ui.entry.text.toString())
@@ -150,7 +152,6 @@ open class MainActivity : Activity() {
         captureObserver = tasks.launch {
             ScreenService.active.collect { active ->
                 session.update(screenSharing = active)
-                ui.screen.text = if (active) "Review frame" else "Share screen"
                 if (active) {
                     wasCapturing = true
                     ui.status("Sharing locally", "Switch apps, then use the notification", true)
@@ -223,7 +224,8 @@ open class MainActivity : Activity() {
 
     private fun options() {
         AlertDialog.Builder(this).setTitle("Tapwing").setItems(arrayOf(
-            "Commands and examples", "Privacy and data", "Forget ChatGPT connection", "Add Quick Settings tile", "Clear current task"
+            "Commands and examples", "Privacy and data", "Forget ChatGPT connection", "Add Quick Settings tile", "Clear current task",
+            "Choose mode", if (session.state.muted) "Unmute" else "Mute"
         )) { _, i ->
             when (i) {
                 0 -> info("Try a command", "Open Camera\nOpen Calculator\nWi-Fi settings\nOpen Bluetooth\nTimer 5 minutes\nAlarm 7:30 am\nMaps coffee nearby\nSearch for sunset times\nCalendar Lunch with Sam\nDial 5551234\nText 5551234 See you soon\n\nVoice uses the offline language installed on your phone. Commands are in English. For other questions, choose ChatGPT.")
@@ -242,7 +244,9 @@ open class MainActivity : Activity() {
                     }
                 }
                 3 -> addTile()
-                else -> clear()
+                4 -> clear()
+                5 -> providers()
+                6 -> toggleMute()
             }
         }.show()
     }
@@ -671,7 +675,7 @@ open class MainActivity : Activity() {
         talk = null
         session.stop()
         ui.root.removeCallbacks(talkTimeout)
-        ui.handsFree.text = "Hands-free mode"
+        ui.handsFree.text = "Hands-free"
         if (answering && keepAnswer) return
         if (answering) {
             invalidate()

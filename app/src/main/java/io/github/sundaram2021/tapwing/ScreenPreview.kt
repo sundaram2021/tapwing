@@ -33,7 +33,7 @@ class ScreenPreview(context: Context) : ImageView(context) {
         brush.color = Color.WHITE
         canvas.drawCircle(x, y, 13f * d, brush)
         brush.strokeWidth = 3f * d
-        brush.color = Color.rgb(38,77,219)
+        brush.color = Color.rgb(36,74,209)
         canvas.drawCircle(x, y, 13f * d, brush)
     }
 }

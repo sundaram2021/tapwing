@@ -98,12 +98,12 @@ class DeviceChecks : Instrumentation() {
                 runOnMainSync {
                     runCatching {
                         fun find(title: String) = root.items().filterIsInstance<TextView>().first { it.text.toString() == title }
-                        check(find("Quick actions").isShown)
-                        check(find("Hands-free mode").isShown)
+                        check(find("Continue with ChatGPT").isShown)
+                        check(find("Hands-free").isShown)
                         check(root.items().none { it is ScreenPreview })
                         check(root.items().filterIsInstance<TextView>().none { it.text.toString() == "Current task" })
                         val editor = root.items().filterIsInstance<EditText>().single()
-                        find("5 min timer").performClick()
+                        find("Try “timer 5 minutes” on device").performClick()
                         check(find("Set a timer for 5 min").isShown)
                         val approval = find("Review in Android")
                         check(approval.isShown)
@@ -154,20 +154,8 @@ class DeviceChecks : Instrumentation() {
                 }
                 check(vault.read().length() == 0)
                 results.putString("keystore","PASS")
-                // Optional snapshot of an empty, newly constructed view with synthetic content only.
-                if (argumentsForPreview) runOnMainSync {
-                    val sample = Home(activity).root
-                    val width = (360 * activity.resources.displayMetrics.density).roundToInt()
-                    val height = (740 * activity.resources.displayMetrics.density).roundToInt()
-                    sample.setPadding(36,18,36,20)
-                    sample.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
-                    sample.layout(0,0,width,height)
-                    val preview = Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
-                    sample.draw(Canvas(preview))
-                    targetContext.openFileOutput("synthetic.png",0).use { preview.compress(Bitmap.CompressFormat.PNG,100,it) }
-                    preview.recycle()
-                }
+                runOnMainSync { checkPanel(activity) }
+                results.putString("panel", "PASS")
             }
             runOnMainSync { activity.finish() }
             checks.getOrThrow()
@@ -182,6 +170,45 @@ class DeviceChecks : Instrumentation() {
             results.putString("error",error.stackTraceToString().take(2000))
             finish(Activity.RESULT_CANCELED,results)
         }
+    }
+
+    // Render only synthetic views, never the user's active window or shared content.
+    private fun checkPanel(activity: Activity) {
+        val density = activity.resources.displayMetrics.density
+        fun capture(home: Home, name: String, widthDp: Int) {
+            val sample = home.root
+            val width = (widthDp * density).roundToInt()
+            sample.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec((620 * density).roundToInt(), View.MeasureSpec.AT_MOST))
+            sample.layout(0, 0, width, sample.measuredHeight)
+            if (!argumentsForPreview) return
+            val preview = Bitmap.createBitmap(width, sample.height, Bitmap.Config.ARGB_8888)
+            sample.draw(Canvas(preview))
+            targetContext.openFileOutput("$name.png", 0).use { preview.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            preview.recycle()
+        }
+
+        val home = Home(activity)
+        val idle = SessionState()
+        home.renderSession(idle)
+        check(home.mic.visibility == View.VISIBLE && home.stop.visibility == View.GONE)
+        capture(home, "synthetic", 360)
+        home.renderSession(idle.copy(signedIn = true))
+        check(home.connect.visibility == View.VISIBLE)
+        home.account("ChatGPT", "Test model")
+        check(home.connect.visibility == View.GONE && home.model.visibility == View.VISIBLE)
+        home.renderSession(idle.copy(screenSharing = true, muted = true, minimized = true))
+        capture(home, "compact", 296)
+        check(home.restore.text == "Sharing" && home.restore.isClickable)
+        check(home.mute.contentDescription == "Unmute" && home.stop.visibility == View.VISIBLE)
+        check(home.stop.width >= 48 * density && home.stop.right <= home.root.width)
+        check(home.root.height < 120 * density)
+        home.renderSession(idle)
+        home.account("On device", null)
+        home.show("Set a timer for 5 min", button = "Review in Android")
+        capture(home, "review", 360)
+        home.status("Listening…", "Tap Stop to cancel", true)
+        check(home.stop.visibility == View.VISIBLE && home.send.visibility == View.VISIBLE)
     }
 
     private var argumentsForPreview = false

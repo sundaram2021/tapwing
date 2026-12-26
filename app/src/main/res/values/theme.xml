@@ -1,12 +1,12 @@
 <resources>
     <string name="app_name">Tapwing</string>
-    <style name="Theme.Tapwing" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="Theme.Tapwing" parent="android:style/Theme.Material.Light.Dialog.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#F4F6FA</item>
-        <item name="android:colorAccent">#244ED9</item>
-        <item name="android:navigationBarColor">#F4F6FA</item>
-        <item name="android:statusBarColor">#F4F6FA</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorAccent">#244AD1</item>
+        <item name="android:backgroundDimAmount">0.12</item>
+        <item name="android:windowCloseOnTouchOutside">false</item>
+        <item name="android:windowMinWidthMinor">94%</item>
+        <item name="android:windowMinWidthMajor">60%</item>
     </style>
 </resources>

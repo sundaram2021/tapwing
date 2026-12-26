@@ -15,10 +15,11 @@ import kotlin.math.roundToInt
 
 private const val MATCH = -1
 private const val FIT = -2
-private const val INK = "#122142"
-private const val BLUE = "#264DDB"
-private const val LIGHT = "#EDF2FF"
-private const val MUTED = "#53627B"
+private const val INK = "#14151A"
+private const val ACCENT = "#244AD1"
+private const val LIGHT = "#E6EBFE"
+private const val MUTED = "#545863"
+private const val PAPER = "#F5F6FA"
 private const val WHITE = "#FFFFFF"
 private fun color(hex: String) = Color.parseColor(hex)
 private fun Context.px(dp: Int) = if (dp < 0) dp else (dp * resources.displayMetrics.density).roundToInt()
@@ -30,10 +31,10 @@ class Home(private val ctx: Context) {
     private fun shape(c: String, radius: Int, outline: Boolean = false) = GradientDrawable().apply {
         setColor(color(c))
         cornerRadius = radius.dp().toFloat()
-        if (outline) setStroke(1.dp(), color("#DDE3EF"))
+        if (outline) setStroke(1.dp(), color("#DEE1E9"))
     }
     private fun ripple(c: String, radius: Int, outline: Boolean = false) =
-        RippleDrawable(ColorStateList.valueOf(0x282F57DE), shape(c, radius, outline), null)
+        RippleDrawable(ColorStateList.valueOf(0x2214151A), shape(c, radius, outline), null)
     private fun stack(horizontal: Boolean = false) = LinearLayout(ctx).apply {
         orientation = if (horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         gravity = if (horizontal) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
@@ -60,28 +61,34 @@ class Home(private val ctx: Context) {
             setColorFilter(color(c))
             background = ripple(fill, 30)
         }
-    private fun chip(value: String, img: Int) = text(value,14,INK,true).apply {
-        background = ripple(WHITE,16,true)
-        gravity = Gravity.CENTER_VERTICAL
-        pad(13,14)
-        minHeight = 52.dp()
-        compoundDrawablePadding = 9.dp()
-        val d = ctx.getDrawable(img)!!.mutate()
-        d.setTint(color(BLUE))
-        setCompoundDrawablesWithIntrinsicBounds(d, null, null, null)
+    private fun control(label: String, image: Int) = text(label, 14, INK, true).apply {
+        background = ripple(PAPER, 24)
+        gravity = Gravity.CENTER
+        minHeight = 48.dp()
+        compoundDrawablePadding = 6.dp()
+        val glyph = ctx.getDrawable(image)!!.mutate().apply { setTint(color(INK)) }
+        setCompoundDrawablesRelativeWithIntrinsicBounds(glyph, null, null, null)
+        pad(8, 6)
         isFocusable = true
     }
 
     val root = stack()
-    val providers = text("On device",14,INK,true)
-    val options = icon(R.drawable.ic_settings, "Settings and help", INK, "#F4F6FA")
-    val mic = icon(R.drawable.ic_mic, "Speak", WHITE, BLUE)
-    val send = icon(R.drawable.ic_send,"Send command", WHITE, BLUE)
-    val screen = chip("Share screen", R.drawable.ic_share)
-    val photo = chip("Add image", R.drawable.ic_photo)
+    private val panel = stack()
+    private val title = text("Tapwing", 17, INK, true)
+    val minimize = icon(R.drawable.ic_minimize, "Minimize", INK, PAPER)
+    val restore get() = title
+    val quit = icon(R.drawable.ic_close, "Quit Tapwing", INK, PAPER)
+    val stop = icon(R.drawable.ic_stop, "Stop", WHITE, INK)
+    val mute = icon(R.drawable.ic_mic, "Mute", INK, PAPER)
+    val connect = text("Continue with ChatGPT", 15, WHITE, true)
+    val options = icon(R.drawable.ic_settings, "Settings and help", INK, PAPER)
+    val mic = icon(R.drawable.ic_mic, "Speak", INK)
+    val send = icon(R.drawable.ic_send, "Send command", WHITE, INK)
+    val screen = control("Share screen", R.drawable.ic_share)
+    val photo = icon(R.drawable.ic_photo, "Add image", INK, PAPER)
     val entry = EditText(ctx)
-    val handsFree = text("Hands-free mode",14,"#9FF3D6",true)
-    val model = text("",13,BLUE,true)
+    val handsFree = control("Hands-free", R.drawable.ic_voice)
+    val model = text("", 14, ACCENT, true)
     private val details = lazy(LazyThreadSafetyMode.NONE) { TaskPanel() }
     val preview get() = details.value.preview
     val response get() = details.value.response
@@ -92,98 +99,85 @@ class Home(private val ctx: Context) {
     var onShare: () -> Unit = {}
     private val scroll = ScrollView(ctx)
     private val result = stack()
-    private val headline = text("What can I do?",26,WHITE,true)
-    private val subtitle = text("Speak or type a command",14,"#CBD8FA")
-    private val live = text("ON DEVICE",11,"#9FF3D6",true)
-    private val examples = stack()
-    private val note = text("Choose ChatGPT, Claude or Gemini",14,BLUE,true)
-    private val suggestions = listOf(
-        "5 min timer" to R.drawable.ic_timer, "Open camera" to R.drawable.ic_apps,
-        "Wi-Fi settings" to R.drawable.ic_wifi, "Find a café" to R.drawable.ic_map
-    )
+    private val welcome = stack()
+    private var headline = ""
+    private val subtitle = text("", 14, MUTED)
+    private val local = text("Try “timer 5 minutes” on device", 14, MUTED)
     var example: (String) -> Unit = {}
 
     init {
-        root.setBackgroundColor(color("#F4F6FA"))
-        root.setOnApplyWindowInsetsListener { v, inset ->
-            @Suppress("DEPRECATION")
-            v.setPadding(inset.systemWindowInsetLeft + 18.dp(), inset.systemWindowInsetTop + 8.dp(),
-                inset.systemWindowInsetRight + 18.dp(), inset.systemWindowInsetBottom + 10.dp())
-            inset
+        root.background = shape(PAPER, 30)
+        root.pad(10, 8)
+        title.apply {
+            letterSpacing = -0.025f
+            gravity = Gravity.CENTER_VERTICAL
+            compoundDrawablePadding = 6.dp()
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_wing, 0, 0, 0)
+            minHeight = 48.dp()
+            pad(2, 0)
         }
         val header = stack(true)
-        header.add(ImageView(ctx).apply { setImageResource(R.drawable.ic_app) }, 32,32)
-        header.add(text("Tapwing",21,INK,true).apply { letterSpacing = -0.03f },0,FIT,1f,left=9)
-        providers.apply {
-            background = ripple(WHITE,22,true)
-            gravity = Gravity.CENTER
-            compoundDrawablePadding = 4.dp()
-            setCompoundDrawablesWithIntrinsicBounds(null,null,ctx.getDrawable(R.drawable.ic_more),null)
-            pad(11,10)
-        }
-        header.add(providers,FIT,48)
-        header.add(options,44,48,left=2)
+        header.add(title, 0, FIT, 1f)
+        header.add(options, 48, 48)
+        header.add(mute, 48, 48)
+        header.add(stop, 48, 48)
+        header.add(minimize, 48, 48)
+        header.add(quit, 48, 48)
         root.add(header)
-        val content = stack()
-        scroll.apply {
-            isVerticalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            addView(content, ViewGroup.LayoutParams(MATCH,FIT))
-        }
-        root.add(scroll,MATCH,0,1f)
-        val panel = stack().apply { background = shape("#10204A",26); pad(16,14) }
-        live.letterSpacing = 0.16f
-        panel.add(live,FIT)
-        val sound = FrameLayout(ctx)
-        sound.addView(Wave(ctx), FrameLayout.LayoutParams(MATCH,84.dp(), Gravity.CENTER))
-        sound.addView(mic, FrameLayout.LayoutParams(66.dp(),66.dp(),Gravity.CENTER))
-        panel.add(sound,MATCH,86,top=3)
-        headline.gravity = Gravity.CENTER
-        panel.add(headline,FIT,top=6)
-        subtitle.gravity = Gravity.CENTER
-        panel.add(subtitle,FIT,top=6)
-        handsFree.apply {
+        root.add(panel, MATCH, FIT, 1f)
+        model.apply {
             gravity = Gravity.CENTER
-            background = ripple("#193566",22)
-            pad(19,10)
+            pad(6, 0)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            visibility = View.GONE
             isFocusable = true
         }
-        panel.add(handsFree,FIT,48,top=12)
-        content.add(panel,top=14)
-        model.apply { gravity = Gravity.CENTER; background = ripple(LIGHT,14); pad(8,12); visibility = View.GONE }
-        content.add(model,top=8)
-        val inputs = stack(true)
-        inputs.add(screen,0,FIT,1f)
-        inputs.add(photo,0,FIT,1f,left=10)
-        content.add(inputs, top=12)
-        result.apply { background = shape(WHITE,19,true); pad(15,11); visibility=View.GONE }
-        content.add(result,top=14)
-        examples.add(text("Quick actions",17,INK,true))
-        suggestions.chunked(2).forEach { pair ->
-            val row = stack(true)
-            pair.forEachIndexed { ix, (title,image) ->
-                val command = when (title) {
-                    "5 min timer" -> "timer 5 minutes"
-                    "Find a café" -> "maps cafés nearby"
-                    else -> title
-                }
-                row.add(chip(title,image).apply { setOnClickListener { example(command) } },
-                    0,FIT,1f,left=10*ix)
-            }
-            examples.add(row,top=10)
+
+        val content = stack().apply { gravity = Gravity.CENTER }
+        scroll.apply {
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(content, ViewGroup.LayoutParams(MATCH, FIT))
         }
-        content.add(examples,top=21)
-        note.apply {
-            pad(0,15)
+        panel.add(scroll, MATCH, FIT, 1f)
+        welcome.pad(6, 8)
+        connect.apply {
+            background = ripple(ACCENT, 30)
+            gravity = Gravity.CENTER
+            pad(12, 14)
+            minHeight = 48.dp()
+            isFocusable = true
+        }
+        welcome.add(connect)
+        content.add(model, MATCH, 48)
+        content.add(welcome)
+        subtitle.apply {
+            pad(8, 6)
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        content.add(subtitle)
+        result.apply { pad(8, 12); visibility = View.GONE }
+        content.add(result)
+
+        local.apply {
             gravity = Gravity.CENTER
             minHeight = 48.dp()
-            setOnClickListener { providers.performClick() }
+            background = ripple(PAPER, 22)
+            isFocusable = true
+            setOnClickListener { example("timer 5 minutes") }
         }
-        content.add(note)
-        val composer = stack(true).apply { background = shape(WHITE,25,true); pad(8,7) }
+        welcome.add(local)
+        val tools = stack(true).apply { gravity = Gravity.CENTER }
+        tools.add(screen, 0, FIT, 1f)
+        tools.add(photo, 48, 48)
+        tools.add(handsFree, 0, FIT, 1f)
+        content.add(tools)
+        val composer = stack(true).apply { background = shape(WHITE, 32, true); pad(7, 7) }
         entry.apply {
-            hint = "Ask Tapwing…"
-            setHintTextColor(color("#62708A"))
+            hint = "Type a command"
+            setHintTextColor(color("#626671"))
             setTextColor(color(INK))
             setTextSize(16f)
             background = null
@@ -196,25 +190,26 @@ class Home(private val ctx: Context) {
             pad(9,12)
         }
         composer.add(entry,0,FIT,1f)
-        composer.add(send,48,48)
-        root.add(composer, top=8)
+        composer.add(mic, 48, 48)
+        composer.add(send, 48, 48)
+        panel.add(composer, top = 4)
     }
 
     // Result-only controls, text selection and the bitmap view stay off the launch path.
     private inner class TaskPanel {
-        val clear = text("Clear",14,BLUE,true)
+        val clear = text("Clear",14,ACCENT,true)
         val preview = ScreenPreview(ctx)
         val action = text("",15,WHITE,true)
-        val read = icon(R.drawable.ic_read,"Read response",BLUE,LIGHT)
-        val share = icon(R.drawable.ic_export,"Share response",BLUE,LIGHT)
+        val read = icon(R.drawable.ic_read,"Read response",ACCENT,LIGHT)
+        val share = icon(R.drawable.ic_export,"Share response",ACCENT,LIGHT)
         val response = text("",16)
         val extra = text("",14,MUTED)
 
         init {
             val resultHeader = stack(true)
-            resultHeader.add(text("Current task",14,MUTED,true),0,FIT,1f)
-            resultHeader.add(share,44,44)
-            resultHeader.add(read,44,44,left=5)
+            resultHeader.add(text("Review", 16, INK, true),0,FIT,1f)
+            resultHeader.add(share,48,48)
+            resultHeader.add(read,48,48,left=5)
             clear.gravity = Gravity.CENTER
             resultHeader.add(clear,60,48)
             result.add(resultHeader)
@@ -231,7 +226,7 @@ class Home(private val ctx: Context) {
             response.setTextIsSelectable(true)
             result.add(response,top=9)
             action.apply {
-                background = ripple(BLUE,13)
+                background = ripple(INK,26)
                 gravity = Gravity.CENTER
                 pad(10,14)
                 visibility = View.GONE
@@ -245,33 +240,79 @@ class Home(private val ctx: Context) {
         }
     }
 
-    fun status(title: String = "What can I do?", hint: String = "Speak or type a command", busy: Boolean = false) {
-        headline.text = title
+    private fun updateWelcome() {
+        welcome.visibility = if (result.visibility == View.GONE && headline.isBlank() && connect.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+    }
+
+    fun status(title: String = "", hint: String = "", busy: Boolean = false) {
+        headline = title
+        subtitle.visibility = if (hint.isBlank()) View.GONE else View.VISIBLE
         subtitle.text = hint
-        mic.setImageResource(if (busy) R.drawable.ic_stop else R.drawable.ic_mic)
-        mic.contentDescription = if (busy) "Stop" else "Speak"
-        send.setImageResource(if (busy) R.drawable.ic_stop else R.drawable.ic_send)
-        send.contentDescription = if (busy) "Stop" else "Send command"
+        updateWelcome()
+        this.busy = busy
+        updateControls()
+    }
+
+    private var busy = false
+    private var session: SessionState? = null
+
+    fun renderSession(state: SessionState) {
+        session = state
+        panel.visibility = if (state.minimized) View.GONE else View.VISIBLE
+        title.isClickable = state.minimized
+        title.isFocusable = state.minimized
+        minimize.visibility = panel.visibility
+        mute.setImageResource(if (state.muted) R.drawable.ic_muted else R.drawable.ic_mic)
+        mute.contentDescription = if (state.muted) "Unmute" else "Mute"
+        screen.text = if (state.screenSharing) "Review frame" else "Share screen"
+        connect.text = if (state.signedIn) "Connect to ChatGPT" else "Continue with ChatGPT"
+        updateWelcome()
+        updateControls()
+    }
+
+    private fun updateControls() {
+        val state = session ?: return
+        val active = busy || state.screenSharing || (!state.stopped && result.visibility == View.VISIBLE)
+        title.text = when {
+            state.screenSharing -> "Sharing"
+            state.muted -> "Muted"
+            headline.isNotBlank() -> headline
+            state.minimized -> "Restore"
+            else -> "Tapwing"
+        }
+        title.contentDescription = if (state.minimized) "Restore Tapwing, ${title.text}" else null
+        val showMute = busy || state.screenSharing || state.muted
+        options.visibility = if (state.minimized || showMute) View.GONE else View.VISIBLE
+        quit.visibility = if (active && !state.minimized) View.GONE else View.VISIBLE
+        stop.visibility = if (active) View.VISIBLE else View.GONE
+        mute.visibility = if (showMute) View.VISIBLE else View.GONE
+        mic.visibility = if (busy || state.muted) View.GONE else View.VISIBLE
+        handsFree.isEnabled = !state.muted
+        handsFree.alpha = if (state.muted) 0.5f else 1f
     }
 
     fun account(name: String, label: String?) {
-        providers.text = name
-        live.text = name.uppercase()
         model.visibility = if (label == null) View.GONE else View.VISIBLE
         model.text = label
-        note.text = if (name == "On device") "Choose ChatGPT, Claude or Gemini" else "Switch provider"
+        model.contentDescription = "$name model: $label"
+        connect.visibility = if (label == null) View.VISIBLE else View.GONE
+        entry.hint = if (label == null) "Type a command" else "Ask ChatGPT"
+        updateWelcome()
     }
 
     fun show(message: String, speakable: Boolean = false, button: String? = null, onClick: () -> Unit = {}) = with(details.value) {
-        examples.visibility = View.GONE
-        result.visibility = View.VISIBLE
+        if (result.visibility != View.VISIBLE) {
+            result.visibility = View.VISIBLE
+            updateWelcome()
+            updateControls()
+        }
         preview.marker = null
         response.text = message
         read.visibility = if (speakable) View.VISIBLE else View.GONE
         share.visibility = read.visibility
         action.visibility = if (button == null) View.GONE else View.VISIBLE
         action.text = button
-        action.setOnClickListener { onClick() }
+        if (button != null) action.setOnClickListener { onClick() } else action.setOnClickListener(null)
     }
 
     fun attachment(bitmap: Bitmap?, snippet: String?) = with(details.value) {
@@ -286,35 +327,9 @@ class Home(private val ctx: Context) {
             show("")
             attachment(null,null)
         }
-        examples.visibility = View.VISIBLE
         result.visibility = View.GONE
         entry.text.clear()
         scroll.scrollTo(0,0)
         status()
-    }
-}
-
-/** Static decoration, no animation loop or GPU work while idle. */
-private class Wave(context: Context) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val wave = intArrayOf(5,10,20,8,15,30,43,20,10,26,58,39,25,14,31,16)
-    override fun onDraw(c: Canvas) {
-        val d = resources.displayMetrics.density
-        val x = width / 2f
-        val y = height / 2f
-        paint.color = color("#253C78")
-        c.drawCircle(x,y,41*d,paint)
-        paint.color = color("#4161AB")
-        c.drawCircle(x,y,36*d,paint)
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.strokeWidth = 2.8f*d
-        for (i in wave.indices) {
-            val offset = 50*d + i*(x-56*d)/wave.size
-            paint.color = if (i % 4 == 0) color("#7BF0D4") else color("#7299FD")
-            paint.alpha = 245-i*10
-            val h = wave[wave.lastIndex-i]*d/2
-            c.drawLine(x+offset,y-h,x+offset,y+h,paint)
-            c.drawLine(x-offset,y-h,x-offset,y+h,paint)
-        }
     }
 }
