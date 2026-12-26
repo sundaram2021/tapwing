@@ -394,7 +394,8 @@ open class MainActivity : Activity() {
                 3 -> addTile()
                 4 -> clear()
                 5 -> toggleMute()
-                6 -> configureAccess(prefs.getBoolean("enabled",false),prefs.getBoolean("cross",false))
+                6 -> configureAccess(prefs.getBoolean("enabled",false),prefs.getBoolean("cross",false),
+                    startVoice = !prefs.getBoolean("paused",false))
                 7 -> {
                     clear()
                     selected = null
@@ -1063,7 +1064,7 @@ open class MainActivity : Activity() {
         })
     }
 
-    private fun configureAccess(withVoice: Boolean, background: Boolean) {
+    private fun configureAccess(withVoice: Boolean, background: Boolean, startVoice: Boolean = withVoice) {
         val choices = booleanArrayOf(prefs.getBoolean("calendar",false),
             prefs.getBoolean("sharing",false),prefs.getBoolean("cloud",false),prefs.getBoolean("voiceWrites",false))
         setupDialog = AlertDialog.Builder(this).setTitle("Optional access")
@@ -1082,12 +1083,12 @@ open class MainActivity : Activity() {
                 cloudConsent = choices[2]
                 if (!cloudConsent) memory.clear()
                 if (!choices[1] && ScreenService.isSharing) ScreenService.stop(this)
-                resumeVoice()
+                resumeVoice(startVoice && !session.state.muted)
             }.show()
     }
 
-    private fun resumeVoice() {
-        voiceRequested = prefs.getBoolean("enabled",false)
+    private fun resumeVoice(startVoice: Boolean = true) {
+        voiceRequested = startVoice && prefs.getBoolean("enabled",false)
         if (voiceRequested && session.state.muted) return toast("Unmute to resume.")
         session.begin()
         dismissEditor()
@@ -1147,7 +1148,7 @@ open class MainActivity : Activity() {
         }
         if (!accessReady()) return requireSetup("Setup required")
         ui.root.removeCallbacks(setupTimeout)
-        prefs.edit().putBoolean("paused",false).apply()
+        prefs.edit().putBoolean("paused",!voiceRequested && prefs.getBoolean("enabled",false)).apply()
         setup = false
         if (!voiceRequested) {
             ui.voiceMode(false)
