@@ -65,7 +65,7 @@ internal inline fun <T : Any> dispatchKey(
 }
 
 /** Never repeat a click, even if Android loses its acknowledgement. */
-suspend fun Calculation.enter(pad: Keypad, allowed: () -> Boolean): String = withTimeout(6000) {
+suspend fun Calculation.enter(pad: Keypad, allowed: () -> Boolean): String {
     suspend fun await(ready: (Display) -> Boolean): Display {
         while (true) {
             delay(40)
@@ -74,19 +74,22 @@ suspend fun Calculation.enter(pad: Keypad, allowed: () -> Boolean): String = wit
             if (value != null && ready(value)) return value
         }
     }
-    var current = await { true }
-    val window = current.window
-    val grouped = NumberFormat.getIntegerInstance().format(answer.toInt()).replace("\u202f", "").replace(" ", "").replace("−", "-")
-    check(current.formula.isEmpty() || current.result != null) // preserve unfinished work
-    for ((index, key) in (expression + "=").withIndex()) {
-        check(allowed() && pad.press(current, key))
-        current = await {
-            check(it.window == window)
-            if (key == '=') (it.result == answer || it.result == grouped) &&
-                (it.formula.isEmpty() || it.formula == expression || it.formula == it.result)
-            else it.formula == expression.take(index + 1) && it.result == null
+    // Cold launch has its own budget. Never extend the deadline once key entry begins.
+    var current = withTimeout(10_000) { await { true } }
+    return withTimeout(6_000) {
+        val window = current.window
+        val grouped = NumberFormat.getIntegerInstance().format(answer.toInt()).replace("\u202f", "").replace(" ", "").replace("−", "-")
+        check(current.formula.isEmpty() || current.result != null) // preserve unfinished work
+        for ((index, key) in (expression + "=").withIndex()) {
+            check(allowed() && pad.press(current, key))
+            current = await {
+                check(it.window == window)
+                if (key == '=') (it.result == answer || it.result == grouped) &&
+                    (it.formula.isEmpty() || it.formula == expression || it.formula == it.result)
+                else it.formula == expression.take(index + 1) && it.result == null
+            }
         }
+        check(allowed())
+        checkNotNull(current.result)
     }
-    check(allowed())
-    checkNotNull(current.result)
 }

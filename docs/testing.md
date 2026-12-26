@@ -32,6 +32,8 @@ Expect volume, calendar_move and status to pass. In split screen, open Sound set
 
 ## Calculator and interruption fixtures
 
+Allow up to 10 seconds for the initial Calculator display and a separate 6 seconds for the entire verified key sequence. A live preview with DEL visible is not a final result. Interrupt during startup as well as between keys; no delayed click should follow cancellation.
+
 Use a fresh, disposable Android SDK emulator without accounts or other accessibility services. Install both APKs as above. Use separate clean app data for each fixture.
 
 - On the official API 26 default x86_64 image, start with an empty system Calculator. Run the instrumentation command above with `-e calculatorOnly true` after `-w`. After Tapwing gains focus, enable its Calculator service within ten seconds from another terminal using `adb shell settings put secure enabled_accessibility_services io.github.sundaram2021.tapwing/.CalculatorAccess` and `adb shell settings put secure accessibility_enabled 1`. This replaces the emulator's enabled services; discard the emulator afterward. Check status, typed_calculator_ms and the independent Calculator result (126). This tests typed input, not live speech.

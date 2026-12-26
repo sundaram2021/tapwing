@@ -352,7 +352,7 @@ class DeviceChecks : Instrumentation() {
                         root.items().single { it.contentDescription == "Send command" }.performClick()
                     }
                     var verified = false
-                    while (!verified && SystemClock.elapsedRealtime() - before < 10000) {
+                    while (!verified && SystemClock.elapsedRealtime() - before < 18000) {
                         SystemClock.sleep(50)
                         runOnMainSync {
                             verified = root.items().filterIsInstance<TextView>().any { it.text.toString() == "Calculator shows 126." }

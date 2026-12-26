@@ -133,6 +133,31 @@ data: {"type":"response.completed","response":{"status":"completed","output":[{"
         }
     }
 
+    @Test fun slowColdLaunchDoesNotConsumeKeyEntryDeadline() = runBlocking {
+        val pad = Fake()
+        val slow = object : Keypad by pad {
+            override suspend fun display(): Display {
+                if (pad.keys.isEmpty()) delay(6100)
+                return pad.shown
+            }
+        }
+        assertEquals("126", task.enter(slow) { true })
+        assertEquals("18*7=", pad.keys)
+    }
+
+    @Test fun revokedDuringStartupNeverClicks() = runBlocking {
+        val pad = Fake()
+        var allowed = true
+        val loading = object : Keypad by pad {
+            override suspend fun display(): Display {
+                allowed = false
+                return pad.shown
+            }
+        }
+        assertTrue(runCatching { task.enter(loading) { allowed } }.isFailure)
+        assertEquals("", pad.keys)
+    }
+
     @Test fun readbackOnlyFromFinalDisplay() = runBlocking {
         val pad = Fake()
         assertEquals("126", task.enter(pad) { true })
