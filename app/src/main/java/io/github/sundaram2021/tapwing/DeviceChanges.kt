@@ -18,7 +18,7 @@ import kotlin.math.roundToInt
 
 data class ChangeResult(val message: String, val verified: Boolean = false)
 
-class ChangeReview(val detail: String, val button: String, val apply: suspend () -> ChangeResult)
+class ChangeReview(val detail: String, val button: String, val apply: suspend (() -> Boolean) -> ChangeResult)
 
 class DeviceChanges(private val context: Context) {
     private val resolver get() = context.contentResolver
@@ -88,7 +88,7 @@ class DeviceChanges(private val context: Context) {
         fun time(ms: Long) = format.format(Instant.ofEpochMilli(ms))
         val detail = "Local calendar: ${event.name} · ${event.account}\n${event.title}\n" +
             "${time(event.slot.start)} – ${time(event.slot.end)}\n→ ${time(next.start)} – ${time(next.end)} ($zone)"
-        return ChangeReview(detail, "Move event") {
+        return ChangeReview(detail, "Move event") { authorized ->
             if (ZoneId.systemDefault() != zone || LocalDate.now(zone) != today || find(title, today, zone) != event) {
                 ChangeResult("Event or time changed. Review again.")
             } else {
@@ -104,6 +104,8 @@ class DeviceChanges(private val context: Context) {
                     .withSelection(match, args).withExpectedCount(0).build()
                 val update = ContentProviderOperation.newUpdate(uri)
                     .withValue(E.DTSTART, next.start).withValue(E.DTEND, next.end).withExpectedCount(1).build()
+                currentCoroutineContext().ensureActive()
+                if (!authorized()) return@ChangeReview ChangeResult("Calendar authorization changed. Nothing moved.")
                 currentCoroutineContext().ensureActive()
                 resolver.applyBatch(CalendarContract.AUTHORITY, arrayListOf(guard, alone, update))
                 if (find(title, today.plusDays(1), zone) == event.copy(slot = next)) {

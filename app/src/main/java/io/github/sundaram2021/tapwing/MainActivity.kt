@@ -889,9 +889,9 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun moveAllowed() = TaskPlan.canMoveEvent(calendarAllowed(),
+    private fun moveAllowed(byVoice: Boolean = spoken) = TaskPlan.canMoveEvent(calendarAllowed(),
         !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked,
-        spoken,prefs.getBoolean("voiceWrites",false))
+        byVoice,prefs.getBoolean("voiceWrites",false))
 
     private fun prepareChange(change: DeviceChange, remaining: List<Step> = emptyList(), expected: DeviceChanges.Event? = null) {
         if (change is DeviceChange.Move && !moveAllowed()) return requireSetup(
@@ -914,8 +914,9 @@ open class MainActivity : Activity() {
             if (!canExecute()) return@work
             ui.feedback(Feedback.ACTING,review.button)
             if (foreground && ui.reveal(ui.response)) pointer.value.point(ui.response,review.button,kind = Feedback.ACTING)
+            val byVoice = spoken
             val result = withContext(Dispatchers.IO) {
-                try { review.apply() }
+                try { review.apply { moveAllowed(byVoice) } }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { ChangeResult("Couldn’t verify the change. Check the device before trying again.") }
             }
