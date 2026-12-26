@@ -417,6 +417,7 @@ class Home(private val ctx: Context) {
     fun voiceMode(active: Boolean, paused: Boolean = false) {
         voiceActive = active
         voicePaused = active && paused
+        if (voicePaused) status("Paused")
         voicePause.setImageResource(if (voicePaused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause)
         voicePause.contentDescription = if (voicePaused) "Resume listening" else "Pause listening"
         if (active && tray.visibility == View.VISIBLE) setExpanded(false)
@@ -511,7 +512,7 @@ class Home(private val ctx: Context) {
         voicePause.visibility = if (voiceActive && !state.minimized) View.VISIBLE else View.GONE
         val message = when {
             phase == Feedback.QUESTION -> prompt.ifBlank { "Your input" }
-            voicePaused && phase !in listOf(Feedback.VERIFIED,Feedback.GUIDE,Feedback.ERROR) -> "Paused"
+            voicePaused && phase == Feedback.IDLE && !busy -> "Paused"
             phase == Feedback.LISTENING -> if (voiceActive && prompt == "Ready — what should I do?") prompt else "Listening"
             phase == Feedback.ERROR || phase == Feedback.GUIDE || phase == Feedback.VERIFIED ->
                 prompt.ifBlank { headline }
@@ -536,7 +537,8 @@ class Home(private val ctx: Context) {
     private fun updateInput() {
         val typing = !entry.text.isNullOrBlank()
         val available = session?.minimized != true
-        mic.visibility = if (available && !voiceActive && !busy && session?.muted != true && !typing) View.VISIBLE else View.GONE
+        val singleRequest = !voiceActive || voicePaused
+        mic.visibility = if (available && singleRequest && !busy && session?.muted != true && !typing) View.VISIBLE else View.GONE
         send.visibility = if (available && typing) View.VISIBLE else View.GONE
     }
 
