@@ -668,11 +668,11 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun feedback(kind: Feedback, message: String) {
+    private fun feedback(kind: Feedback, message: String, speech: String? = null) {
         hasFeedback = true
         ui.feedback(kind, message)
         if (spoken && foreground && session.canListen && talk == null) {
-            voice.read(message, {}, {})
+            voice.read(speech ?: message, {}, {})
         }
     }
 
@@ -685,7 +685,7 @@ open class MainActivity : Activity() {
         }
         val remaining = steps.drop(facts.size)
         if (facts.isNotEmpty()) {
-            if (remaining.isNotEmpty()) return offerNext(answer,remaining)
+            if (remaining.isNotEmpty()) return offerNext(answer,remaining,answer)
             ui.show(answer,true)
             point(ui.response,"On this phone",true)
             feedback(Feedback.VERIFIED,answer)
@@ -721,7 +721,7 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun offerNext(result: String, remaining: List<Step>) {
+    private fun offerNext(result: String, remaining: List<Step>, fact: String? = null) {
         val id = revision.next()
         awaitingReview = true
         ui.status()
@@ -733,7 +733,7 @@ open class MainActivity : Activity() {
             }
         }
         point(ui.reviewAction,"Next step")
-        feedback(Feedback.QUESTION,"Review the next step")
+        feedback(Feedback.QUESTION,"Review the next step",fact?.let { "$it. Review the next step." })
     }
 
     private fun submit(raw: String, fromVoice: Boolean = false) {
@@ -880,7 +880,7 @@ open class MainActivity : Activity() {
                 val time = clock.format(java.util.Date(event.slot.start)) + " – " + clock.format(java.util.Date(event.slot.end))
                 ui.show("${event.title} · ${event.name}\nToday · $time")
                 point(ui.response,"Calendar",true)
-                feedback(Feedback.VERIFIED,"Found one event")
+                feedback(Feedback.VERIFIED,"Found one event","Today, $time")
             }
         }
     }
