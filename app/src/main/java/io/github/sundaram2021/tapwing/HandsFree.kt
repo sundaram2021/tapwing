@@ -16,12 +16,19 @@ class HandsFree(
     private val status: (String) -> Unit,
     private val end: (Boolean, String) -> Unit,
     private val input: StartupSpeech = Voice(context),
-    private val output: Speech = Voice(context, Voice.commandLocale)
+    private val output: Speech = Voice(context, Voice.commandLocale),
+    private val validate: suspend (Model, String) -> String = { selected, request ->
+        chat.ask(selected, request, null, null, null, calculator = true) {}
+    },
+    private val calculator: suspend (Calculation, () -> Boolean) -> String? = { task, valid ->
+        CalculatorAccess.connected?.run(task, valid)
+    }
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val scope = MainScope()
     private val prefs = context.getSharedPreferences("voice-setup", Context.MODE_PRIVATE)
     private var busy = false
+    private var action: Job? = null
     private var failures = 0
     @Volatile private var ready = false
     @Volatile private var pendingSpeech = false
@@ -35,9 +42,19 @@ class HandsFree(
         prefs.getBoolean("enabled", false) && prefs.getBoolean("cross", false) &&
         !prefs.getBoolean("paused", true) && (model == null || prefs.getBoolean("cloud", false))
 
+    private fun supersede() {
+        speechRevision++
+        action?.let {
+            CalculatorAccess.connected?.clicks?.revoke()
+            it.cancel()
+            action = null
+            busy = false
+        }
+    }
+
     fun start() {
         input.onSpeech = {
-            speechRevision++
+            supersede()
             pendingSpeech = true
             ready = false
         }
@@ -55,6 +72,8 @@ class HandsFree(
         ready = false
         handler.postDelayed(timeout, 6000)
         input.listen({ input.onSpeech(); control(it) }, { phrase ->
+            // A recognizer can deliver a final transcript without onset or partials.
+            supersede()
             pendingSpeech = false
             ready = false
             handler.removeCallbacks(timeout)
@@ -63,12 +82,15 @@ class HandsFree(
             if (!busy) {
                 busy = true
                 status("Starting voice controls")
-                scope.launch {
+                val request = speechRevision
+                action = scope.launch(start = CoroutineStart.LAZY) {
                     // Do not begin a new action until interruption is armed.
                     withTimeoutOrNull(6500) { while (!ready) delay(25) }
                     if (!ready || !allowed()) return@launch end(false, "Voice controls unavailable")
-                    execute(phrase)
+                    if (request != speechRevision) return@launch
+                    execute(phrase, request)
                 }
+                action?.start()
             }
             handler.postDelayed(listen, 100)
         }, { reason ->
@@ -82,29 +104,32 @@ class HandsFree(
     }
 
     private fun control(text: String): Boolean {
-        val command = text.trim().trimEnd('.', '!', '?').lowercase()
+        val command = text.lowercase().replace(Regex("[.,!?]+"), " ").trim()
+            .replace(Regex("\\s+"), " ").removePrefix("please ").removeSuffix(" please")
         return when (command) {
-            "stop", "stop listening", "cancel", "mute" -> { end(false, "Stopped"); true }
+            "stop", "stop listening", "cancel", "cancel that", "never mind", "nevermind", "mute" -> { end(false, "Stopped"); true }
             "pause", "pause listening" -> { end(true, "Paused"); true }
             else -> false
         }
     }
 
-    private suspend fun execute(text: String) {
+    private suspend fun execute(text: String, request: Long) {
         val calculation = Calculation.parse(text)
         val step = if (calculation == null) TaskPlan.parse(text)?.singleOrNull() else null
         val message = try {
             when {
                 calculation != null && prefs.getBoolean("calculator",false) -> {
-                    val access = CalculatorAccess.connected ?: return speak("Enable Tapwing Calculator access in Android settings.")
                     if (model != null) {
                         status("Asking ChatGPT")
-                        val reply = withTimeout(12000) { chat.ask(model, text, null, null, null, calculator = true) {} }
+                        val reply = withTimeout(12000) { validate(model, text) }
+                        currentCoroutineContext().ensureActive()
+                        if (request != speechRevision) return
                         if (!calculation.authorized(reply)) return speak("The calculation did not match. Nothing entered.")
                     }
                     status("Checking Calculator")
-                    val initialSpeech = speechRevision
-                    val actual = access.run(calculation) { canPress && initialSpeech == speechRevision }
+                    if (!canPress || request != speechRevision) return speak("Calculation interrupted.")
+                    val actual = calculator(calculation) { canPress && request == speechRevision }
+                        ?: return speak("Enable Tapwing Calculator access in Android settings.")
                     "Calculator shows $actual."
                 }
                 step == Step.Time ->
@@ -123,10 +148,12 @@ class HandsFree(
         } catch (_: Exception) {
             "No verified result. Check Calculator before trying again."
         }
-        speak(message)
+        if (request == speechRevision) speak(message)
     }
 
     private suspend fun speak(message: String) {
+        currentCoroutineContext().ensureActive()
+        action = null
         while (pendingSpeech) delay(25)
         if (!allowed()) return end(false, "Access ended")
         status(message)
@@ -144,6 +171,7 @@ class HandsFree(
     }
 
     fun close() {
+        supersede()
         scope.cancel()
         handler.removeCallbacksAndMessages(null)
         if (input is Voice) input.close() else input.stop()

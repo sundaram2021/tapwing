@@ -104,6 +104,45 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
         io.github.sundaram2021.tapwing.auth.ChatLogin(vault, network), network)
     try {
         prefs.edit().putBoolean("enabled",true).putBoolean("cross",true).putBoolean("calculator",true).putBoolean("paused",false).apply()
+        prefs.edit().putBoolean("cloud", true).apply()
+        for (phrase in listOf("cancel please", "never mind", "no I meant eight", "18 times 8")) {
+            val input = ControlledSpeech()
+            val output = ControlledSpeech()
+            val waiting = LinkedBlockingQueue<kotlin.coroutines.Continuation<String>>()
+            val clicks = LinkedBlockingQueue<String>()
+            lateinit var session: HandsFree
+            runOnMainSync {
+                session = HandsFree(activity, chat, io.github.sundaram2021.tapwing.cloud.Model("test", "test"),
+                    {}, { _, _ -> session.close() }, input, output,
+                    validate = { _, text ->
+                        if (text == "18 times 8") "CALCULATE 18*8"
+                        else kotlin.coroutines.suspendCoroutine { waiting.add(it) }
+                    },
+                    calculator = { task, allowed ->
+                        check(allowed())
+                        clicks.add(task.expression)
+                        task.answer
+                    })
+                session.start()
+                input.final("18 times 7")
+            }
+            try {
+                val stale = checkNotNull(waiting.poll(3, TimeUnit.SECONDS))
+                runOnMainSync {
+                    if (phrase == "no I meant eight") input.partial("no")
+                    input.final(phrase)
+                }
+                if (phrase == "18 times 8" || phrase.startsWith("no")) {
+                    check(output.reading.await(3, TimeUnit.SECONDS))
+                } else check(input.stopped)
+                // Even a non-cooperative callback arriving after rearm cannot launch the old request.
+                runOnMainSync { stale.resumeWith(Result.success("CALCULATE 18*7")) }
+                waitForIdleSync()
+                check(clicks.toList() == if (phrase == "18 times 8") listOf("18*8") else emptyList<String>())
+            } finally {
+                runOnMainSync { session.close() }
+            }
+        }
         for (command in listOf("Stop", "Pause", "Mute")) {
             val input = ControlledSpeech()
             val output = ControlledSpeech()
