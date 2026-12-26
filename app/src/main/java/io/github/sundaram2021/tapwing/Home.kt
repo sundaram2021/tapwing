@@ -331,6 +331,15 @@ class Home(private val ctx: Context) {
             clear.gravity = Gravity.CENTER
             resultHeader.add(clear,60,48)
             result.add(resultHeader)
+            val fullAnswer = text("",14,INK)
+            result.add(fullAnswer)
+            response.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    fullAnswer.text = s
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
             preview.apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 adjustViewBounds = true
