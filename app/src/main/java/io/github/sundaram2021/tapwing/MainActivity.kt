@@ -779,6 +779,7 @@ open class MainActivity : Activity() {
         val request = raw.trim()
         if (request.isBlank()) return toast("Type a command or tap the microphone.")
         if (!fromVoice) ui.entry.text.clear()
+        dismissEditor()
         when (request.trimEnd('.', '!').lowercase()) {
             "stop", "cancel", "stop listening" -> return stop()
             "pause", "pause listening" -> return pauseHandsFree()
@@ -788,7 +789,6 @@ open class MainActivity : Activity() {
         val pending = volumeQuestion
         if (automatic && !accessReady()) return requireSetup("Setup required")
         session.begin()
-        dismissEditor()
         invalidate()
         spoken = fromVoice
         silenceCount = 0
@@ -957,6 +957,7 @@ open class MainActivity : Activity() {
             feedback(Feedback.QUESTION,"Return to Tapwing and repeat the app command.")
             return
         }
+        ui.feedback(Feedback.ACTING,command.label())
         if (command !is Command.Open) {
             invalidate()
             dispatch(actions.intent(command),remaining)
@@ -981,6 +982,7 @@ open class MainActivity : Activity() {
             scheduleListen()
             ui.entry.text.clear()
             val result = "Opened in Android. Check the destination app to confirm any changes."
+            ui.status()
             ui.show(result)
             if (remaining.isNotEmpty()) {
                 afterHandoff = remaining
@@ -1147,7 +1149,9 @@ open class MainActivity : Activity() {
         pauseHandsFree()
         ui.voiceMode(false)
         ui.feedback(Feedback.ERROR,reason)
-        if (foreground) ui.show(reason,button = "Setup",onClick = ::askHandsFree)
+        if (foreground) ui.show(reason,button = "Setup") {
+            if (prefs.getBoolean("enabled",false)) askHandsFree() else configureAccess(false,false)
+        }
     }
 
     private fun pauseHandsFree() {

@@ -418,7 +418,9 @@ class DeviceChecks : Instrumentation() {
         home.status("Listening…", "Private partial transcript", true)
         capture(home, "listening", 296)
         check(!status("Private partial transcript") && home.entry.text.isEmpty())
-        check(home.root.height <= 84 * density && home.voicePause.visibility == View.VISIBLE)
+        check(home.root.height <= 84 * density && home.voicePause.visibility == View.VISIBLE) {
+            "Bar height ${home.root.height / density}dp; pause visibility ${home.voicePause.visibility}"
+        }
         check(home.voicePause.width >= 48 * density && home.stop.width >= 48 * density)
         val stopEdge = home.stop.right
         home.voiceMode(true, paused = true)

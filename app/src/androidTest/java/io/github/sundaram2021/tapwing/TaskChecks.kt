@@ -46,7 +46,7 @@ fun Instrumentation.checkTasks(results: Bundle) {
         check(field.requestFocus())
         field.setText(text)
         field.onEditorAction(EditorInfo.IME_ACTION_SEND)
-        check(!field.hasFocus()) { "Submitted editor could reopen the keyboard over review" }
+        check(!field.hasFocus()) { "Submitted editor retained keyboard focus" }
     }
     fun verify(block: () -> Unit) {
         var failure: Throwable? = null
@@ -70,6 +70,9 @@ fun Instrumentation.checkTasks(results: Bundle) {
     try {
         verify {
             check(timers.hits == 0)
+            tap("Tapwing tools and sign-in")
+            check(has(note))
+            tap("Close tools")
             type(request)
             check(!has("Next step") && !has("Review in Android"))
         }
@@ -81,6 +84,10 @@ fun Instrumentation.checkTasks(results: Bundle) {
         recreate()
         verify {
             check(timers.hits == 1)
+            tap("Tapwing tools and sign-in")
+            check(has(note))
+            tap("Close tools")
+            results.putString("note_recreation","PASS")
             home.dictate(transcript)
             transcript.partial("timer five minutes")
             check(items().filterIsInstance<EditText>().single().text.isEmpty())
@@ -101,13 +108,22 @@ fun Instrumentation.checkTasks(results: Bundle) {
             check(timers.hits == 4)
             results.putString("distinct_requests_once","PASS")
             type("Change the volume")
+            check(has("What percentage?"))
             type("-5")
+            check(has("What percentage?"))
             type("110")
-            check(!has("Review in Android"))
+            check(has("What percentage?") && !has("Review in Android"))
+            if (home.checkSelfPermission(android.Manifest.permission.READ_CALENDAR) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                type("When is Dentist on my calendar?")
+                check(has("Setup"))
+                results.putString("calendar_denied","PASS")
+            }
             type("Clear")
         }
         recreate()
         verify {
+            tap("Tapwing tools and sign-in")
             check(!has(note) && timers.hits == 4)
             results.putString("clear_recreation","PASS")
             home.finish()

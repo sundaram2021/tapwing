@@ -301,7 +301,7 @@ class Home(private val ctx: Context) {
         composer.add(stop, 48, 48, left = 4)
         bar.add(line)
         bar.add(composer)
-        root.add(bar, top = 6)
+        root.add(bar)
         status()
         setExpanded(false)
         updateInput()
