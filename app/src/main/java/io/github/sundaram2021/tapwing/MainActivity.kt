@@ -390,7 +390,7 @@ open class MainActivity : Activity() {
                 3 -> addTile()
                 4 -> clear()
                 5 -> toggleMute()
-                6 -> configureAccess(false,false)
+                6 -> configureAccess(prefs.getBoolean("enabled",false),prefs.getBoolean("cross",false))
                 7 -> {
                     clear()
                     selected = null
