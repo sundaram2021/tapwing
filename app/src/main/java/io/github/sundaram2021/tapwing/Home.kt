@@ -74,22 +74,22 @@ class Home(private val ctx: Context) {
 
     val root = stack()
     private var pictureInPicture = false
-    private val pipStatus = text("", 14, MUTED)
-    private val pip = stack().apply {
-        setBackgroundColor(color(PAPER))
-        gravity = Gravity.CENTER
-        val name = text("Tapwing", 16, INK, true).apply {
+    private val pipStatus by lazy(LazyThreadSafetyMode.NONE) { text("", 14, MUTED) }
+    private val pip by lazy(LazyThreadSafetyMode.NONE) {
+        stack().apply {
+            setBackgroundColor(color(PAPER))
             gravity = Gravity.CENTER
-            compoundDrawablePadding = 5.dp()
-            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_wing, 0, 0, 0)
+            val name = text("Tapwing", 16, INK, true).apply {
+                gravity = Gravity.CENTER
+                compoundDrawablePadding = 5.dp()
+                setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_wing, 0, 0, 0)
+            }
+            add(name, FIT)
+            add(pipStatus, FIT, top = 4)
         }
-        add(name, FIT)
-        add(pipStatus, FIT, top = 4)
-        visibility = View.GONE
     }
     val windowContent = FrameLayout(ctx).apply {
         addView(root, FrameLayout.LayoutParams(MATCH, FIT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        addView(pip, FrameLayout.LayoutParams(MATCH, MATCH))
         setOnApplyWindowInsetsListener { view, insets ->
             val gutter = maxOf(10.dp(), (resources.displayMetrics.widthPixels - 420.dp()) / 2)
             @Suppress("DEPRECATION")
@@ -101,8 +101,10 @@ class Home(private val ctx: Context) {
     }
 
     fun setPictureInPicture(enabled: Boolean) {
+        if (pictureInPicture == enabled) return
         pictureInPicture = enabled
-        pip.visibility = if (enabled) View.VISIBLE else View.GONE
+        if (enabled) windowContent.addView(pip, FrameLayout.LayoutParams(MATCH, MATCH))
+        else windowContent.removeView(pip)
         root.visibility = if (enabled) View.GONE else View.VISIBLE
         windowContent.requestApplyInsets()
         updateControls()
