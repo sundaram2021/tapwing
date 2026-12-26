@@ -131,7 +131,7 @@ class ScreenService : Service() {
         }
             .setContentTitle("Tapwing • Screen sharing")
             .setContentText("Tap to review the latest frame. Stops after 60 seconds.")
-            .setSmallIcon(R.drawable.ic_app).setOngoing(true).setContentIntent(preview)
+            .setSmallIcon(R.drawable.ic_tile).setOngoing(true).setContentIntent(preview)
             .addAction(Notification.Action.Builder(null, "Review frame", preview).build())
             .addAction(Notification.Action.Builder(null, "Stop", stop).build()).build()
     }
