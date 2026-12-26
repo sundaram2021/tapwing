@@ -12,11 +12,11 @@ adb shell am instrument -w io.github.sundaram2021.tapwing.test/io.github.sundara
 Expect `status=PASS`. The harness checks that **Sign in with ChatGPT** is the only sign-in control, plus **Hands-free**, inline status, optional tools and intercepted Android handoffs.
 
 - `typed_and_simulated_final=PASS` and `distinct_requests_once=PASS` check that submitted text and final callbacks dispatch once per request. Partial, duplicate and canceled results must not launch anything.
-- `panel=PASS` checks synthetic layout states, including a model label and compact sharing controls. It does not sign in, start screen capture or enter system picture-in-picture.
+- `panel=PASS` checks synthetic layout states, including a model label and compact status and absence of screen sharing. It does not sign in, start screen capture or enter system picture-in-picture.
 - `selection=PASS` requires API 29+. A debug-only editor sends command-like text through **Edit on device → Clean up spaces** and receives the replacement only after confirmation. Older versions skip this check.
 - `keystore=PASS` checks persistence and removal with a separate test key and record. The harness also compresses a synthetic high-entropy image under the small-frame budget and times 1,000 warmed command parses. Parser timing excludes speech, drawing, startup, network and launching destination apps.
 
-## Live viewing and authorized changes
+## Authorized changes
 
 On a disposable emulator only, run the opt-in fixture after installing both APKs. It temporarily changes and restores media volume, creates a uniquely named local test calendar, checks ambiguous and stale moves, verifies the moved event and removes the fixture.
 
@@ -28,16 +28,21 @@ adb shell pm revoke io.github.sundaram2021.tapwing android.permission.READ_CALEN
 adb shell pm revoke io.github.sundaram2021.tapwing android.permission.WRITE_CALENDAR
 ```
 
-Expect volume, calendar_move and status to pass. In split screen, open Sound settings and request “volume 30%”. Compare the media slider with the reported step. For screen sharing, try both an app and the entire display. Minimize, navigate in Settings and check the preview follows. Review in PiP and expand: the still should not change as the live preview updates. Pause must clear both images, Resume must only show new pixels and Stop must remove the notification. Repeat with lock and timeout. No sign-in is needed for these checks.
+Expect volume, calendar_move and status to pass. In split screen, open Sound settings and request “volume 30%”. Compare the media slider with the reported step.
 
-While a debug build is viewing, run `adb shell dumpsys activity service io.github.sundaram2021.tapwing/.capture.ScreenService`. The in-memory sample counts changed thumbnails only, from image acquisition through binding to the preview view. It excludes waiting for an image, scheduling before acquisition, composition, actual display and network time. On one Android 15 Google Play x86_64 emulator run (2 cores, 2816 MiB, SwiftShader), navigating Settings gave 62 samples, p50 47 ms and p95 327 ms. The count held during notification Pause and increased after Resume. Protected pixels weren't inspected. On timeout, verify the pinned window closes and Tapwing reopens normally.
+## Calculator and interruption fixtures
+
+Use a fresh, disposable Android SDK emulator without accounts or other accessibility services. Install both APKs as above. Use separate clean app data for each fixture.
+
+- On the official API 26 default x86_64 image, start with an empty system Calculator. Run the instrumentation command above with `-e calculatorOnly true` after `-w`. After Tapwing gains focus, enable its Calculator service within ten seconds from another terminal using `adb shell settings put secure enabled_accessibility_services io.github.sundaram2021.tapwing/.CalculatorAccess` and `adb shell settings put secure accessibility_enabled 1`. This replaces the emulator's enabled services; discard the emulator afterward. Check status, typed_calculator_ms and the independent Calculator result (126). This tests typed input, not live speech.
+- On API 35 in airplane mode with Wi-Fi off, grant RECORD_AUDIO and POST_NOTIFICATIONS. Use `-e notificationOnly true`. Expect simulated_readback_interruptions and notification_ready_stop to pass. This exercises synthetic speech callbacks and real notification actions, not physical audio.
 
 ## Check Minimize on Android 14
 
 1. Allow picture-in-picture (PiP) for Tapwing in Android Settings. Open the main Settings page, then launch Tapwing with `adb shell am start -n io.github.sundaram2021.tapwing/.MainActivity` so Settings is behind it.
-2. Preview a timer without approving it. Tap **Minimize**. Check that Android pins a status window rather than showing the command editor.
+2. Open Tapwing. Tap **Minimize**. Check that Android pins a status window rather than showing the command editor.
 3. Tap a visible Settings row outside the pinned window. Verify that Settings navigates to a different page and Tapwing stays pinned. This is the interaction confirmed on Android 14.
-4. Tap the pinned window, choose **Stop**, then expand Tapwing. Check that the old timer cannot be approved and no timer was launched.
+4. Tap the pinned window, choose **Stop**, then expand Tapwing. Check that the session stopped.
 5. Disable PiP for Tapwing and repeat from its main window. Check that **Minimize** collapses the panel in place and tapping its title restores it. Re-enable PiP after the test.
 
 ## Repeat a startup measurement
@@ -99,15 +104,14 @@ After Android received `am send-trim-memory io.github.sundaram2021.tapwing RUNNI
 | Mute during listening, then unmute | Voice input stops. Typing stays available. Unmuting alone does not restart listening. |
 | EDGE emulation, 3G and a metered hotspot | The UI accepts Stop. Requests do not silently retry. Confirm upload size separately from latency. |
 | Low-memory Android, or Android heap class at most 128 MiB | Cap the longer edge at 576 px and compressed JPEG at 24 KiB. The normal maximum is 1,024 px and 88 KiB. Base64 adds about a third to payload size. |
-| Capture revoked, screen locked or notification Stop | Release the current projection and discard the in-memory capture buffer. A previously reviewed image is cleared separately. |
-| Denied mic, notifications or projection | Keep typed commands and image selection available. |
+| Denied mic or notifications | Keep typing available. |
 | Ambiguous or unavailable app | No guessed launch. Let the user correct the app name. |
 | Lost connection after a partial action, canceled request, repeated approval | No executable truncated reply. No stale or duplicate launch. |
 | Expired or declined authorization | No paid fallback. Sign in again or return to local commands. |
 
 ## Hands-free validation before release
 
-Test new and returning accounts. Decline hands-free, then enable foreground only and verify another app suspends recognition. Opt in to background separately and check notification Stop, lock, revocation, Pause/Resume and three consecutive commands. Missing offline language should offer Speech setup and typing without repeated prompts. Projection needs fresh consent per session and must not enable the mic. Verify a disposable Calendar event cannot move by voice without separate voice-write consent, but a typed move succeeds with Calendar access. Even with voice writes enabled, lock, revoked access, ambiguous events, partial speech, shared text and model proposals must not write.
+Test new and returning accounts. Decline hands-free, then enable foreground only and verify another app suspends recognition. Opt in to background separately and check notification Stop, lock, revocation, Pause/Resume and three consecutive commands. Missing offline language should offer Speech setup and typing without repeated prompts. Verify a disposable Calendar event cannot move by voice without separate voice-write consent, but a typed move succeeds with Calendar access. Even with voice writes enabled, lock, revoked access, ambiguous events, partial speech, shared text and model proposals must not write.
 
 ## ChatGPT validation before release
 
@@ -130,6 +134,8 @@ Use an eligible test account in a system browser. Verify cancellation, a fresh r
 
 Measure p50 and p95 for cold launch, first meaningful visual response, cancel-to-local-stop and verified task completion on real devices. Track peak memory with `adb shell dumpsys meminfo io.github.sundaram2021.tapwing`. A good parser result alone says nothing about cloud speed. On a 64 kbps uplink, a 24 KiB JPEG alone costs about four seconds after Base64, before round trips and inference. Prefer typed or local voice commands on slow links.
 
-## Scope
+## Physical Calculator release gate
 
-This build uses discrete speech commands and reviewed screen frames. It does not continuously stream screen video, observe the entire phone unattended, simulate arbitrary taps or automate purchases. Android may restrict capture on sensitive screens. Automatic projection restart is intentionally unsupported.
+Record phone, Android and Calculator versions. Follow the README setup with an eligible account, offline US English recognition and local speech output. Repeat cold and warm voice requests. Verify the actual key sequence, displayed answer and audible readback. Record request-to-result and Stop-to-mic-release separately. Do not count typed or simulated runs.
+
+Interrupt during cloud work, key entry, speech and rearming. Check notification Stop, lock, permission loss, changing apps and repeated identical requests. No extra keys, clicks outside Calculator or speech after Stop. Check Android's microphone indicator and audio diagnostics. Pause must leave the mic off. Return and activate Resume by switch or independent Android voice control without typing into the foreground app. Do not distribute as stable until these checks and upgrade signing pass.

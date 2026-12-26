@@ -11,4 +11,5 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:colorAccent">#244AD1</item>
     </style>
+    <string name="calculator_access">Tapwing reads Calculator controls and clicks keys for your arithmetic requests. It verifies the displayed result locally. No screen images or screen text go to OpenAI.</string>
 </resources>

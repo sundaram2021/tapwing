@@ -12,9 +12,10 @@ import android.os.*
 class ListeningService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var owner: ResultReceiver? = null
+    private var handsFree: HandsFree? = null
     private val monitor = object : Runnable {
         override fun run() {
-            if (available(this@ListeningService)) handler.postDelayed(this, 2000)
+            if (available(this@ListeningService)) handler.postDelayed(this, 500)
             else finish()
         }
     }
@@ -70,6 +71,7 @@ class ListeningService : Service() {
                     try { manager.notify(43,notification(state)) } catch (_: RuntimeException) { finish() }
                 }
             }
+            active = this
             receiver.send(STARTED,Bundle().apply { putParcelable(CALLBACK,readiness) })
             handler.post(monitor)
         } catch (_: RuntimeException) {
@@ -78,7 +80,20 @@ class ListeningService : Service() {
         return START_NOT_STICKY
     }
 
+    fun begin(session: HandsFree) {
+        check(active === this && handsFree == null)
+        handsFree = session
+        session.start()
+    }
+
+    private fun release() {
+        if (active === this) active = null
+        handsFree?.close()
+        handsFree = null
+    }
+
     private fun finish() {
+        release()
         handler.removeCallbacks(monitor)
         owner?.send(ENDED,null)
         owner = null
@@ -87,13 +102,20 @@ class ListeningService : Service() {
     }
 
     override fun onDestroy() {
+        release()
         handler.removeCallbacks(monitor)
         owner?.send(ENDED,null)
         owner = null
         super.onDestroy()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) = finish()
+
     companion object {
+        var active: ListeningService? = null
+            private set
+        fun stopActive() { active?.finish() }
+
         const val CALLBACK = "callback"
         const val STARTED = 1
         const val ENDED = 2

@@ -41,12 +41,14 @@ class DeviceChecks : Instrumentation() {
     private var barOnly = false
     private var consentPhase: String? = null
     private var volumeTimeout = false
+    private var calculatorOnly = false
     private var notificationOnly = false
 
     override fun onCreate(arguments: Bundle?) {
         barOnly = arguments?.getString("barOnly") == "true"
         consentPhase = arguments?.getString("consentPhase")
         volumeTimeout = arguments?.getString("volumeTimeout") == "true"
+        calculatorOnly = arguments?.getString("calculatorOnly") == "true"
         notificationOnly = arguments?.getString("notificationOnly") == "true"
         super.onCreate(arguments)
         argumentsForPreview = arguments?.getString("preview") == "true"
@@ -264,7 +266,7 @@ class DeviceChecks : Instrumentation() {
         check(Frames.link(targetContext) == Link.OFFLINE)
         val prefs = targetContext.getSharedPreferences("voice-setup",Activity.MODE_PRIVATE)
         check(prefs.getBoolean("enabled",false) && prefs.getBoolean("paused",false))
-        check(listOf("cloud","calendar","sharing","cross","voiceWrites").none { prefs.getBoolean(it,false) })
+        check(listOf("cloud","calendar","calculator","cross","voiceWrites").none { prefs.getBoolean(it,false) })
         val root = activity.window.decorView
         fun main(block: () -> Unit) {
             var error: Throwable? = null
@@ -287,11 +289,11 @@ class DeviceChecks : Instrumentation() {
                     activity.toggleMute()
                     activity.configureAccess(true,false)
                 }
-                clickDialog("ChatGPT: send plain questions and recent context to OpenAI using your plan.")
+                clickDialog("ChatGPT: send questions and recent context to OpenAI. Connected arithmetic sends only the request.")
                 clickDialog("Continue")
                 check(!prefs.getBoolean("cloud",true))
                 main {
-                    check(root.items().any { it.isShown && !it.isEnabled && it.contentDescription == "Resume listening" })
+                    check(root.items().any { it.isShown && !it.isEnabled && it.contentDescription == "Resume" })
                     check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text == "Open tools and Unmute to resume" })
                 }
                 blocked()
@@ -329,8 +331,47 @@ class DeviceChecks : Instrumentation() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             val activity = startActivitySync(intent)
             waitForIdleSync()
+            if (calculatorOnly) {
+                check(android.os.Build.MODEL.contains("sdk", ignoreCase = true))
+                val prefs = targetContext.getSharedPreferences("voice-setup", Activity.MODE_PRIVATE)
+                check(prefs.all.isEmpty())
+                try {
+                    val start = SystemClock.elapsedRealtime()
+                    var ready = false
+                    while (SystemClock.elapsedRealtime() - start < 10000) {
+                        runOnMainSync { ready = CalculatorAccess.connected != null && activity.hasWindowFocus() }
+                        if (ready) break
+                        SystemClock.sleep(100)
+                    }
+                    check(ready) { "Enable Calculator access after instrumentation starts" }
+                    val root = activity.window.decorView
+                    val before = SystemClock.elapsedRealtime()
+                    runOnMainSync {
+                        prefs.edit().putBoolean("calculator", true).apply()
+                        root.items().filterIsInstance<EditText>().single().setText("Calculate 18 times 7")
+                        root.items().single { it.contentDescription == "Send command" }.performClick()
+                    }
+                    var verified = false
+                    while (!verified && SystemClock.elapsedRealtime() - before < 10000) {
+                        SystemClock.sleep(50)
+                        runOnMainSync {
+                            verified = root.items().filterIsInstance<TextView>().any { it.text.toString() == "Calculator shows 126." }
+                        }
+                    }
+                    check(verified) { "No verified result" }
+                    results.putLong("typed_calculator_ms", SystemClock.elapsedRealtime() - before)
+                    results.putString("status", "PASS")
+                } finally {
+                    prefs.edit().clear().commit()
+                    runOnMainSync { activity.finish() }
+                }
+                finish(Activity.RESULT_OK, results)
+                return
+            }
             if (notificationOnly) {
                 check(Frames.link(targetContext) == Link.OFFLINE)
+                checkInterruptions(activity)
+                results.putString("simulated_readback_interruptions","PASS")
                 checkListeningNotification(activity)
                 results.putString("notification_ready_stop","PASS")
                 finish(Activity.RESULT_OK,results)
@@ -535,7 +576,7 @@ class DeviceChecks : Instrumentation() {
         val stopEdge = home.stop.right
         home.voiceMode(true, paused = true)
         capture(home, "paused", 296)
-        check(status("Paused") && home.voicePause.contentDescription == "Resume listening")
+        check(status("Paused") && home.voicePause.contentDescription == "Resume" && home.voicePause.isFocusable)
         home.renderSession(idle.copy(muted = true))
         check(home.mic.visibility == View.GONE)
         check(!home.voicePause.isEnabled && status("Open tools and Unmute to resume"))
@@ -563,20 +604,17 @@ class DeviceChecks : Instrumentation() {
         check(home.connect.visibility == View.VISIBLE)
         home.account("ChatGPT", "Test model")
         check(home.connect.visibility == View.GONE && home.model.visibility == View.VISIBLE)
-        home.renderSession(idle.copy(screenSharing = true, muted = true, minimized = true))
+        home.status("Working",busy = true)
+        home.renderSession(idle.copy(muted = true, minimized = true))
         capture(home, "compact", 296)
-        check(home.restore.text == "Sharing" && home.restore.isClickable)
+        check(home.restore.text == "Muted" && home.restore.isClickable)
         check(home.mute.contentDescription == "Unmute" && home.stop.visibility == View.VISIBLE)
         check(home.stop.width >= 48 * density && home.stop.right <= home.root.width)
         check(home.root.height < 120 * density)
         home.setPictureInPicture(true)
         check(home.root.visibility == View.GONE)
-        check(home.windowContent.items().filterIsInstance<TextView>().any { it.text == "Sharing · Muted" })
-        home.liveFrame(Bitmap.createBitmap(120, 240, Bitmap.Config.RGB_565))
-        check(home.windowContent.items().any { it.contentDescription == "Local screen preview" })
-        home.renderSession(idle.copy(screenSharing = true, paused = true, minimized = true))
         check(home.windowContent.items().none { it.contentDescription == "Local screen preview" })
-        check((home.pause as TextView).text == "Resume")
+        check(home.windowContent.items().filterIsInstance<TextView>().none { it.text == "Share screen" })
         home.setPictureInPicture(false)
         check(home.root.visibility == View.VISIBLE)
         home.renderSession(idle)

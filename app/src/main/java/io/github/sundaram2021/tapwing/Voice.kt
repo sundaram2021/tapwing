@@ -79,8 +79,9 @@ class Voice(private val context: Context) : StartupSpeech {
             })
             mic.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
         } catch (_: RuntimeException) { stop(); failed(UNAVAILABLE) }
     }
@@ -138,8 +139,8 @@ class Voice(private val context: Context) : StartupSpeech {
     override fun stop() {
         ++generation
         tts?.setOnUtteranceProgressListener(null)
-        recognizer?.cancel()
-        recognizer?.destroy()
+        runCatching { recognizer?.cancel() }
+        runCatching { recognizer?.destroy() }
         recognizer = null
         tts?.stop()
     }

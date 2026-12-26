@@ -33,16 +33,4 @@ class DeviceChangeTest {
         assertNull(TimeSlot(100, 99).tomorrow(zone))
     }
 
-    @Test fun pauseNeverSurvivesStopOrStartsCapture() {
-        val session = SessionController {}
-        session.update(paused = true)
-        assertFalse(session.state.paused)
-        session.update(screenSharing = true, paused = true)
-        assertTrue(session.state.paused)
-        session.update(minimized = true)
-        assertTrue(session.state.paused)
-        session.stop()
-        assertFalse(session.state.screenSharing)
-        assertFalse(session.state.paused)
-    }
 }

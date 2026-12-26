@@ -6,7 +6,6 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,7 +19,6 @@ import io.github.sundaram2021.tapwing.auth.ChatLogin
 import io.github.sundaram2021.tapwing.auth.SignInService
 import io.github.sundaram2021.tapwing.auth.Vault
 import io.github.sundaram2021.tapwing.capture.Frames
-import io.github.sundaram2021.tapwing.capture.ScreenService
 import io.github.sundaram2021.tapwing.cloud.*
 import io.github.sundaram2021.tapwing.core.*
 import kotlinx.coroutines.*
@@ -51,14 +49,14 @@ open class MainActivity : Activity() {
             .putExtra("subject",subject)
             .putStringArrayListExtra("edits",ArrayList(edits))
             .putExtra("muted",session.state.muted)
-        if (!reviewingCapture) editor.putExtra("photo",photoSource)
+        editor.putExtra("photo",photoSource)
         cancelSession()
         ui.status()
         startActivity(editor)
     }
 
     private val session = SessionController { ui.renderSession(it) }
-    private val compact = lazy { CompactWindow(this, ::stop, ScreenService::togglePause, ::previewFrame) }
+    private val compact = lazy { CompactWindow(this, ::stop) }
     private val memory = ConversationMemory()
     private var pendingMic = false
     private var permissionRequest: Int? = null
@@ -76,7 +74,6 @@ open class MainActivity : Activity() {
     private var microphoneLease = false
     private var readiness: android.os.ResultReceiver? = null
     private var leaseGeneration = 0L
-    private var sharingRequired = false
     private var calendarRequired = false
     private var speaking = false
     private var silenceCount = 0
@@ -85,11 +82,10 @@ open class MainActivity : Activity() {
     private var setupDialog: AlertDialog? = null
     private var handedOff = false
     private var readyMessage = false
-    private var startingProjection = false
     private var startingLease = false
     private val setupTimeout = Runnable { if (setup) requireSetup("Setup timed out") }
     private val listenAgain = Runnable {
-        if (!automatic || paused || voiceBusy() || !session.canListen || ui.entry.hasFocus()) return@Runnable
+        if (crossApp || !automatic || paused || voiceBusy() || !session.canListen || ui.entry.hasFocus()) return@Runnable
         if (!foreground && !backgroundAllowed()) return@Runnable
         if (!accessReady()) return@Runnable requireSetup("Setup required")
         if (foreground && !hasWindowFocus()) return@Runnable
@@ -100,9 +96,10 @@ open class MainActivity : Activity() {
     // Keep coroutine dispatchers and networking off the first frame.
     private val scope = lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
     private val tasks by scope
-    private var captureObserver: Job? = null
     private var awaitingReview = false
     private var answering = false
+    private var calculatorPending = false
+    private var calculatorLaunched = false
     private val vault by lazy { Vault(applicationContext) }
     private val network by lazy { Transport() }
     private val login by lazy { ChatLogin(vault, network) }
@@ -115,11 +112,8 @@ open class MainActivity : Activity() {
     private var models: List<Model> = emptyList()
     private var attachment: Bitmap? = null
     private var sharedText: String? = null
-    private var pendingCapture = false
     private var cloudConsent = false
     private var wasCapturing = false
-    private var reviewingCapture = false
-    private var lastVersion = 0L
     private var enlarged: AlertDialog? = null
     private var lastEvent: DeviceChanges.Event? = null
     private data class VolumeQuestion(val tail: List<Step>, val spoken: Boolean, val handsFree: Boolean)
@@ -136,7 +130,7 @@ open class MainActivity : Activity() {
             ui = Home(this)
             setContentView(ui.windowContent)
             session.update(muted = state?.getBoolean("muted") == true,
-                stopped = state?.getBoolean("stopped") == true, screenSharing = ScreenService.isSharing,
+                stopped = state?.getBoolean("stopped") == true,
                 minimized = isInPictureInPictureMode)
             if (isInPictureInPictureMode) {
                 compact.value.observe(true)
@@ -152,7 +146,6 @@ open class MainActivity : Activity() {
         })
         ui.connect.setOnClickListener { endTalk(); connect() }
         ui.stop.setOnClickListener { stop() }
-        ui.pause.setOnClickListener { ScreenService.togglePause() }
         ui.mute.setOnClickListener { toggleMute() }
         ui.minimize.setOnClickListener { minimize() }
         ui.restore.setOnClickListener { restore() }
@@ -160,13 +153,6 @@ open class MainActivity : Activity() {
         ui.renderSession(session.state)
         ui.options.setOnClickListener { endTalk(); options() }
         ui.model.setOnClickListener { endTalk(); pickModel() }
-        ui.screen.setOnClickListener { capture() }
-        ui.poster.setOnClickListener { openPoster("") }
-        ui.photo.setOnClickListener {
-            endTalk()
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
-                .addCategory(Intent.CATEGORY_OPENABLE), IMAGE)
-        }
         ui.onText = { sharedText?.let { info("Shared text",it) } }
         ui.onPreview = { attachment?.let { image ->
             enlarged = AlertDialog.Builder(this).setView(ScreenPreview(this).apply {
@@ -179,7 +165,13 @@ open class MainActivity : Activity() {
         ui.voicePause.setOnClickListener {
             if (paused) resumeVoice() else pauseHandsFree()
         }
-        ui.entry.setOnFocusChangeListener { _, focused -> if (focused) interruptAudio() }
+        ui.entry.setOnFocusChangeListener { _, focused -> if (focused) {
+            if (microphoneLease || startingLease) pauseHandsFree() else interruptAudio()
+            if (calculatorPending) {
+                invalidate()
+                ui.status()
+            }
+        } }
         ui.mic.setOnClickListener {
             if (speaking && volumeQuestion != null) {
                 interruptAudio()
@@ -215,7 +207,6 @@ open class MainActivity : Activity() {
             canReplace = retained.writable
             review()
         }
-        if (ScreenService.isSharing) observeCapture()
         val generation = accountGeneration
         ui.root.post {
             if (!isDestroyed && !isFinishing) tasks.launch {
@@ -228,64 +219,6 @@ open class MainActivity : Activity() {
                 }
             }
         }
-    }
-
-    private fun observeCapture() {
-        if (captureObserver != null) return
-        captureObserver = tasks.launch {
-            ScreenService.active.collect { view ->
-                val transition = wasCapturing != view.sharing || session.state.paused != view.paused
-                session.update(screenSharing = view.sharing, paused = view.paused)
-                ui.liveFrame(view.thumbnail)
-                if (view.thumbnail != null) ScreenService.previewBound(view)
-                if (transition) {
-                    wasCapturing = view.sharing
-                    if (compact.isInitialized()) compact.value.refresh(session.state)
-                    when {
-                        !view.sharing || view.paused -> {
-                            if (sharingRequired && (automatic || setup)) {
-                                discardReview()
-                                requireSetup("Screen sharing ended or paused")
-                                return@collect
-                            }
-                            pauseVoice()
-                            invalidate()
-                            discardReview()
-                            ui.status()
-                            ui.show(if (view.paused) "Viewing paused. Resume before the minute ends." else "Viewing stopped.")
-                            if (!view.sharing && isInPictureInPictureMode && !isFinishing) finish()
-                        }
-                        else -> {
-                            ui.status("Viewing locally", "Minimize to follow another app")
-                            if (setup && startingProjection) {
-                                startingProjection = false
-                                advanceSetup()
-                            }
-                        }
-                    }
-                } else if (view.sharing && view.version != lastVersion) {
-                    if (awaitingReview) {
-                        invalidate()
-                        ui.show("Screen changed. Ask again to review the action.")
-                    }
-                    if (reviewingCapture) {
-                        clearPointer()
-                        enlarged?.dismiss()
-                        if (ui.preview.marker != null) ui.show("Screen changed. Review a fresh frame for guidance.")
-                    }
-                }
-                lastVersion = view.version
-            }
-        }
-    }
-
-    private fun discardReview() {
-        if (!reviewingCapture) return
-        enlarged?.dismiss()
-        reviewingCapture = false
-        photoSource = null
-        attachment = null
-        ui.attachment(null, null)
     }
 
     private fun connect() {
@@ -308,7 +241,6 @@ open class MainActivity : Activity() {
             memory.clear()
             cloudConsent = false
         }
-        if (ScreenService.isSharing) ScreenService.stop(this)
         work("Connecting…","Return here after signing in", retry = { signIn(force) }) { ticket ->
             ui.show("Waiting for ChatGPT. Tap Stop to cancel.")
             if (force || !withContext(Dispatchers.IO) { vault.read().has("access") }) {
@@ -367,7 +299,10 @@ open class MainActivity : Activity() {
     }
 
     internal fun selectModel(item: Model) {
-        if (item != selected) memory.clear()
+        if (item != selected) {
+            if (microphoneLease || startingLease) pauseHandsFree()
+            memory.clear()
+        }
         selected = item
         cloudConsent = prefs.getBoolean("cloud",false)
         ui.account("ChatGPT", "${item.name}  ▾")
@@ -383,7 +318,7 @@ open class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Tapwing").setItems(items.toTypedArray()) { _, i ->
             when (i) {
                 0 -> info("Try a command", "Open Camera\nOpen Calculator\nWi-Fi settings\nOpen Bluetooth\nTimer 5 minutes\nAlarm 7:30 am\nMaps coffee nearby\nSearch for sunset times\nSet media volume to 30%\nCalendar Lunch with Sam\nMove Lunch with Sam to tomorrow\nDial 5551234\nText 5551234 See you soon\n\nVoice uses the offline language installed on your phone. Commands are in English. For other questions, choose ChatGPT.")
-                1 -> info("Your data", "Tapwing has no account server, analytics or saved task history. Offline voice uses your device. Screen sharing keeps the latest local frame and your reviewed still in memory. Pause and Stop discard both. Authorized local changes run immediately.\n\nChatGPT requests go to OpenAI. External apps and your keyboard have their own privacy rules. Forgetting a connection clears local credentials. Revoke provider access separately in ChatGPT settings.")
+                1 -> info("Your data", "Tapwing has no account server, analytics or saved task history. Offline voice uses your device. Calculator controls and results stay on the phone. Authorized local changes run immediately.\n\nChatGPT requests go to OpenAI. External apps and your keyboard have their own privacy rules. Forgetting a connection clears local credentials. Revoke provider access separately in ChatGPT settings.")
                 2 -> confirm("Forget ChatGPT?", "Remove this phone’s encrypted sign-in details and return to local commands. To revoke access, also disconnect in ChatGPT settings.", "Forget") {
                     clear()
                     prefs.edit().clear().apply()
@@ -501,7 +436,7 @@ open class MainActivity : Activity() {
         foreground = false
         if (!backgroundAllowed()) {
             interruptAudio()
-            if (preparingChange) invalidate()
+            if (preparingChange || calculatorPending && !calculatorLaunched) invalidate()
         }
         super.onPause()
     }
@@ -522,15 +457,11 @@ open class MainActivity : Activity() {
         endTalk()
         if (scope.isInitialized()) tasks.cancel()
         voiceIfReady()?.close()
-        if (isFinishing && ScreenService.isSharing) ScreenService.stop(this)
         super.onDestroy()
     }
 
     companion object {
         private const val MIC = 21
-        private const val NOTIFY = 22
-        private const val CAPTURE = 23
-        private const val IMAGE = 24
         private const val SETUP = 25
     }
 
@@ -543,7 +474,6 @@ open class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     private fun receive(incoming: Intent) {
         when (incoming.action) {
-            ScreenService.PREVIEW -> if (ScreenService.isSharing) previewFrame()
             Intent.ACTION_PROCESS_TEXT -> if (this is SelectionActivity) {
                 val text = TextEdit.accept(incoming.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT))
                 if (text == null) {
@@ -570,7 +500,7 @@ open class MainActivity : Activity() {
     }
 
     private fun voiceBusy() = task?.isActive == true || listening || speaking
-    private fun busy() = voiceBusy() || ScreenService.isSharing
+    private fun busy() = voiceBusy()
     private fun invalidate() {
         clearPointer()
         hasFeedback = false
@@ -584,6 +514,7 @@ open class MainActivity : Activity() {
         if (awaitingReview) ui.show("Previous action canceled.")
         awaitingReview = false
         answering = false
+        calculatorPending = false
         task?.cancel()
         task = null
         interruptAudio()
@@ -604,7 +535,7 @@ open class MainActivity : Activity() {
         pauseVoice()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.entry.windowToken,0)
         session.update(minimized = true)
-        if (this !is SelectionActivity && !compact.value.enter(session.state)) {
+        if (this !is SelectionActivity && !compact.value.enter()) {
             toast("Picture-in-picture unavailable. Tap Restore to return.")
         }
     }
@@ -631,17 +562,15 @@ open class MainActivity : Activity() {
 
     private fun cancelSession() {
         pendingMic = false
-        pendingCapture = false
         permissionRequest = null
         endTalk()
         paused = false
         ui.voiceMode(false)
         invalidate()
-        discardReview()
-        ScreenService.stop(this)
     }
 
     private fun stop() {
+        setupDialog?.dismiss()
         if (automatic || setup || paused) prefs.edit().putBoolean("paused",true).apply()
         cancelSession()
         session.stop()
@@ -701,6 +630,7 @@ open class MainActivity : Activity() {
             } finally {
                 if (revision.valid(id)) {
                     answering = false
+                    calculatorPending = false
                     if (!hasFeedback) ui.status()
                     scheduleListen()
                 }
@@ -786,10 +716,13 @@ open class MainActivity : Activity() {
     }
 
     private fun submit(raw: String, fromVoice: Boolean = false) {
-        if (setup || permissionRequest != null || pendingCapture) return
+        if (setup || permissionRequest != null) return
         val request = raw.trim()
         if (request.isBlank()) return toast("Type a command or tap the microphone.")
-        if (!fromVoice) ui.entry.text.clear()
+        if (!fromVoice) {
+            if (microphoneLease) pauseHandsFree()
+            ui.entry.text.clear()
+        }
         dismissEditor()
         when (request.trimEnd('.', '!').lowercase()) {
             "stop", "cancel", "stop listening" -> return stop()
@@ -823,6 +756,33 @@ open class MainActivity : Activity() {
                 return runSteps(listOf(answer) + pending.tail)
             }
         }
+        Calculation.parse(request)?.let { calculation ->
+            if (fromVoice) return feedback(Feedback.QUESTION, "Use hands-free in other apps for Calculator.")
+            val access = CalculatorAccess.connected
+            if (!prefs.getBoolean("calculator",false) || access == null) {
+                ui.show("Enable Calculator in optional access.",button = "Setup") { configureAccess(false,false) }
+                return
+            }
+            return work("Calculator", "Stop cancels remaining keys") { ticket ->
+                answering = true
+                calculatorPending = true
+                calculatorLaunched = false
+                yield()
+                val model = selected
+                if (cloudConsent && model != null && prefs.getBoolean("cloud",false)) {
+                    val reply = withTimeout(12000) { chat.ask(model, request, null, null, null, calculator = true) {} }
+                    if (!calculation.authorized(reply)) return@work ui.show("Calculation did not match. Nothing entered.")
+                }
+                if (!foreground || !hasWindowFocus() || ui.entry.hasFocus()) return@work ui.show("Return to Tapwing and try again.")
+                calculatorLaunched = true
+                val actual = access.run(calculation) {
+                    revision.valid(ticket) && prefs.getBoolean("calculator",false) &&
+                        !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked &&
+                        getSystemService(android.os.PowerManager::class.java).isInteractive
+                }
+                ui.show("Calculator shows $actual.",true)
+            }
+        }
         if (guideControl(request)) return
         TaskPlan.parse(request)?.let { return runSteps(it) }
         localReply(request)?.let {
@@ -833,7 +793,6 @@ open class MainActivity : Activity() {
             feedback(Feedback.QUESTION,"Return to Tapwing for that request.")
             return
         }
-        if (ScreenService.isSharing && attachment == null && request.equals("review screen",true)) return previewFrame()
         val model = selected
         if (model == null) {
             ui.show("Connect ChatGPT for that request, or try “tell me the time then set a timer for five minutes”.",
@@ -867,7 +826,6 @@ open class MainActivity : Activity() {
         work("Thinking…","Tap Stop to interrupt") { ticket ->
             answering = true
             ui.feedback(Feedback.THINKING,"Thinking…")
-            val startVersion = lastVersion
             val encoded = withContext(Dispatchers.Default) { image?.let { Frames.encode(it, Frames.budget(this@MainActivity)) } }
             val result = withContext(Dispatchers.IO) {
                 ensureActive()
@@ -890,12 +848,8 @@ open class MainActivity : Activity() {
                     feedback(Feedback.QUESTION,"Say or type the command to run it.")
                 }
                 guide != null -> {
-                    if (reviewingCapture && startVersion != ScreenService.active.value.version) {
-                        ui.show("Screen changed. Review a fresh frame for guidance.")
-                    } else {
-                        ui.show("On the reviewed image: ${guide.instruction}",true)
-                        ui.preview.marker = guide
-                    }
+                    ui.show("On the reviewed image: ${guide.instruction}",true)
+                    ui.preview.marker = guide
                 }
                 else -> {
                     presentText(result)
@@ -1030,9 +984,6 @@ open class MainActivity : Activity() {
 
     private fun guideControl(request: String): Boolean {
         val (target,hint) = when (request.trimEnd('?', '.').lowercase()) {
-            "where do i share my screen", "how do i share my screen" -> ui.screen to "Tap Share screen, then choose what to show"
-            "where do i add a photo", "how do i add a photo" -> ui.photo to "Tap Add image to choose a photo"
-            "where do i make a poster", "how do i make a poster" -> ui.poster to "Open the poster editor here"
             "where do i type", "how do i switch to typing" -> ui.entry to "Tap here to type"
             else -> return false
         }
@@ -1057,7 +1008,10 @@ open class MainActivity : Activity() {
         if (this is SelectionActivity || automatic || setup || paused || session.state.stopped ||
             sharedText != null || attachment != null || setupDialog?.isShowing == true) return
         if (!prefs.contains("enabled")) askHandsFree()
-        else if (prefs.getBoolean("enabled",false) && !prefs.getBoolean("paused",false)) resumeVoice()
+        else if (prefs.getBoolean("enabled",false)) {
+            paused = true
+            ui.voiceMode(true, true)
+        }
     }
 
     private fun askHandsFree() {
@@ -1076,25 +1030,34 @@ open class MainActivity : Activity() {
     }
 
     internal fun configureAccess(withVoice: Boolean, background: Boolean, startVoice: Boolean = withVoice) {
+        if (microphoneLease || startingLease) pauseHandsFree()
         val choices = booleanArrayOf(prefs.getBoolean("calendar",false),
-            prefs.getBoolean("sharing",false),prefs.getBoolean("cloud",false),prefs.getBoolean("voiceWrites",false))
+            prefs.getBoolean("calculator",false),prefs.getBoolean("cloud",false),prefs.getBoolean("voiceWrites",false))
         setupDialog = AlertDialog.Builder(this).setTitle("Optional access")
             .setMultiChoiceItems(arrayOf(
                 "Calendar: read local events and move exact matches by typing. Android grants access to all calendars.",
-                "Screen sharing: local preview for one minute. Android asks once per session.",
-                "ChatGPT: send plain questions and recent context to OpenAI using your plan.",
+                "Calculator: read and click system Calculator controls for arithmetic. Enable Tapwing Calculator in Accessibility.",
+                "ChatGPT: send questions and recent context to OpenAI. Connected arithmetic sends only the request.",
                 "Voice Calendar writes (requires Calendar): anyone nearby can move events immediately. Android does not verify the speaker."
             ),choices) { _, index, checked -> choices[index] = checked }
             .setNegativeButton("Cancel",null)
             .setPositiveButton("Continue") { _,_ ->
                 prefs.edit().putBoolean("enabled",withVoice).putBoolean("cross",background)
-                    .putBoolean("calendar",choices[0]).putBoolean("sharing",choices[1])
+                    .putBoolean("calendar",choices[0]).putBoolean("calculator",choices[1])
                     .putBoolean("cloud",choices[2]).putBoolean("voiceWrites",choices[0] && choices[3]).apply()
                 invalidate()
                 cloudConsent = choices[2]
                 if (!cloudConsent) memory.clear()
-                if (!choices[1] && ScreenService.isSharing) ScreenService.stop(this)
-                resumeVoice(startVoice && !session.state.muted)
+                if (choices[1] && CalculatorAccess.connected == null) {
+                    if (withVoice) {
+                        paused = true
+                        prefs.edit().putBoolean("paused", true).apply()
+                        ui.voiceMode(true, true)
+                    }
+                    ui.show("Enable Tapwing Calculator, then return and resume.")
+                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        .onFailure { ui.show("Open Android Accessibility settings and enable Tapwing Calculator.") }
+                } else resumeVoice(startVoice && !session.state.muted)
             }.show()
     }
 
@@ -1107,7 +1070,6 @@ open class MainActivity : Activity() {
         setup = true
         crossApp = voiceRequested && prefs.getBoolean("cross",false)
         calendarRequired = prefs.getBoolean("calendar",false)
-        sharingRequired = prefs.getBoolean("sharing",false)
         cloudConsent = prefs.getBoolean("cloud",false)
         advanceSetup()
     }
@@ -1115,17 +1077,16 @@ open class MainActivity : Activity() {
     private fun missingAccess() = buildList {
         if (voiceRequested) add(Manifest.permission.RECORD_AUDIO)
         if (calendarRequired) addAll(calendarPermissions)
-        if ((sharingRequired || crossApp) && Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        if (crossApp && Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
     }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
 
     private fun grantsReady() = missingAccess().isEmpty() &&
-        (!sharingRequired || ScreenService.isSharing && !ScreenService.active.value.paused) &&
         (!crossApp || ListeningService.available(this))
 
     private fun accessReady() = grantsReady() && (!crossApp || microphoneLease)
 
     private fun advanceSetup() {
-        if (!setup || !foreground || permissionRequest != null || pendingCapture || startingProjection || startingLease) return
+        if (!setup || !foreground || permissionRequest != null || startingLease) return
         if (voiceRequested && (Build.VERSION.SDK_INT < 31 || !android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this))) {
             return requireSetup("On-device speech unavailable. Type instead.")
         }
@@ -1135,7 +1096,6 @@ open class MainActivity : Activity() {
             requestPermissions(missing.toTypedArray(),SETUP)
             return
         }
-        if (sharingRequired && !ScreenService.isSharing) return beginCapture()
         if (crossApp && !microphoneLease) {
             if (!ListeningService.available(this)) return requireSetup("Enable notifications for Stop")
             startingLease = true
@@ -1175,7 +1135,22 @@ open class MainActivity : Activity() {
         silenceCount = 0
         readyMessage = true
         ui.voiceMode(true)
-        scheduleListen()
+        if (crossApp) {
+            val service = ListeningService.active ?: return stop()
+            val model = selected.takeIf { cloudConsent }
+            val id = leaseGeneration
+            service.begin(HandsFree(applicationContext, chat, model, { message ->
+                if (leaseGeneration == id) {
+                    readiness?.send(if (message == "Listening") ListeningService.READY else ListeningService.WAITING, null)
+                    ui.status(message, "Say Stop or Pause", true)
+                }
+            }, { pause, message ->
+                if (leaseGeneration == id) {
+                    if (pause) pauseHandsFree() else stop()
+                    ui.show(message)
+                }
+            }))
+        } else scheduleListen()
     }
 
     private fun backgroundAllowed() = automatic && !paused && crossApp && microphoneLease &&
@@ -1223,12 +1198,12 @@ open class MainActivity : Activity() {
     private fun endTalk() {
         automatic = false
         setup = false
-        startingProjection = false
         ui.root.removeCallbacks(setupTimeout)
         interruptAudio()
         ++leaseGeneration
         readiness = null
-        if (microphoneLease || startingLease) stopService(Intent(this,ListeningService::class.java))
+        if (microphoneLease) ListeningService.stopActive()
+        if (startingLease) stopService(Intent(this,ListeningService::class.java))
         microphoneLease = false
         startingLease = false
         ui.voiceMode(false)
@@ -1250,7 +1225,7 @@ open class MainActivity : Activity() {
     }
 
     private fun scheduleListen(delay: Long = 350) {
-        if (!automatic || paused) return
+        if (!automatic || paused || crossApp) return
         ui.root.removeCallbacks(listenAgain)
         ui.root.postDelayed(listenAgain,delay)
     }
@@ -1355,72 +1330,6 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun capture() {
-        endTalk()
-        if (ScreenService.isSharing) return previewFrame()
-        confirm("Share a screen locally?", "Choose one app or your whole display. Minimize for a local live preview. Review keeps a separate still while viewing continues for up to one minute. Protected screens can be blank. Pause or Stop from the notification. Nothing goes to a model without your approval.", "Choose screen") {
-            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermission(Manifest.permission.POST_NOTIFICATIONS, NOTIFY)
-            } else beginCapture()
-        }
-    }
-    private fun beginCapture() {
-        val notifications = getSystemService(android.app.NotificationManager::class.java)
-        if (!notifications.areNotificationsEnabled() ||
-            notifications.getNotificationChannel(ScreenService.CHANNEL)?.importance == android.app.NotificationManager.IMPORTANCE_NONE) {
-            ui.show("Enable screen sharing notifications for the Stop control, or choose an image instead.")
-            if (setup) requireSetup("Enable notifications for Stop")
-            return
-        }
-        pendingCapture = true
-        try {
-            startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), CAPTURE)
-        } catch (_: RuntimeException) {
-            pendingCapture = false
-            ui.show("Screen sharing is unavailable. Choose an image instead.")
-            if (setup) requireSetup("Screen sharing unavailable")
-        }
-    }
-
-    private fun previewFrame() {
-        if (ScreenService.active.value.paused) return toast("Resume viewing first.")
-        val image = ScreenService.snapshot()
-        invalidate()
-        ui.status()
-        if (image == null) {
-            ui.show("No frame available yet. Switch to a visible app, then review again.")
-            return
-        }
-        photoSource = null
-        reviewingCapture = true
-        attachment = image
-        sharedText = null
-        review()
-        if (isInPictureInPictureMode) toast("Frame captured. Expand Tapwing to review.")
-    }
-
-    @Deprecated("Framework activity callback")
-    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
-        super.onActivityResult(code,result,data)
-        if (code == CAPTURE) {
-            if (!pendingCapture) return
-            pendingCapture = false
-            if (result == RESULT_OK && data != null) {
-                if (setup) {
-                    startingProjection = true
-                    ui.root.postDelayed(setupTimeout,10000)
-                } else clear()
-                observeCapture()
-                try {
-                    startForegroundService(Intent(this,ScreenService::class.java).putExtra("grant",data))
-                } catch (_: RuntimeException) {
-                    if (setup) requireSetup("Screen sharing unavailable")
-                    ui.show("Android couldn’t start screen sharing. Choose an image instead.")
-                }
-            } else if (setup) requireSetup("Screen sharing denied")
-        } else if (code == IMAGE && result == RESULT_OK) data?.data?.let(::loadImage)
-    }
-
     private fun requestPermission(permission: String, code: Int) {
         permissionRequest = code
         requestPermissions(arrayOf(permission), code)
@@ -1438,12 +1347,11 @@ open class MainActivity : Activity() {
             return
         }
         if (grants.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
-            ui.show(if (code == NOTIFY) "Notifications are needed for the Stop control. You can select an image instead." else "You can still type commands.")
+            ui.show("You can still type commands.")
         } else when (code) {
             MIC -> if (session.canListen) {
                 if (foreground) microphone() else pendingMic = true
             }
-            NOTIFY -> beginCapture()
         }
     }
 }

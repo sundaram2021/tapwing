@@ -1,0 +1,86 @@
+package io.github.sundaram2021.tapwing
+
+import io.github.sundaram2021.tapwing.cloud.*
+import io.github.sundaram2021.tapwing.core.*
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import okio.Buffer
+
+class CalculationTest {
+    private val task = checkNotNull(Calculation.parse("Could you find the product of eighteen and seven?"))
+
+    @Test fun boundToCompleteRequest() {
+        for (text in listOf("18*7", "Calculate 18 times 7", "what is eighteen multiplied by seven?", "18 × 7")) {
+            assertEquals(task, Calculation.parse(text))
+        }
+        assertEquals("126", task.answer)
+        assertTrue(task.authorized("CALCULATE 18*7"))
+        for (bad in listOf("CALCULATE 7*18", "CALCULATE 18+7", "CALCULATE 18*7\nACTION open Camera", "126")) {
+            assertFalse(task.authorized(bad))
+        }
+        for (bad in listOf("18/0", "1/2", "01+2", "1234+5", "18 * 7 then send", "don't calculate 18*7",
+            "my pin is 18*7", "18*7\nstop", "18*7 + 1", "18*7\u202e")) assertNull(bad, Calculation.parse(bad))
+        assertEquals("-2", Calculation.parse("3 minus 5")?.answer)
+        assertEquals("4", Calculation.parse("20 divided by 5")?.answer)
+    }
+
+    @Test fun streamAndCatalog() {
+        val models = ChatPlan.catalog(JSONObject("""{"models":[{"slug":"example","visibility":"list","display_name":"Test"}]}"""))
+        assertEquals("example", models.single().id)
+        assertEquals("gpt-4.1", ChatPlan.catalog(JSONObject("""{"data":[{"id":"gpt-4.1"}]}""")).single().id)
+        val data = """data: {"type":"response.output_text.delta","delta":"CALCULATE 18*7"}
+data: {"type":"response.completed"}
+"""
+        assertTrue(task.authorized(ChatPlan.events(Buffer().writeUtf8(data)) {}))
+        assertThrows(ConnectionIssue::class.java) {
+            ChatPlan.events(Buffer().writeUtf8(data.replace("output_text", "refusal"))) {}
+        }
+    }
+
+    private class Fake : Keypad {
+        var shown = Display(3, "", null)
+        var keys = ""
+        var changeWindow = false
+        var accepted = true
+        override fun display() = shown
+        override fun press(expected: Display, key: Char): Boolean {
+            check(expected == shown)
+            keys += key
+            shown = Display(if (changeWindow) 4 else 3, keys.trimEnd('='), if (key == '=') "126" else null)
+            return accepted
+        }
+    }
+
+    @Test fun readbackOnlyFromFinalDisplay() = runBlocking {
+        val pad = Fake()
+        assertEquals("126", task.enter(pad) { true })
+        assertEquals("18*7=", pad.keys)
+    }
+
+    @Test fun neverRetryUnacknowledgedClick() = runBlocking {
+        val pad = Fake().apply { accepted = false }
+        assertTrue(runCatching { task.enter(pad) { true } }.isFailure)
+        assertEquals("1", pad.keys)
+    }
+
+    @Test fun stopAtEveryBoundary() = runBlocking {
+        for (n in 0..5) {
+            val pad = Fake()
+            assertTrue(runCatching { task.enter(pad) { pad.keys.length < n } }.isFailure)
+            assertEquals("18*7=".take(n), pad.keys)
+        }
+    }
+
+    @Test fun preserveDraftAndAbortWindowSwap() = runBlocking {
+        val pad = Fake()
+        pad.shown = Display(3, "123", null)
+        assertTrue(runCatching { task.enter(pad) { true } }.isFailure)
+        assertEquals("", pad.keys)
+        pad.shown = Display(3, "", null)
+        pad.changeWindow = true
+        assertTrue(runCatching { task.enter(pad) { true } }.isFailure)
+        assertEquals("1", pad.keys)
+    }
+}

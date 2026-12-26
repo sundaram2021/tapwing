@@ -93,8 +93,6 @@ class Home(private val ctx: Context) {
             gravity = Gravity.CENTER
         }
     }
-    private val liveSlot = FrameLayout(ctx).apply { visibility = View.GONE }
-    private var live: ImageView? = null
     private val pipName by lazy(LazyThreadSafetyMode.NONE) {
         text("Tapwing", 16, INK, true).apply {
             gravity = Gravity.CENTER
@@ -129,7 +127,6 @@ class Home(private val ctx: Context) {
     fun setPictureInPicture(enabled: Boolean) {
         if (pictureInPicture == enabled) return
         pictureInPicture = enabled
-        live?.let { placeLive(it) }
         if (enabled) windowContent.addView(pip, FrameLayout.LayoutParams(MATCH, MATCH))
         else windowContent.removeView(pip)
         root.visibility = if (enabled) View.GONE else View.VISIBLE
@@ -151,42 +148,17 @@ class Home(private val ctx: Context) {
     }
     private val header = stack(true)
     private val modelSlot = stack()
-    val pause = text("Pause", 14, WHITE, true).apply {
-        background = ripple(ACCENT, 24)
-        gravity = Gravity.CENTER
-        pad(10, 6)
-        minHeight = 48.dp()
-        isFocusable = true
-        visibility = View.GONE
-    }
     private val title = text("Tapwing", 17, INK, true)
     val minimize = icon(R.drawable.ic_minimize, "Minimize", INK, PAPER)
     val restore get() = title
     val quit = icon(R.drawable.ic_close, "Quit Tapwing", INK, PAPER)
     val stop = icon(R.drawable.ic_stop, "Stop", INK, WHITE)
-    val voicePause = icon(android.R.drawable.ic_media_pause, "Pause listening", INK, SKY)
+    val voicePause = icon(android.R.drawable.ic_media_pause, "Pause listening", INK, SKY).apply { isFocusable = true }
     val mute = icon(R.drawable.ic_mic, "Mute", INK, PAPER)
     val connect = text("Sign in with ChatGPT", 15, WHITE, true)
     val options = icon(R.drawable.ic_settings, "Settings and help", INK, PAPER)
     val mic = icon(R.drawable.ic_mic, "Speak", INK, SKY)
     val send = icon(R.drawable.ic_send, "Send command", WHITE, INK)
-    val screen = control("Share screen", R.drawable.ic_share)
-    val photo = icon(R.drawable.ic_photo, "Add image", INK, PAPER)
-    val poster: View = object : TextView(ctx) {
-        override fun setOnClickListener(listener: OnClickListener?) {
-            super.setOnClickListener(listener)
-            visibility = if (listener == null) View.GONE else View.VISIBLE
-        }
-    }.apply {
-        text = "Create a poster"
-        textSize = 15f
-        setTextColor(color(WHITE))
-        gravity = Gravity.CENTER
-        minHeight = 48.dp()
-        isFocusable = true
-        background = ripple(INK, 26)
-        visibility = View.GONE
-    }
     val entry = EditText(ctx)
     val handsFree = control(ctx.getString(R.string.hands_free), R.drawable.ic_voice)
     val model = text("", 14, ACCENT, true)
@@ -205,7 +177,6 @@ class Home(private val ctx: Context) {
     private var prompt = ""
     private var voiceActive = false
     private var voicePaused = false
-    private val local = text("Try “timer 5 minutes” on device", 14, MUTED)
     var example: (String) -> Unit = {}
 
     init {
@@ -215,7 +186,6 @@ class Home(private val ctx: Context) {
         scroll.addView(stack().apply {
             add(header)
             add(modelSlot)
-            add(liveSlot, MATCH, 176)
             add(result)
             add(tray)
         })
@@ -228,7 +198,6 @@ class Home(private val ctx: Context) {
         }
         header.add(title, 0, FIT, 1f)
         header.add(mute, 48, 48)
-        header.add(pause, FIT)
         header.add(minimize, 48, 48)
         model.apply {
             gravity = Gravity.CENTER
@@ -256,20 +225,7 @@ class Home(private val ctx: Context) {
         result.pad(4, 4)
         result.visibility = View.GONE
 
-        local.apply {
-            gravity = Gravity.CENTER
-            minHeight = 48.dp()
-            background = ripple(PAPER, 22)
-            isFocusable = true
-            setOnClickListener { example("timer 5 minutes") }
-        }
-        val media = stack(true)
-        media.add(screen, 0, FIT, 1f)
-        media.add(photo, 48, 48)
-        tray.add(media, top = 6)
         tray.add(handsFree)
-        tray.add(poster, top = 4)
-        tray.add(local)
         bar.apply {
             background = shape(INK, 32, true)
             elevation = 5.dp().toFloat()
@@ -397,14 +353,14 @@ class Home(private val ctx: Context) {
     fun offerHandsFree(onAccept: () -> Unit, onDecline: () -> Unit) = offer(
         "Enable hands-free voice?",
         "Tapwing listens again after each request and acts on authorized commands immediately. Use Pause to take a break or Stop to end the session.\n\n" +
-            "Android permissions and screen sharing need separate approval. Other apps may still ask you to confirm.\n\n" +
+            "Enable Calculator access separately for arithmetic. Other apps may still ask you to confirm.\n\n" +
             "Prefer typing or tapping the mic? You can enable hands-free later in Tapwing tools.",
         onAccept, onDecline)
 
     fun offerBackgroundListening(onAccept: () -> Unit, onDecline: () -> Unit) = offer(
         "Listen in other apps?",
         "During a hands-free session, Tapwing can keep using the microphone and acting on commands while other apps are open.\n\n" +
-            "To end listening, tap Stop in the Tapwing notification. Choose Not now to listen only in Tapwing. Sharing your screen never turns on the microphone.",
+            "To end listening, tap Stop in the Tapwing notification. Choose Not now to listen only in Tapwing. In other apps only arithmetic, time and date are supported. Say Pause to close the microphone. Return to Tapwing and use Resume to listen again.",
         onAccept, onDecline)
 
     private fun offer(title: String, message: String, onAccept: () -> Unit, onDecline: () -> Unit): AlertDialog =
@@ -419,7 +375,7 @@ class Home(private val ctx: Context) {
         voicePaused = active && paused
         if (voicePaused) status("Paused")
         voicePause.setImageResource(if (voicePaused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause)
-        voicePause.contentDescription = if (voicePaused) "Resume listening" else "Pause listening"
+        voicePause.contentDescription = if (voicePaused) "Resume" else "Pause listening"
         if (active && tray.visibility == View.VISIBLE) setExpanded(false)
         else updateControls()
     }
@@ -446,8 +402,7 @@ class Home(private val ctx: Context) {
     private var session: SessionState? = null
 
     fun renderSession(state: SessionState) {
-        if (state.paused || state.stopped || !state.screenSharing) liveFrame(null)
-        if ((state.paused || state.stopped) && details.isInitialized()) preview.marker = null
+        if (state.stopped && details.isInitialized()) preview.marker = null
         session = state
         if (state.minimized) setExpanded(false)
         val host = if (state.minimized) header else composer
@@ -459,9 +414,6 @@ class Home(private val ctx: Context) {
         title.isFocusable = state.minimized
         mute.setImageResource(if (state.muted) R.drawable.ic_muted else R.drawable.ic_mic)
         mute.contentDescription = if (state.muted) "Unmute" else "Mute"
-        screen.text = if (state.screenSharing) "Review frame" else "Share screen"
-        pause.visibility = if (state.screenSharing) View.VISIBLE else View.GONE
-        pause.text = if (state.paused) "Resume" else "Pause"
         connect.text = if (state.signedIn) "Connect to ChatGPT" else "Sign in with ChatGPT"
         updateControls()
     }
@@ -471,7 +423,7 @@ class Home(private val ctx: Context) {
         val expanded = tray.visibility == View.VISIBLE
         result.visibility = if (hasResult && expanded) View.VISIBLE else View.GONE
         modelSlot.visibility = if (expanded) View.VISIBLE else View.GONE
-        val active = voiceActive || busy || state.screenSharing || phase == Feedback.QUESTION || phase == Feedback.GUIDE ||
+        val active = voiceActive || busy || phase == Feedback.QUESTION || phase == Feedback.GUIDE ||
             (!state.stopped && hasResult)
         header.visibility = if (state.minimized || expanded) View.VISIBLE else View.GONE
         minimize.visibility = if (state.minimized) View.GONE else View.VISIBLE
@@ -481,11 +433,6 @@ class Home(private val ctx: Context) {
         entry.visibility = if (state.minimized) View.GONE else View.VISIBLE
         title.text = when {
             !state.minimized && headline.isNotBlank() -> headline
-            state.screenSharing -> when {
-                state.paused -> "Paused"
-                state.minimized -> "Sharing"
-                else -> "Viewing locally"
-            }
             state.muted -> "Muted"
             headline.isNotBlank() -> headline
             state.minimized -> "Restore"
@@ -493,11 +440,6 @@ class Home(private val ctx: Context) {
         }
         if (pictureInPicture) {
             pipStatus.text = when {
-                state.screenSharing -> when {
-                    state.paused -> "Paused"
-                    state.muted -> "Sharing · Muted"
-                    else -> "Viewing locally"
-                }
                 state.stopped -> "Stopped"
                 busy -> headline
                 state.muted -> "Muted"
@@ -506,7 +448,7 @@ class Home(private val ctx: Context) {
             }
         }
         title.contentDescription = if (state.minimized) "Restore Tapwing" else null
-        val showMute = busy || state.screenSharing || state.muted
+        val showMute = busy || state.muted
         stop.visibility = if (active) View.VISIBLE else View.GONE
         bar.visibility = if (state.minimized) View.GONE else View.VISIBLE
         voicePause.visibility = if (voiceActive && !state.minimized) View.VISIBLE else View.GONE
@@ -520,7 +462,6 @@ class Home(private val ctx: Context) {
             phase == Feedback.ERROR || phase == Feedback.GUIDE || phase == Feedback.VERIFIED ->
                 prompt.ifBlank { headline }
             headline.isNotBlank() -> headline
-            state.screenSharing -> if (state.paused) "Sharing paused" else "Sharing screen"
             state.muted -> "Muted"
             else -> ""
         }
@@ -581,34 +522,6 @@ class Home(private val ctx: Context) {
         } else action.setOnClickListener(null)
     }
 
-    // A single borrowed frame moves with the panel. Never paint guidance onto live pixels.
-    fun liveFrame(bitmap: Bitmap?) {
-        if (bitmap == null || session?.paused == true || session?.stopped == true) {
-            val view = live ?: return
-            view.setImageDrawable(null)
-            (view.parent as? ViewGroup)?.removeView(view)
-            live = null
-            liveSlot.visibility = View.GONE
-            if (pictureInPicture) pipName.visibility = View.VISIBLE
-            return
-        }
-        val view = live ?: ImageView(ctx).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            contentDescription = "Local screen preview"
-            live = this
-            placeLive(this)
-        }
-        view.setImageBitmap(bitmap)
-    }
-
-    private fun placeLive(view: ImageView) {
-        (view.parent as? ViewGroup)?.removeView(view)
-        liveSlot.visibility = if (pictureInPicture) View.GONE else View.VISIBLE
-        pipName.visibility = if (pictureInPicture) View.GONE else View.VISIBLE
-        if (pictureInPicture) pip.addView(view, 0, LayoutParams(MATCH, 0, 1f))
-        else liveSlot.addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
-    }
-
     fun attachment(bitmap: Bitmap?, snippet: String?) = with(details.value) {
         preview.marker = null
         preview.setImageBitmap(bitmap)
@@ -618,7 +531,6 @@ class Home(private val ctx: Context) {
     }
 
     fun reset() {
-        liveFrame(null)
         if (details.isInitialized()) {
             show("")
             attachment(null,null)

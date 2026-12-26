@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 /** Isolated emulator only. Exercise the real service but never open a microphone. */
 internal fun checkListeningNotification(activity: Activity) {
-    check(android.os.Build.MODEL.contains("sdk") && ListeningService.available(activity))
+    check(android.os.Build.MODEL.contains("sdk", ignoreCase = true) && ListeningService.available(activity))
     val manager = activity.getSystemService(NotificationManager::class.java)
     val events = LinkedBlockingQueue<Pair<Int,Bundle?>>()
     val owner = object : ResultReceiver(null) {
@@ -65,5 +65,66 @@ internal fun checkListeningNotification(activity: Activity) {
     } finally {
         activity.stopService(service)
         activity.runOnUiThread { activity.finish() }
+    }
+}
+
+private class ControlledSpeech : StartupSpeech {
+    override var onReady: () -> Unit = {}
+    lateinit var partial: (String) -> Unit
+    lateinit var final: (String) -> Unit
+    val reading = java.util.concurrent.CountDownLatch(1)
+    var stopped = false
+    var starts = 0
+
+    override fun listen(partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit) {
+        this.partial = partial
+        this.final = final
+        starts++
+        onReady()
+    }
+
+    override fun read(text: String, done: () -> Unit, failed: () -> Unit) {
+        reading.countDown()
+    }
+
+    override fun stop() { stopped = true }
+}
+
+/** Synthetic transcripts and stalled playback. Does not establish physical mic release. */
+internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) {
+    check(android.os.Build.MODEL.contains("sdk", ignoreCase = true) && ListeningService.available(activity))
+    val prefs = activity.getSharedPreferences("voice-setup", Activity.MODE_PRIVATE)
+    check(prefs.all.isEmpty())
+    val network = io.github.sundaram2021.tapwing.cloud.Transport()
+    val vault = io.github.sundaram2021.tapwing.auth.Vault(activity, testOnly = true)
+    val chat = io.github.sundaram2021.tapwing.cloud.ChatPlan(
+        io.github.sundaram2021.tapwing.auth.ChatLogin(vault, network), network)
+    try {
+        prefs.edit().putBoolean("enabled",true).putBoolean("cross",true).putBoolean("paused",false).apply()
+        for (command in listOf("Stop", "Pause", "Mute")) {
+            val input = ControlledSpeech()
+            val output = ControlledSpeech()
+            lateinit var session: HandsFree
+            var paused: Boolean? = null
+            runOnMainSync {
+                session = HandsFree(activity, chat, null, {}, { pause, _ ->
+                    paused = pause
+                    session.close()
+                }, input, output)
+                session.start()
+                input.final("Tell me the time")
+            }
+            try {
+                check(output.reading.await(3, TimeUnit.SECONDS))
+                runOnMainSync { input.partial(command) }
+                check(paused == (command == "Pause") && input.stopped && output.stopped)
+                SystemClock.sleep(450)
+                check(input.starts == 2)
+            } finally {
+                runOnMainSync { session.close() }
+            }
+        }
+    } finally {
+        prefs.edit().clear().commit()
     }
 }

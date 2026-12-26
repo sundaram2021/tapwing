@@ -1,0 +1,69 @@
+package io.github.sundaram2021.tapwing.core
+
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+
+/** The model may select a supported task, never supply or change its arguments. */
+@ConsistentCopyVisibility
+data class Calculation private constructor(val expression: String, val answer: String) {
+    companion object {
+        private val words = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" ")
+        private val operators = mapOf("times" to "*", "multiplied by" to "*", "x" to "*", "×" to "*",
+            "plus" to "+", "minus" to "-", "−" to "-", "divided by" to "/", "÷" to "/")
+        private val pattern = Regex("""(?:(?:please |can you |could you )?(?:calculate |what is |what's |work out |compute |show me |tell me |how much is )?)?([a-z]+|0|[1-9][0-9]{0,2}) *(times|multiplied by|divided by|plus|minus|[x×÷*/+−-]) *(0|[1-9][0-9]{0,2}|[a-z]+)(?: (?:in calculator|in the calculator|please))?[.?!]?""")
+        private val product = Regex("""(?:can you |could you |please )?(?:find |give me |what is |what's |show me |tell me )?the product of ([a-z]+|0|[1-9][0-9]{0,2}) and ([a-z]+|0|[1-9][0-9]{0,2})[.?!]?""")
+
+        private fun number(value: String) = value.toIntOrNull() ?: words.indexOf(value).takeIf { it >= 0 }
+
+        fun parse(request: String): Calculation? {
+            if (request.length !in 3..120) return null
+            val text = request.trim().lowercase()
+            val match = pattern.matchEntire(text) ?: product.matchEntire(text) ?: return null
+            val left = number(match.groupValues[1]) ?: return null
+            val right = number(match.groupValues.last()) ?: return null
+            val op = if (match.groupValues.size == 3) "*" else operators[match.groupValues[2]] ?: match.groupValues[2]
+            val result = when (op) {
+                "+" -> left + right
+                "-" -> left - right
+                "*" -> left * right
+                "/" -> if (right != 0 && left % right == 0) left / right else return null
+                else -> return null
+            }
+            return Calculation("$left$op$right", result.toString())
+        }
+    }
+
+    fun authorized(reply: String) = reply == "CALCULATE $expression"
+}
+
+data class Display(val window: Int, val formula: String, val result: String?)
+
+interface Keypad {
+    fun display(): Display?
+    fun press(expected: Display, key: Char): Boolean
+}
+
+/** Never repeat a click, even if Android loses its acknowledgement. */
+suspend fun Calculation.enter(pad: Keypad, allowed: () -> Boolean): String = withTimeout(6000) {
+    suspend fun await(ready: (Display) -> Boolean): Display {
+        while (true) {
+            delay(40)
+            check(allowed())
+            val value = pad.display()
+            if (value != null && ready(value)) return value
+        }
+    }
+    var current = await { true }
+    val window = current.window
+    check(current.formula.isEmpty() || current.result != null) // preserve unfinished work
+    for ((index, key) in (expression + "=").withIndex()) {
+        check(allowed() && pad.press(current, key))
+        current = await {
+            check(it.window == window)
+            if (key == '=') it.result == answer && (it.formula.isEmpty() || it.formula == expression || it.formula == answer)
+            else it.formula == expression.take(index + 1) && it.result == null
+        }
+    }
+    check(allowed())
+    checkNotNull(current.result)
+}
