@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.KeyEvent
 import android.widget.EditText
 import android.widget.TextView
 import io.github.sundaram2021.tapwing.auth.ChatLogin
@@ -43,6 +44,7 @@ class DeviceChecks : Instrumentation() {
     private var consentPhase: String? = null
     private var volumeTimeout = false
     private var calculatorOnly = false
+    private var keyboardOnly = false
     private var notificationOnly = false
 
     override fun onCreate(arguments: Bundle?) {
@@ -50,6 +52,7 @@ class DeviceChecks : Instrumentation() {
         consentPhase = arguments?.getString("consentPhase")
         volumeTimeout = arguments?.getString("volumeTimeout") == "true"
         calculatorOnly = arguments?.getString("calculatorOnly") == "true"
+        keyboardOnly = arguments?.getString("keyboardOnly") == "true"
         notificationOnly = arguments?.getString("notificationOnly") == "true"
         super.onCreate(arguments)
         argumentsForPreview = arguments?.getString("preview") == "true"
@@ -330,8 +333,14 @@ class DeviceChecks : Instrumentation() {
             }
             val intent = Intent(targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            if (keyboardOnly) intent.action = Intent.ACTION_MAIN
             val activity = startActivitySync(intent)
             waitForIdleSync()
+            if (keyboardOnly) {
+                checkKeyboardSetup(activity as MainActivity, results)
+                finish(Activity.RESULT_OK, results)
+                return
+            }
             if (calculatorOnly) {
                 check(android.os.Build.MODEL.contains("sdk", ignoreCase = true))
                 val prefs = targetContext.getSharedPreferences("voice-setup", Activity.MODE_PRIVATE)
@@ -555,6 +564,46 @@ class DeviceChecks : Instrumentation() {
     }
 
     // Render only synthetic views, never the user's active window or shared content.
+    private fun checkKeyboardSetup(activity: MainActivity, results: Bundle) {
+        check(android.os.Build.MODEL.contains("sdk", ignoreCase = true))
+        val prefs = activity.getSharedPreferences("voice-setup", Activity.MODE_PRIVATE)
+        check(prefs.all.isEmpty())
+        fun key(code: Int) {
+            sendKeyDownUpSync(code)
+            waitForIdleSync()
+        }
+        fun focus(label: String) {
+            repeat(12) {
+                var found = false
+                runOnMainSync { found = (activity.currentFocus as? TextView)?.text?.toString() == label }
+                if (found) return
+                key(KeyEvent.KEYCODE_TAB)
+            }
+            error("Cannot reach $label by Tab")
+        }
+        try {
+            focus("Use offline")
+            key(KeyEvent.KEYCODE_ENTER)
+            key(KeyEvent.KEYCODE_TAB)
+            key(KeyEvent.KEYCODE_ENTER)
+            check(prefs.contains("enabled") && prefs.all.values.none { it == true }) { "Unexpected setup: ${prefs.all.keys}" }
+            results.putString("keyboard_offline_setup", "PASS")
+            val input = ControlledSpeech()
+            runOnMainSync {
+                activity.dictate(input)
+                input.failed(Voice.LANGUAGE)
+            }
+            focus("Speech setup")
+            key(KeyEvent.KEYCODE_ENTER)
+            check(!activity.hasWindowFocus() && input.starts == 1)
+            key(KeyEvent.KEYCODE_BACK)
+            check(input.starts == 1 && !prefs.getBoolean("cloud", false))
+            results.putString("missing_language_setup", "PASS")
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
     private fun checkPanel(activity: Activity) {
         val density = activity.resources.displayMetrics.density
         fun capture(home: Home, name: String, widthDp: Int) {

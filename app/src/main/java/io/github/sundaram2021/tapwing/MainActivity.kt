@@ -12,6 +12,8 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.WindowManager
+import android.view.KeyEvent
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
@@ -158,6 +160,11 @@ open class MainActivity : Activity() {
                 return true
             }
         })
+        if (this !is SelectionActivity && !prefs.contains("enabled") && !prefs.getBoolean("cloud", false) &&
+            intent.action == Intent.ACTION_MAIN) {
+            ui.offline.visibility = View.VISIBLE
+            ui.offline.setOnClickListener { configureAccess(false, false, offline = true) }
+        }
         ui.connect.setOnClickListener { endTalk(); connect() }
         ui.stop.setOnClickListener { stop() }
         ui.mute.setOnClickListener { toggleMute() }
@@ -1127,19 +1134,30 @@ open class MainActivity : Activity() {
         })
     }
 
-    internal fun configureAccess(withVoice: Boolean, background: Boolean, startVoice: Boolean = withVoice) {
+    internal fun configureAccess(withVoice: Boolean, background: Boolean, startVoice: Boolean = withVoice, offline: Boolean = false) {
         if (microphoneLease || startingLease) pauseHandsFree()
         val choices = booleanArrayOf(prefs.getBoolean("calendar",false),
             prefs.getBoolean("calculator",false),prefs.getBoolean("cloud",false),prefs.getBoolean("voiceWrites",false))
-        setupDialog = AlertDialog.Builder(this).setTitle("Optional access")
-            .setMultiChoiceItems(arrayOf(
+        val labels = arrayOf(
                 "Calendar: read local events and move exact matches by typing. Android grants access to all calendars.",
                 "Calculator: read and click system Calculator controls for arithmetic. Enable Tapwing Calculator in Accessibility.",
                 "ChatGPT: send questions and recent context to OpenAI. Connected arithmetic sends only the request.",
                 "Voice Calendar writes (requires Calendar): anyone nearby can move events immediately. Android does not verify the speaker."
-            ),choices) { _, index, checked -> choices[index] = checked }
+        )
+        val title = if (offline) "Offline setup" else "Optional access"
+        val dialog = AlertDialog.Builder(this).setTitle("$title • Tab to Continue")
+            .setMultiChoiceItems(if (offline) labels.take(2).toTypedArray() else labels, choices) { _, index, checked ->
+                choices[index] = checked
+            }
             .setNegativeButton("Cancel",null)
             .setPositiveButton("Continue") { _,_ ->
+                ui.offline.visibility = View.GONE
+                if (offline) {
+                    choices[2] = false
+                    choices[3] = false
+                    selected = null
+                    ui.account("On device", null)
+                }
                 prefs.edit().putBoolean("enabled",withVoice).putBoolean("cross",background)
                     .putBoolean("calendar",choices[0]).putBoolean("calculator",choices[1])
                     .putBoolean("cloud",choices[2]).putBoolean("voiceWrites",choices[0] && choices[3]).apply()
@@ -1157,6 +1175,12 @@ open class MainActivity : Activity() {
                         .onFailure { ui.show("Open Android Accessibility settings and enable Tapwing Calculator.") }
                 } else resumeVoice(startVoice && !session.state.muted)
             }.show()
+        setupDialog = dialog
+        val next = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        dialog.listView.setOnKeyListener { _, key, event ->
+            key == KeyEvent.KEYCODE_TAB && event.hasNoModifiers() &&
+                event.action == KeyEvent.ACTION_DOWN && next.requestFocus()
+        }
     }
 
     internal fun resumeVoice(startVoice: Boolean = true) {
@@ -1188,7 +1212,7 @@ open class MainActivity : Activity() {
     private fun advanceSetup() {
         if (!setup || !foreground || permissionRequest != null || startingLease) return
         if (voiceRequested && (Build.VERSION.SDK_INT < 31 || !android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this))) {
-            return requireSetup("On-device speech unavailable. Type instead.")
+            return languageSetup(retryContinuous = true, unavailable = true)
         }
         val missing = missingAccess()
         if (missing.isNotEmpty()) {
@@ -1247,6 +1271,9 @@ open class MainActivity : Activity() {
                 }
             }, { pause, message ->
                 if (leaseGeneration == id) {
+                    if (message == Voice.LANGUAGE || message == Voice.UNAVAILABLE) {
+                        return@HandsFree languageSetup(true, message == Voice.UNAVAILABLE)
+                    }
                     val showMessage = !pause || recoveryHint == null
                     if (pause) pauseHandsFree() else stop()
                     if (showMessage) ui.show(message)
@@ -1277,18 +1304,27 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun languageSetup() {
-        val retryContinuous = automatic
+    private fun languageSetup(retryContinuous: Boolean, unavailable: Boolean) {
         pauseHandsFree()
-        ui.voiceMode(false)
-        ui.feedback(Feedback.ERROR,Voice.LANGUAGE)
-        ui.show("Install ${Voice.commandLocale.displayName} in Android’s offline speech recognition settings. Then retry setup.",
-            button = "Speech setup") {
+        ui.voiceMode(retryContinuous, retryContinuous)
+        val hint = if (unavailable) Voice.UNAVAILABLE else Voice.LANGUAGE
+        ui.feedback(Feedback.ERROR, hint)
+        ui.show(hint, button = "Speech setup") {
+            val steps = if (Build.VERSION.SDK_INT < 31) {
+                "On-device recognition needs Android 12 or later. Check System update in Settings or use a supported phone."
+            } else {
+                "In Android Settings, open Voice input and enable an on-device speech service. " +
+                    "Under Offline speech recognition, install ${Voice.commandLocale.displayName} if available. " +
+                    "Return to Tapwing and choose Retry. Tapwing won’t download anything."
+            }
             setupDialog = AlertDialog.Builder(this).setTitle("Offline speech")
-                .setMessage("Open Android settings and search for Offline speech recognition. Download ${Voice.commandLocale.displayName}, then return and retry. You can also type.")
-                .setNegativeButton("Type instead",null)
+                .setMessage(steps)
+                .setNegativeButton("Cancel",null)
                 .setNeutralButton("Settings") { _,_ ->
-                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
+                    val settings = android.provider.Settings.ACTION_SETTINGS
+                    val action = if (Build.VERSION.SDK_INT >= 31) android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS else settings
+                    runCatching { startActivity(Intent(action)) }.recoverCatching { startActivity(Intent(settings)) }
+                        .onFailure { toast("Open Android Settings on this device.") }
                 }
                 .setPositiveButton("Retry") { _,_ ->
                     if (retryContinuous) resumeVoice() else microphone()
@@ -1424,8 +1460,8 @@ open class MainActivity : Activity() {
                 if (automatic && message == Voice.SILENCE && ++silenceCount <= 12) {
                     ui.status("Hands-free","Waiting for speech",true)
                     scheduleListen(minOf(3000L,silenceCount * 400L))
-                } else if (message == Voice.LANGUAGE) {
-                    languageSetup()
+                } else if (message == Voice.LANGUAGE || message == Voice.UNAVAILABLE) {
+                    languageSetup(automatic, message == Voice.UNAVAILABLE)
                 } else if (message == Voice.PERMISSION) {
                     requireSetup(message)
                 } else {

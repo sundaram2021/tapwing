@@ -73,7 +73,7 @@ internal fun checkListeningNotification(activity: Activity) {
     }
 }
 
-private class ControlledSpeech : StartupSpeech {
+internal class ControlledSpeech : StartupSpeech {
     override var onSpeech: () -> Unit = {}
     override var onReady: () -> Unit = {}
     lateinit var failed: (String) -> Unit

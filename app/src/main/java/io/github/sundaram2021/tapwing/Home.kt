@@ -160,6 +160,7 @@ class Home(private val ctx: Context) {
     val mic = icon(R.drawable.ic_mic, "Speak", INK, SKY)
     val send = icon(R.drawable.ic_send, "Send command", WHITE, INK)
     val entry = EditText(ctx)
+    val offline = control("Use offline", R.drawable.ic_voice).apply { visibility = View.GONE }
     val handsFree = control(ctx.getString(R.string.hands_free), R.drawable.ic_voice)
     val model = text("", 14, ACCENT, true)
     private val details = lazy(LazyThreadSafetyMode.NONE) { Tools() }
@@ -255,6 +256,7 @@ class Home(private val ctx: Context) {
         composer.add(send, 48, 48)
         composer.add(voicePause, 48, 48, left = 4)
         composer.add(stop, 48, 48, left = 4)
+        bar.add(offline)
         bar.add(line)
         bar.add(composer)
         root.add(bar)

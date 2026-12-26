@@ -13,7 +13,7 @@ With JDK 17, Android SDK Platform 36 and Build Tools 35.0.0 installed, open this
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Windows users can run `gradlew.bat`. The minimum Android version is 8.0 (API 26). Tapwing uses Android's on-device speech recognizer on Android 12+ when a suitable offline language is installed. Type commands on devices without offline recognition. The local grammar is English.
+Windows users can run `gradlew.bat`. The minimum Android version is 8.0 (API 26). Tapwing uses Android's on-device speech recognizer on Android 12+ when a suitable offline language is installed. On first launch, **Use offline** skips sign-in. Leave optional access unchecked for basic commands. In setup, use the arrow keys and Space to change choices, then Tab to Continue and Enter to confirm. **Speech setup** opens instructions for Android settings if speech support is missing. Installation and retry are manual; typing remains optional. The local grammar is English.
 
 Enable hands-free in setup, tap the mic for a single request, or type in the same bottom field. Only final speech or a submitted message starts a task. The wing inside the field opens tools, including sign-in. Follow the moving pointer for guidance; it does not tap on your behalf.
 

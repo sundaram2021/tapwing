@@ -26,8 +26,8 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
             get() = Locale.getDefault().takeIf { it.language == "en" } ?: Locale.US
 
         const val SILENCE = "No speech detected. Try again or type."
-        const val LANGUAGE = "Offline speech unavailable. Type or install a language."
-        const val UNAVAILABLE = "Speech service unavailable. Type or retry."
+        const val LANGUAGE = "Offline English is missing. Open Speech setup."
+        const val UNAVAILABLE = "On-device speech unavailable. Open Speech setup."
         const val PERMISSION = "Microphone access required"
     }
     private val main = Handler(Looper.getMainLooper())

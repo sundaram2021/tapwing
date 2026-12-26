@@ -176,7 +176,7 @@ class HandsFree(
             ready = false
             handler.removeCallbacks(timeout)
             if (reason == Voice.SILENCE) failures = 0 else failures++
-            if (reason == Voice.LANGUAGE || reason == Voice.PERMISSION || failures >= 3) end(reason == Voice.PERMISSION, reason)
+            if (reason == Voice.LANGUAGE || reason == Voice.UNAVAILABLE || reason == Voice.PERMISSION || failures >= 3) end(reason == Voice.PERMISSION, reason)
             else handler.postDelayed(listen, 250L * (failures + 1))
         })
     }

@@ -30,6 +30,10 @@ adb shell pm revoke io.github.sundaram2021.tapwing android.permission.WRITE_CALE
 
 Expect volume, calendar_move and status to pass. In split screen, open Sound settings and request “volume 30%”. Compare the media slider with the reported step.
 
+## Keyboard-only setup
+
+On a clean emulator with no saved setup, run the instrumentation command with `-e keyboardOnly true`. It sends Tab and Enter to choose Use offline and confirm Continue with all access off. It then injects a missing-language recognition error and checks that Speech setup opens by keyboard without restarting recognition. Separately verify a real Android 12+ recognizer, language settings and manual Retry on the target device.
+
 ## Calculator and interruption fixtures
 
 For fast sleep/wake or microphone revoke/regrant trials, record validation return, Calculator callback entry, inner guard, button dispatch, displayed formula, readback and recorder release separately. Callback entry is not a button click. The fixture injects a lost sample followed by restored access, or a recording AppOp change, including between the simulated display check and dispatch. Confirm no dispatch and no automatic restart. Repeat with OS events and a real Calculator before release.
