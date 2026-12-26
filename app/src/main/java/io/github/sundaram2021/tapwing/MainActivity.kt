@@ -710,7 +710,7 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun runSteps(steps: List<Step>) {
+    private fun runSteps(steps: List<Step>, previous: String = "") {
         val facts = steps.takeWhile { it == Step.Time || it == Step.Date }
         val answer = facts.joinToString(" · ") {
             val now = java.util.Date()
@@ -728,7 +728,7 @@ open class MainActivity : Activity() {
         val tail = steps.drop(1)
         when (val step = steps.first()) {
             is Step.Lookup -> lookupEvent(step.title)
-            is Step.Handoff -> if (canExecute()) launch(step.command,tail)
+            is Step.Handoff -> if (canExecute()) launch(step.command,tail,previous)
             is Step.Change -> prepareChange(step.change,tail)
             is Step.Design -> openPoster(step.subject,step.edits)
             is Step.Rewrite -> {
@@ -760,7 +760,7 @@ open class MainActivity : Activity() {
         if (!canExecute()) return
         val id = revision.next()
         ui.root.post {
-            if (revision.consume(id) && canExecute()) runSteps(remaining)
+            if (revision.consume(id) && canExecute()) runSteps(remaining,result)
         }
     }
 
@@ -951,7 +951,7 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun launch(command: Command, remaining: List<Step>) {
+    private fun launch(command: Command, remaining: List<Step>, previous: String) {
         // Only resolving a launcher label scans installed apps. Other intents need no worker.
         if (!foreground) {
             feedback(Feedback.QUESTION,"Return to Tapwing and repeat the app command.")
@@ -960,16 +960,16 @@ open class MainActivity : Activity() {
         ui.feedback(Feedback.ACTING,command.label())
         if (command !is Command.Open) {
             invalidate()
-            dispatch(actions.intent(command),remaining)
+            dispatch(actions.intent(command),remaining,previous)
             return
         }
         work("Opening…","On this phone") { ticket ->
             val intent = withContext(Dispatchers.Default) { actions.intent(command) }
-            if (revision.valid(ticket)) dispatch(intent,remaining)
+            if (revision.valid(ticket)) dispatch(intent,remaining,previous)
         }
     }
 
-    private fun dispatch(intent: Intent?, remaining: List<Step>) {
+    private fun dispatch(intent: Intent?, remaining: List<Step>, previous: String) {
         if (intent == null) {
             ui.show("No unique match. Use the exact app name shown on your home screen.")
             return
@@ -981,7 +981,8 @@ open class MainActivity : Activity() {
             startActivity(intent)
             scheduleListen()
             ui.entry.text.clear()
-            val result = "Opened in Android. Check the destination app to confirm any changes."
+            val result = previous.takeIf { it.isNotEmpty() }?.plus("\n").orEmpty() +
+                "Opened in Android. Check the destination app to confirm any changes."
             ui.status()
             ui.show(result)
             if (remaining.isNotEmpty()) {
