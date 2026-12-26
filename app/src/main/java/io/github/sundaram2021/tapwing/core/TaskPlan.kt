@@ -45,7 +45,7 @@ object TaskPlan {
         val parts = mutableListOf<String>()
         var start = 0
         for (match in separator.findAll(text)) {
-            val clause = clean(text.substring(start, match.range.first))
+            val clause = clean(text.substring(start, match.range.first)).trimEnd('.', '!', '?')
             if (clause.startsWith("move ", true) && !clause.endsWith(" to tomorrow", true)) continue
             if (clause.startsWith("when is ", true) && !lookup.matches(clause)) continue
             parts.add(clause)

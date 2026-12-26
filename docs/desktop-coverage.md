@@ -32,3 +32,20 @@ The last column identifies the scope of available tests or a missing capability.
 | B04 00:53–01:01 | Ask for missing saturation value | Volume question, validation, separate approval and readback; no saturation control. |
 | B05 01:01–14 | Undo exposure and adjust audio | Single poster style undo, not system Back, track mixing or external undo. |
 | B06 01:16–30 | Name, export and reopen clip | JPEG generation and sharing only. No video identity or export/reopen proof. |
+
+## Android integration evidence
+
+Android 15 x86_64 emulator, 2 vCPUs, software graphics, 720 × 1480 at 320 dpi, 192 MiB app heap. Airplane mode, disposable fixtures. Both DeviceChecks runs in [testing](testing.md) passed at aca9c7e. The local debug certificate is **not** the signer of the previous distributed APK; only use a matching original-signer build for an upgrade. Never uninstall or clear data to work around a signature mismatch.
+
+| Cases | Measured or asserted on Android, not a desktop pass |
+|---|---|
+| L01, A01, B03 | Typed and simulated final transcript reached identical timer reviews. No partial execution. Late result after Stop ignored. Correcting a timer dropped the later Calendar step at f39eb8e; the regression failed there and passed for injected speech and typing at aca9c7e. Pixel comparison checked the guide stayed within the review button without covering its text. |
+| L02, L03, B02 | Disposable local calendar fixture: lookup, stale reference refusal, duplicate rejection, movement and provider readback passed. No live external calendar UI test. |
+| L04, A02 | Synthetic constrained frame 19,837 bytes; local pointer, short still marker invalidation and no automatic click passed. No protected-window capture test. |
+| L06, L09, L10, L11, B05, B06 | Shared note visible after Home recreation and editor return, absent after Clear and recreation. Poster edits, JPEG and chooser interception passed. Not inbox memory, delivery, external undo or video export. |
+| B04 | Invalid volume answers re-prompted. Separate opt-in volume fixture changed and restored volume. |
+| L05, L07, L08, L12, A03, B01 | No end-to-end equivalent verified. L13 is a title card. |
+
+**Recovery and security:** ChatGPT-only entry, offline retry, local browser callback checks and isolated Keystore record passed. Live OpenAI login, real microphone/TTS, service interruptions, physical-device battery and independent privacy review are not established by these runs.
+
+**Speed and efficiency:** On aca9c7e, 1,000 warmed two-step planner calls took 118 µs median / 4,080 µs p95, excluding speech, network, display and actions. Earlier paired debug samples (0009cc5 locally rebuilt → f39eb8e, not final release numbers): five force-stopped launches after warmup, median Android TotalTime 2,602 → 2,413 ms, one post-launch PSS 47,069 → 44,302 KiB, process CPU 10 → 25 ticks over about 10 s at 100 Hz. Startup jank was high (7/8 → 4/5 frames) under emulation. These small noisy samples cannot establish a performance improvement or battery impact.
