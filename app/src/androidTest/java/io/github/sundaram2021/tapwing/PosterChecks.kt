@@ -34,6 +34,7 @@ fun checkPosterFiles(context: Context, results: Bundle, preview: Boolean) {
     results.putString("poster_share","PASS")
     val zone = ZoneId.systemDefault()
     val event = checkNotNull(PosterFiles.event(poster,zone))
+    check(event.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     check(event.action == Intent.ACTION_INSERT && event.data == CalendarContract.Events.CONTENT_URI)
     check(event.getStringExtra(CalendarContract.Events.TITLE) == poster.title)
     check(event.getStringExtra(CalendarContract.Events.EVENT_LOCATION) == poster.location)

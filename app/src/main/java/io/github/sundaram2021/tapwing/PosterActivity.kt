@@ -210,8 +210,17 @@ class PosterActivity : Activity() {
         val event = PosterFiles.event(draft,zone) ?: return cue(ui.details,"Use YYYY-MM-DD HH:mm · check local clock changes")
         AlertDialog.Builder(this).setTitle("Review Calendar draft")
             .setMessage("${draft.title}\n${draft.details} · $zone · 1 hour\n${draft.location}\n\nCheck the year and save in Calendar. Your reply stays here.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Open Calendar") { _, _ ->
-                if (zone == ZoneId.systemDefault()) launch(event,CALENDAR) else status("Time zone changed. Review again.")
+            .setNegativeButton("Cancel") { _, _ -> status("Calendar not opened. Your draft is still here.") }
+            .setPositiveButton("Open Calendar") { _, _ ->
+                if (!active) return@setPositiveButton
+                if (zone != ZoneId.systemDefault()) return@setPositiveButton status("Time zone changed. Review again.")
+                pointer.clear()
+                try {
+                    startActivity(event)
+                    status("Calendar save unverified. Check Calendar before retrying.")
+                } catch (_: RuntimeException) {
+                    status("Couldn’t open Calendar. Your draft is still here.")
+                }
             }.show()
     }
 
@@ -273,7 +282,6 @@ class PosterActivity : Activity() {
     @Deprecated("Platform activity result")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code,result,data)
-        if (code == CALENDAR) return status("Check Calendar for changes. Review your reply here.")
         if (code == SHARE) return status("Check the destination app. Delivery isn’t verified.")
         val save = pendingSave
         pendingSave = null
@@ -356,7 +364,6 @@ class PosterActivity : Activity() {
         private const val MIC = 1
         private const val PHOTO = 2
         private const val SAVE = 3
-        private const val CALENDAR = 4
         private const val SHARE = 5
     }
 }

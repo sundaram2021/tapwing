@@ -41,6 +41,7 @@ class DeviceChecks : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         argumentsForPreview = arguments?.getString("preview") == "true"
+        calendarFixture = arguments?.getString("calendarFixture")
         sandboxChanges = arguments?.getString("deviceChanges") == "true"
         start()
     }
@@ -183,8 +184,26 @@ class DeviceChecks : Instrumentation() {
         }
         clickDialog("Cancel")
         verify {
+            check(hasLabel("Calendar not opened"))
             check(field("Draft a reply").text.contains("Hill Walk"))
             field("Draft a reply").setText("My own caption")
+            field("Poster title").setText("Edited walk")
+        }
+        // Opt-in only on an isolated emulator with no Calendar or a disposable test handler.
+        calendarFixture?.let { fixture ->
+            verify {
+                resumedEditors.clear()
+                command("Add this to my calendar")
+            }
+            clickDialog("Open Calendar")
+            if (fixture != "missing") editor = awaitEditor()
+            verify {
+                check(hasLabel(if (fixture == "missing") "Couldn’t open Calendar" else "Calendar save unverified"))
+                check(field("Poster title").text.toString() == "Edited walk")
+                check(field("Draft a reply").text.toString() == "My own caption")
+            }
+        }
+        verify {
             resumedEditors.clear()
             editor.recreate()
         }
@@ -192,7 +211,7 @@ class DeviceChecks : Instrumentation() {
         waitForIdleSync()
         verify {
             check(field("Draft a reply").text.toString() == "My own caption")
-            check(field("Poster title").text.toString() == "Hill Walk")
+            check(field("Poster title").text.toString() == "Edited walk")
             command("Make the title smaller")
             check(hasLabel("Title size · 96"))
             control("Take over and choose where to share").performClick()
@@ -463,6 +482,7 @@ class DeviceChecks : Instrumentation() {
         failure?.let { throw it }
     }
 
+    private var calendarFixture: String? = null
     private var argumentsForPreview = false
     private var sandboxChanges = false
 }

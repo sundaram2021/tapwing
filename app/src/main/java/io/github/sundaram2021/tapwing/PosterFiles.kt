@@ -94,6 +94,8 @@ object PosterFiles {
     fun event(poster: Poster, zone: ZoneId): Intent? {
         val start = poster.start(zone) ?: return null
         return Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+            // Keep a crashing editor out of the poster's back stack.
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(CalendarContract.Events.TITLE,poster.title)
             .putExtra(CalendarContract.Events.EVENT_LOCATION,poster.location)
             .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME,start)
