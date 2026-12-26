@@ -69,9 +69,11 @@ internal fun checkListeningNotification(activity: Activity) {
 }
 
 private class ControlledSpeech : StartupSpeech {
+    override var onSpeech: () -> Unit = {}
     override var onReady: () -> Unit = {}
     lateinit var partial: (String) -> Unit
     lateinit var final: (String) -> Unit
+    lateinit var finishReading: () -> Unit
     val reading = java.util.concurrent.CountDownLatch(1)
     var stopped = false
     var starts = 0
@@ -84,6 +86,7 @@ private class ControlledSpeech : StartupSpeech {
     }
 
     override fun read(text: String, done: () -> Unit, failed: () -> Unit) {
+        finishReading = done
         reading.countDown()
     }
 
@@ -100,7 +103,7 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
     val chat = io.github.sundaram2021.tapwing.cloud.ChatPlan(
         io.github.sundaram2021.tapwing.auth.ChatLogin(vault, network), network)
     try {
-        prefs.edit().putBoolean("enabled",true).putBoolean("cross",true).putBoolean("paused",false).apply()
+        prefs.edit().putBoolean("enabled",true).putBoolean("cross",true).putBoolean("calculator",true).putBoolean("paused",false).apply()
         for (command in listOf("Stop", "Pause", "Mute")) {
             val input = ControlledSpeech()
             val output = ControlledSpeech()
@@ -116,7 +119,17 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
             }
             try {
                 check(output.reading.await(3, TimeUnit.SECONDS))
-                runOnMainSync { input.partial(command) }
+                runOnMainSync {
+                    check(session.canPress)
+                    input.onSpeech()
+                    check(!session.canPress)
+                    output.finishReading()
+                }
+                SystemClock.sleep(450)
+                runOnMainSync {
+                    check(!session.canPress && !input.stopped && input.starts == 2)
+                    if (command == "Stop") input.final(command) else input.partial(command)
+                }
                 check(paused == (command == "Pause") && input.stopped && output.stopped)
                 SystemClock.sleep(450)
                 check(input.starts == 2)

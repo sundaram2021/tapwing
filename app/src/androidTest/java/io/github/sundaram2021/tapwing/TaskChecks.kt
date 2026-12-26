@@ -70,6 +70,7 @@ fun Instrumentation.checkTasks(results: Bundle, volumeTimeout: Boolean = false) 
     try {
         val stopped = java.util.concurrent.CountDownLatch(1)
         val stalled = object : Transcript(), StartupSpeech {
+            override var onSpeech: () -> Unit = {}
             override var onReady: () -> Unit = {}
             override fun stop() = stopped.countDown()
         }

@@ -24,6 +24,9 @@ class HandsFree(
     private var busy = false
     private var failures = 0
     private var ready = false
+    private var pendingSpeech = false
+    internal val canPress get() = ready && !pendingSpeech && allowed() && prefs.getBoolean("calculator", false)
+    private val readTimeout = Runnable { end(false, "Readback timed out") }
     private val timeout = Runnable { end(false, "Speech timed out. Try again.") }
     private val listen = Runnable { arm() }
 
@@ -32,6 +35,10 @@ class HandsFree(
         !prefs.getBoolean("paused", true) && (model == null || prefs.getBoolean("cloud", false))
 
     fun start() {
+        input.onSpeech = {
+            pendingSpeech = true
+            ready = false
+        }
         input.onReady = {
             ready = true
             handler.removeCallbacks(timeout)
@@ -45,7 +52,8 @@ class HandsFree(
         if (!allowed()) return end(false, "Access ended")
         ready = false
         handler.postDelayed(timeout, 6000)
-        input.listen({ control(it) }, { phrase ->
+        input.listen({ input.onSpeech(); control(it) }, { phrase ->
+            pendingSpeech = false
             ready = false
             handler.removeCallbacks(timeout)
             failures = 0
@@ -62,6 +70,7 @@ class HandsFree(
             }
             handler.postDelayed(listen, 100)
         }, { reason ->
+            pendingSpeech = false
             ready = false
             handler.removeCallbacks(timeout)
             if (reason == Voice.SILENCE) failures = 0 else failures++
@@ -92,7 +101,7 @@ class HandsFree(
                         if (!calculation.authorized(reply)) return speak("The calculation did not match. Nothing entered.")
                     }
                     status("Checking Calculator")
-                    val actual = access.run(calculation) { ready && allowed() && prefs.getBoolean("calculator",false) }
+                    val actual = access.run(calculation) { canPress }
                     "Calculator shows $actual."
                 }
                 step == Step.Time ->
@@ -117,15 +126,16 @@ class HandsFree(
     private fun speak(message: String) {
         if (!allowed()) return end(false, "Access ended")
         status(message)
-        handler.postDelayed({ end(false, "Readback timed out") }, 15000)
+        handler.postDelayed(readTimeout, 15000)
         output.read(message, {
-            // Discard any transcript spanning playback, including delayed echoes.
-            input.stop()
-            handler.removeCallbacksAndMessages(null)
-            handler.postDelayed({
+            handler.removeCallbacks(readTimeout)
+            // Keep the recognizer alive until any overlapping Stop has a final result.
+            scope.launch {
+                delay(350)
+                while (pendingSpeech) delay(25)
                 busy = false
-                arm()
-            }, 350)
+                if (ready) status("Listening")
+            }
         }, { end(false, "$message Offline readback unavailable.") })
     }
 

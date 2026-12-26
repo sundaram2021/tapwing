@@ -16,6 +16,7 @@ import java.util.Locale
 
 interface StartupSpeech : Speech {
     var onReady: () -> Unit
+    var onSpeech: () -> Unit
 }
 
 /** Each turn requires the platform's on-device speech recognizer. */
@@ -29,6 +30,7 @@ class Voice(private val context: Context) : StartupSpeech {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var generation = 0L
+    override var onSpeech: () -> Unit = {}
     override var onReady: () -> Unit = {}
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -71,8 +73,8 @@ class Voice(private val context: Context) : StartupSpeech {
                 override fun onReadyForSpeech(params: Bundle?) {
                     if (generation == ticket) onReady()
                 }
-                override fun onBeginningOfSpeech() {}
-                override fun onEndOfSpeech() {}
+                override fun onBeginningOfSpeech() { if (generation == ticket) onSpeech() }
+                override fun onEndOfSpeech() { if (generation == ticket) onSpeech() }
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
