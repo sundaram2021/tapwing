@@ -58,6 +58,7 @@ open class MainActivity : Activity() {
     }
 
     private val session = SessionController { ui.renderSession(it) }
+    private var inPictureInPicture = false
     private val compact = lazy { CompactWindow(this, ::stop) }
     private val memory = ConversationMemory()
     private var speechProbe: Job? = null
@@ -146,10 +147,11 @@ open class MainActivity : Activity() {
         try {
             ui = Home(this)
             setContentView(ui.windowContent)
+            inPictureInPicture = isInPictureInPictureMode
             session.update(muted = state?.getBoolean("muted") == true,
                 stopped = state?.getBoolean("stopped") == true,
-                minimized = isInPictureInPictureMode)
-            if (isInPictureInPictureMode) {
+                minimized = inPictureInPicture)
+            if (inPictureInPicture) {
                 compact.value.observe(true)
                 ui.setPictureInPicture(true)
             }
@@ -647,13 +649,14 @@ open class MainActivity : Activity() {
 
     override fun onPictureInPictureModeChanged(active: Boolean, config: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(active, config)
+        inPictureInPicture = active
         compact.value.observe(active)
         session.update(minimized = active)
         ui.setPictureInPicture(active)
     }
 
     override fun onStop() {
-        if (isInPictureInPictureMode && !isChangingConfigurations) stop()
+        if (inPictureInPicture && !isChangingConfigurations) stop()
         super.onStop()
     }
 
