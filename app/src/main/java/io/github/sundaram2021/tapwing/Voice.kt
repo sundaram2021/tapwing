@@ -2,6 +2,7 @@ package io.github.sundaram2021.tapwing
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -29,6 +30,7 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
         val commandLocale: Locale
             get() = Locale.getDefault().takeIf { it.language == "en" } ?: Locale.US
 
+        const val MUTED = "Media muted. Unmute for readback."
         const val SILENCE = "No speech detected. Try again or type."
         const val LANGUAGE = "Offline English is missing. Open Speech setup."
         const val UNAVAILABLE = "On-device speech unavailable. Open Speech setup."
@@ -41,6 +43,13 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
     override var onReady: () -> Unit = {}
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    override var readbackMuted = false
+        private set
+
+    private fun mediaMuted(): Boolean {
+        val audio = context.getSystemService(AudioManager::class.java)
+        return audio.isStreamMute(AudioManager.STREAM_MUSIC) || audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
+    }
 
     private fun recognitionIntent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -124,12 +133,25 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
     fun readIn(locale: Locale, text: String, done: () -> Unit, failed: () -> Unit) {
         stop()
         val ticket = generation
+        readbackMuted = false
         fun complete(success: Boolean) {
             if (generation != ticket) return
             ++generation
             tts?.setOnUtteranceProgressListener(null)
-            if (success) done() else failed()
+            if (success && !readbackMuted) done() else failed()
         }
+        fun checkMute(): Boolean {
+            if (generation != ticket) return true
+            try {
+                readbackMuted = mediaMuted()
+            } catch (_: RuntimeException) {
+                complete(false)
+                return true
+            }
+            if (readbackMuted) complete(false)
+            return readbackMuted
+        }
+        if (checkMute()) return
         fun speakIfReady() {
             if (generation != ticket) return
             val engine = tts ?: return complete(false)
@@ -143,11 +165,12 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
                     complete(false)
                     return
                 }
+                if (checkMute()) return
                 val id = "tapwing-$ticket"
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) {
-                        if (utteranceId == id) main.post { complete(true) }
+                        if (utteranceId == id) main.post { if (!checkMute()) complete(true) }
                     }
                     @Deprecated("Android TTS callback")
                     override fun onError(utteranceId: String?) {

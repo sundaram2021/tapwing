@@ -266,14 +266,15 @@ class HandsFree(
         recover(issue)
         if (!scope.isActive) return
         status(issue.hint)
-        fun playbackEnded() {
-            if (!scope.isActive) return
-            // Keep only the current turn for a pending Stop. Never rearm on recovery.
-            if (pendingSpeech) handler.postDelayed(recoveryDeadline, 1000)
-            else finishRecovery()
-        }
         handler.postDelayed(recoveryDeadline, 15000)
         output.read(issue.hint, ::playbackEnded, ::playbackEnded)
+    }
+
+    private fun playbackEnded() {
+        if (!scope.isActive) return
+        // Keep only the current turn for a pending Stop. Never rearm on recovery.
+        if (pendingSpeech) handler.postDelayed(recoveryDeadline, 1000)
+        else finishRecovery()
     }
 
     private suspend fun speak(message: String, prompt: Boolean = false) {
@@ -299,7 +300,15 @@ class HandsFree(
                 busy = false
                 if (ready) status("Listening")
             }
-        }, { end(false, "$message Offline readback unavailable.") })
+        }, {
+            if (!scope.isActive) return@read
+            if (output.readbackMuted) {
+                handler.removeCallbacks(readTimeout)
+                handler.removeCallbacks(listen)
+                recoveryMessage = "$message ${Voice.MUTED}"
+                playbackEnded()
+            } else end(false, "$message Offline readback unavailable.")
+        })
     }
 
     fun close() {

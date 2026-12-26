@@ -221,7 +221,13 @@ open class MainActivity : Activity() {
         })
         ui.onClear = { clear() }
         ui.onShare = ::shareReply
-        ui.onRead = { endTalk(); voice.read(ui.response.text.toString(), {}) { toast("No offline voice is available.") } }
+        ui.onRead = {
+            endTalk()
+            voice.read(ui.response.text.toString(), {}) {
+                if (voice.readbackMuted) ui.feedback(Feedback.GUIDE, Voice.MUTED)
+                else toast("No offline voice is available.")
+            }
+        }
         ui.example = { ui.entry.setText(it); ui.entry.requestFocus() }
 
         val retained = lastNonConfigurationInstance as? Note
@@ -744,7 +750,13 @@ open class MainActivity : Activity() {
                 speaking = false
                 scheduleListen()
             }
-            voice.readIn(Voice.commandLocale, speech ?: message, ::done, ::done)
+            voice.readIn(Voice.commandLocale, speech ?: message, ::done) {
+                if (voice.readbackMuted) {
+                    speaking = false
+                    if (automatic) pauseHandsFree()
+                    ui.feedback(Feedback.GUIDE, "$message ${Voice.MUTED}")
+                } else done()
+            }
         }
     }
 
@@ -1292,7 +1304,10 @@ open class MainActivity : Activity() {
                     }
                     val showMessage = !pause || recoveryHint == null
                     if (pause) pauseHandsFree() else stop()
-                    if (showMessage) ui.show(message)
+                    if (showMessage) {
+                        ui.show(message)
+                        if (pause) ui.feedback(Feedback.GUIDE, message)
+                    }
                 }
             }, input = handsFreeInput(), validate = { item, request ->
                 usageHold?.let { throw it }

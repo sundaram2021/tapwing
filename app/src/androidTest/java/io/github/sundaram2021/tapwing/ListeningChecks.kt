@@ -104,6 +104,7 @@ internal class ControlledSpeech : StartupSpeech {
     lateinit var failed: (String) -> Unit
     lateinit var partial: (String) -> Unit
     lateinit var final: (String) -> Unit
+    override var readbackMuted = false
     lateinit var finishReading: () -> Unit
     val reading = java.util.concurrent.CountDownLatch(1)
     val spoken = LinkedBlockingQueue<String>()
@@ -119,7 +120,7 @@ internal class ControlledSpeech : StartupSpeech {
     }
 
     override fun read(text: String, done: () -> Unit, failed: () -> Unit) {
-        finishReading = done
+        finishReading = { if (readbackMuted) failed() else done() }
         spoken.add(text)
         reading.countDown()
     }
@@ -181,6 +182,38 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 check(output.spoken.poll(3, TimeUnit.SECONDS)?.contains("Enable Tapwing Calculator") == true)
                 check(!asked)
             } finally { runOnMainSync { missing.close() } }
+        }
+        prefs.edit().putBoolean("cloud", false).apply()
+        for (stop in listOf(false, true)) {
+            val input = ControlledSpeech()
+            val output = ControlledSpeech()
+            val endings = LinkedBlockingQueue<Pair<Boolean, String>>()
+            var calculations = 0
+            lateinit var session: HandsFree
+            runOnMainSync {
+                session = HandsFree(activity, chat, null, {}, { pause, hint ->
+                    session.close()
+                    endings.add(pause to hint)
+                }, input, output, calculator = { task, _ -> calculations++; task.answer })
+                session.start()
+                input.final("18 times 7")
+            }
+            try {
+                check(output.spoken.poll(3, TimeUnit.SECONDS) == "Calculator shows 126.")
+                runOnMainSync {
+                    if (stop) input.onSpeech()
+                    output.readbackMuted = true
+                    output.finishReading()
+                    if (stop) input.final("Stop")
+                }
+                val expected = if (stop) false to "Stopped" else true to "Calculator shows 126. ${Voice.MUTED}"
+                check(endings.poll(2, TimeUnit.SECONDS) == expected)
+                SystemClock.sleep(450)
+                runOnMainSync {
+                    check(input.stopped && output.stopped && input.starts == 2)
+                    check(calculations == 1 && output.spoken.isEmpty() && endings.isEmpty())
+                }
+            } finally { runOnMainSync { session.close() } }
         }
         val failures = mapOf("expired" to Recovery.INVALID_GRANT, "rejected" to Recovery.CHANGE_MODEL,
             "usage" to Recovery.USAGE_LIMIT, "temporary" to Recovery.RETRY_LATER)
