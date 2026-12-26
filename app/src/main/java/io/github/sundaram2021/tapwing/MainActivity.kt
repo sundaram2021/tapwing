@@ -1173,10 +1173,10 @@ open class MainActivity : Activity() {
         pauseHandsFree()
         ui.voiceMode(false)
         ui.feedback(Feedback.ERROR,Voice.LANGUAGE)
-        ui.show("Install ${java.util.Locale.getDefault().displayName} in Android’s offline speech recognition settings. Then retry setup.",
+        ui.show("Install ${Voice.commandLocale.displayName} in Android’s offline speech recognition settings. Then retry setup.",
             button = "Speech setup") {
             setupDialog = AlertDialog.Builder(this).setTitle("Offline speech")
-                .setMessage("Open Android settings and search for Offline speech recognition. Download ${java.util.Locale.getDefault().displayName}, then return and retry. You can also type.")
+                .setMessage("Open Android settings and search for Offline speech recognition. Download ${Voice.commandLocale.displayName}, then return and retry. You can also type.")
                 .setNegativeButton("Type instead",null)
                 .setNeutralButton("Settings") { _,_ ->
                     runCatching { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }

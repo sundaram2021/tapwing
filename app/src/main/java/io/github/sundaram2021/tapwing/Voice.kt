@@ -22,6 +22,9 @@ interface StartupSpeech : Speech {
 /** Each turn requires the platform's on-device speech recognizer. */
 class Voice(private val context: Context) : StartupSpeech {
     companion object {
+        val commandLocale: Locale
+            get() = Locale.getDefault().takeIf { it.language == "en" } ?: Locale.US
+
         const val SILENCE = "No speech detected. Try again or type."
         const val LANGUAGE = "Offline speech unavailable. Type or install a language."
         const val UNAVAILABLE = "Speech service unavailable. Type or retry."
@@ -81,6 +84,7 @@ class Voice(private val context: Context) : StartupSpeech {
             })
             mic.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, commandLocale.toLanguageTag())
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
@@ -101,7 +105,7 @@ class Voice(private val context: Context) : StartupSpeech {
             val engine = tts ?: return complete(false)
             try {
                 val local = engine.voices?.firstOrNull {
-                    it.locale.language == Locale.getDefault().language &&
+                    it.locale.language == commandLocale.language &&
                         !it.isNetworkConnectionRequired &&
                         TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
                 }
