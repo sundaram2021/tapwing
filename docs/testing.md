@@ -11,9 +11,18 @@ adb shell am instrument -w io.github.sundaram2021.tapwing.test/io.github.sundara
 
 Expect `status=PASS`. The harness checks the **Continue with ChatGPT** and **Hands-free** controls, deferred result panel, timer shortcut and alarm preview. Editing, **Stop** and **Clear** must dismiss the pending **Review** heading.
 
-- `panel=PASS` checks synthetic layout states, including a model label and compact sharing controls. It does not sign in or start screen capture.
+- `fresh_approval=PASS` checks that changing the five-minute timer to ten minutes requires a new preview before handoff.
+- `panel=PASS` checks synthetic layout states, including a model label and compact sharing controls. It does not sign in, start screen capture or enter system picture-in-picture.
 - `selection=PASS` requires API 29+. A debug-only editor sends command-like text through **Edit on device → Clean up spaces** and receives the replacement only after confirmation. Older versions skip this check.
 - `keystore=PASS` checks persistence and removal with a separate test key and record. The harness also compresses a synthetic high-entropy image under the small-frame budget and times 1,000 warmed command parses. Parser timing excludes speech, drawing, startup, network and launching destination apps.
+
+## Check Minimize on Android 14
+
+1. Allow picture-in-picture (PiP) for Tapwing in Android Settings. Open the main Settings page, then launch Tapwing with `adb shell am start -n io.github.sundaram2021.tapwing/.MainActivity` so Settings is behind it.
+2. Preview a timer without approving it. Tap **Minimize**. Check that Android pins a status window rather than showing the command editor.
+3. Tap a visible Settings row outside the pinned window. Verify that Settings navigates to a different page and Tapwing stays pinned. This is the interaction confirmed on Android 14.
+4. Tap the pinned window, choose **Stop**, then expand Tapwing. Check that the old timer cannot be approved and no timer was launched.
+5. Disable PiP for Tapwing and repeat from its main window. Check that **Minimize** collapses the panel in place and tapping its title restores it. Re-enable PiP after the test.
 
 ## Repeat a startup measurement
 

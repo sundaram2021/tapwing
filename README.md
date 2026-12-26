@@ -32,6 +32,12 @@ Tap **Try “timer 5 minutes” on device** to preview a timer. For any app hand
 - **Stop** cancels the current request, pending approval and screen capture. It does not erase the task or sign you out.
 - **Clear** removes the current input, result, attachment and chat context. **Quit Tapwing** clears the task and closes the window.
 
+## Use another app while Tapwing is open
+
+Tap **Minimize** in the main window. If your device supports picture-in-picture (PiP) and allows it for Tapwing, Android pins a small status window. You can use the other app outside that window. Minimize pauses voice input; it does not start screen sharing.
+
+Tap the pinned window for Android's controls. Choose **Stop** to cancel the task, or expand Tapwing to type, read a reply or review an action. If PiP is unavailable or you opened Tapwing from a text selection, Minimize only collapses the panel. Tap its title (**Restore** when idle) to reopen it.
+
 ## Hands-free mode
 
 On Android 12 or later, install an offline speech language and an offline system voice. Tap **Hands-free** and approve the session. The microphone listens for one request, pauses during the spoken answer and then listens again. Tap **End hands-free** to leave the loop.
