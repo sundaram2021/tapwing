@@ -251,8 +251,9 @@ class Home(private val ctx: Context) {
             pad(9,12)
         }
         composer.add(menu, 48, 48)
-        composer.add(entry,0,FIT,1f)
+        // A delayed selection at Stop's trailing edge must never hit Speak.
         composer.add(mic, 48, 48)
+        composer.add(entry,0,FIT,1f)
         composer.add(send, 48, 48)
         composer.add(voicePause, 48, 48, left = 4)
         composer.add(stop, 48, 48, left = 4)
@@ -401,12 +402,21 @@ class Home(private val ctx: Context) {
         updateControls()
     }
 
+    var awaitingStop = false
+        private set
+
+    fun holdStop(hold: Boolean) {
+        awaitingStop = hold
+        updateControls()
+    }
+
     private var busy = false
     private var session: SessionState? = null
 
     fun renderSession(state: SessionState) {
         if (state.stopped && details.isInitialized()) preview.marker = null
         session = state
+        if (!state.stopped && !voiceActive) awaitingStop = false
         if (state.minimized) setExpanded(false)
         val host = if (state.minimized) header else composer
         if (stop.parent !== host) {
@@ -426,7 +436,7 @@ class Home(private val ctx: Context) {
         val expanded = tray.visibility == View.VISIBLE
         result.visibility = if (hasResult && expanded) View.VISIBLE else View.GONE
         modelSlot.visibility = if (expanded) View.VISIBLE else View.GONE
-        val active = voiceActive || busy || phase == Feedback.QUESTION || phase == Feedback.GUIDE ||
+        val active = awaitingStop || voiceActive || busy || phase == Feedback.QUESTION || phase == Feedback.GUIDE ||
             (!state.stopped && hasResult)
         header.visibility = if (state.minimized || expanded) View.VISIBLE else View.GONE
         minimize.visibility = if (state.minimized) View.GONE else View.VISIBLE
@@ -485,7 +495,7 @@ class Home(private val ctx: Context) {
         val typing = !entry.text.isNullOrBlank()
         val available = session?.minimized != true
         val singleRequest = !voiceActive || voicePaused
-        mic.visibility = if (available && singleRequest && !busy && session?.muted != true && !typing) View.VISIBLE else View.GONE
+        mic.visibility = if (!awaitingStop && available && singleRequest && !busy && session?.muted != true && !typing) View.VISIBLE else View.GONE
         send.visibility = if (available && typing) View.VISIBLE else View.GONE
     }
 

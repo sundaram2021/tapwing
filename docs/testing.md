@@ -54,6 +54,7 @@ Use a fresh, disposable Android SDK emulator without accounts or other accessibi
 
 - On the official API 26 default x86_64 image, start with an empty system Calculator. Run the instrumentation command above with `-e calculatorOnly true` after `-w`. After Tapwing gains focus, enable its Calculator service within ten seconds from another terminal using `adb shell settings put secure enabled_accessibility_services io.github.sundaram2021.tapwing/.CalculatorAccess` and `adb shell settings put secure accessibility_enabled 1`. This replaces the emulator's enabled services; discard the emulator afterward. Check status, typed_calculator_ms and the independent Calculator result (126). This tests typed input, not live speech.
 - On API 35 in airplane mode with Wi-Fi off, grant RECORD_AUDIO and POST_NOTIFICATIONS. Use `-e notificationOnly true`. Expect simulated_readback_interruptions and notification_ready_stop to pass. This exercises synthetic speech callbacks and real notification actions, not physical audio.
+- With the same grants and clean setup, use `-e switchTimeout true` for the 30-second hands-free timeout. The fixture focuses Stop four seconds before timeout, checks the listener and service have stopped, then sends an accessibility click seven seconds after timeout. Stop should retain its position and dismiss the notice without a new speech check or listener. Repeat with real Switch Access scanning; the fixture uses synthetic speech and does not run a switch service.
 
 ## Check Minimize on Android 14
 

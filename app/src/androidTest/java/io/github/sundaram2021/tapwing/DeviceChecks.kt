@@ -47,9 +47,10 @@ class DeviceChecks : Instrumentation() {
     private var missingPack = false
     private var keyboardOnly = false
     private var notificationOnly = false
+    private var switchTimeout = false
 
     override fun newActivity(cl: ClassLoader, className: String, intent: Intent): Activity {
-        if ((notificationOnly || missingPack) && className == MainActivity::class.java.name) return SpeechFixtureActivity().apply { supported = missingPack }
+        if ((notificationOnly || missingPack || switchTimeout) && className == MainActivity::class.java.name) return SpeechFixtureActivity().apply { supported = missingPack }
         return super.newActivity(cl, className, intent)
     }
 
@@ -60,6 +61,7 @@ class DeviceChecks : Instrumentation() {
         calculatorOnly = arguments?.getString("calculatorOnly") == "true"
         missingPack = arguments?.getString("missingPack") == "true"
         keyboardOnly = arguments?.getString("keyboardOnly") == "true"
+        switchTimeout = arguments?.getString("switchTimeout") == "true"
         notificationOnly = arguments?.getString("notificationOnly") == "true"
         super.onCreate(arguments)
         argumentsForPreview = arguments?.getString("preview") == "true"
@@ -385,6 +387,13 @@ class DeviceChecks : Instrumentation() {
                 finish(Activity.RESULT_OK, results)
                 return
             }
+            if (switchTimeout) {
+                check(Frames.link(targetContext) == Link.OFFLINE)
+                checkDelayedStop(activity as SpeechFixtureActivity)
+                results.putString("delayed_switch_stop", "PASS")
+                finish(Activity.RESULT_OK, results)
+                return
+            }
             if (notificationOnly) {
                 check(Frames.link(targetContext) == Link.OFFLINE)
                 checkInterruptions(activity)
@@ -575,6 +584,55 @@ class DeviceChecks : Instrumentation() {
     }
 
     // Render only synthetic views, never the user's active window or shared content.
+    private fun checkDelayedStop(activity: SpeechFixtureActivity) {
+        val prefs = activity.getSharedPreferences("voice-setup", Activity.MODE_PRIVATE)
+        val root = activity.window.decorView
+        fun control(name: String) = root.items().single { it.contentDescription == name }
+        fun bounds(view: View) = android.graphics.Rect().also { check(view.getGlobalVisibleRect(it)) }
+        check(prefs.all.isEmpty())
+        prefs.edit().putBoolean("enabled", true).putBoolean("cross", true).apply()
+        try {
+            runOnMainSync {
+                activity.supported = true
+                activity.packInstalled = true
+                activity.granted = true
+                activity.resumeVoice()
+            }
+            check(activity.started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            SystemClock.sleep(26000)
+            lateinit var stop: View
+            lateinit var before: android.graphics.Rect
+            runOnMainSync {
+                stop = control("Stop")
+                before = bounds(stop)
+                check(!activity.input.stopped && stop.requestFocusFromTouch())
+            }
+            SystemClock.sleep(5000)
+            runOnMainSync {
+                check(activity.input.stopped && ListeningService.active == null)
+                check(!control("Speak").isShown)
+                check(root.items().filterIsInstance<TextView>().any {
+                    it.isShown && it.text.startsWith("Listening ended") &&
+                        it.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE
+                })
+            }
+            SystemClock.sleep(6000)
+            runOnMainSync {
+                check(stop === control("Stop") && stop.hasFocus() && bounds(stop) == before)
+                check(stop.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
+            }
+            waitForIdleSync()
+            runOnMainSync {
+                check(!android.graphics.Rect.intersects(before, bounds(control("Speak"))))
+                check(activity.listeners == 1 && activity.input.starts == 1 && activity.direct.starts == 0)
+                check(activity.probes == 0 && activity.requested == null && ListeningService.active == null)
+            }
+        } finally {
+            runOnMainSync { activity.finish() }
+            prefs.edit().clear().commit()
+        }
+    }
+
     private fun checkPermissionPause(activity: SpeechFixtureActivity) {
         runOnMainSync {
             activity.supported = true

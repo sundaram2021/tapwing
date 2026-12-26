@@ -170,6 +170,10 @@ open class MainActivity : Activity() {
         }
         ui.connect.setOnClickListener { endTalk(); connect() }
         ui.stop.setOnClickListener { stop() }
+        if (session.state.stopped && state?.getBoolean("awaitingStop") == true) {
+            ui.holdStop(true)
+            ui.feedback(Feedback.GUIDE, LISTENING_ENDED)
+        }
         ui.mute.setOnClickListener { toggleMute() }
         ui.minimize.setOnClickListener { minimize() }
         ui.restore.setOnClickListener { restore() }
@@ -555,6 +559,7 @@ open class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("muted", session.state.muted)
         outState.putBoolean("stopped", session.state.stopped)
+        outState.putBoolean("awaitingStop", ui.awaitingStop)
         super.onSaveInstanceState(outState)
     }
 
@@ -568,6 +573,7 @@ open class MainActivity : Activity() {
     }
 
     companion object {
+        private const val LISTENING_ENDED = "Listening ended. Select Stop to dismiss."
         private const val MIC = 21
         private const val SETUP = 25
     }
@@ -681,14 +687,19 @@ open class MainActivity : Activity() {
         invalidate()
     }
 
-    private fun stop() {
+    private fun stop() = finishSession(null)
+
+    private fun finishSession(timeout: String?) {
+        // Keep the same switch target through timeout without extending the mic lease.
+        ui.holdStop(timeout != null)
         setupDialog?.dismiss()
         if (automatic || setup || paused) prefs.edit().putBoolean("paused",true).apply()
         cancelSession()
         session.stop()
         ui.status()
         spoken = false
-        ui.show("Stopped")
+        ui.show(timeout ?: "Stopped")
+        if (timeout != null) ui.feedback(Feedback.GUIDE, LISTENING_ENDED)
     }
     private fun clear() {
         cancelSession()
@@ -1301,6 +1312,9 @@ open class MainActivity : Activity() {
                 if (leaseGeneration == id) {
                     if (message == Voice.LANGUAGE || message == Voice.UNAVAILABLE) {
                         return@HandsFree languageSetup(true, message == Voice.UNAVAILABLE)
+                    }
+                    if (!pause && (message == HandsFree.SPEECH_TIMEOUT || message == HandsFree.READBACK_TIMEOUT)) {
+                        return@HandsFree finishSession(message)
                     }
                     val showMessage = !pause || recoveryHint == null
                     if (pause) pauseHandsFree() else stop()

@@ -119,8 +119,13 @@ class HandsFree(
     internal val canPress get() = allowed() && prefs.getBoolean("calculator", false) && ready && !pendingSpeech
     private var recoveryMessage: String? = null
     private val recoveryDeadline = Runnable { finishRecovery() }
-    private val readTimeout = Runnable { end(false, "Readback timed out") }
-    private val timeout = Runnable { end(false, "Speech timed out. Try again.") }
+    internal companion object {
+        const val SPEECH_TIMEOUT = "Speech timed out."
+        const val READBACK_TIMEOUT = "Readback timed out."
+    }
+
+    private val readTimeout = Runnable { end(false, READBACK_TIMEOUT) }
+    private val timeout = Runnable { end(false, SPEECH_TIMEOUT) }
     private val listen = Runnable { arm() }
 
     private fun allowed() = scope.isActive && checkAccess() && ListeningService.notificationsAvailable(context) &&
