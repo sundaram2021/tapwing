@@ -839,16 +839,20 @@ open class MainActivity : Activity() {
             }
             if (!revision.valid(ticket)) return@work
             val plan = if (plain) Proposals.plan(result) else null
-            val suggested = if (plain) plan?.joinToString(" → ") { it.label() }
-                ?: Proposals.parse(result)?.label() else null
+            val suggested = when {
+                plan != null -> result.removePrefix("PLAN\n").lines().joinToString(" → ")
+                plain && Proposals.parse(result) != null -> result.trim().removePrefix("ACTION ")
+                else -> null
+            }
             if (plain && suggested == null && !result.startsWith("ACTION ") && !result.startsWith("PLAN")) {
                 memory.remember(request,result)
             }
             val guide = if (image != null) Guide.parse(result) else null
             when {
                 suggested != null -> {
-                    ui.show("Suggested: $suggested. Say or type the command to run it.")
-                    feedback(Feedback.QUESTION,"Say or type the command to run it.")
+                    val hint = "Suggested: $suggested. Say or type one command at a time."
+                    ui.show(hint)
+                    feedback(Feedback.QUESTION,hint)
                 }
                 guide != null -> {
                     ui.show("On the reviewed image: ${guide.instruction}",true)
