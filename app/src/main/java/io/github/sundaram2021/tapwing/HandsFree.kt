@@ -97,6 +97,8 @@ class HandsFree(
     @Volatile private var pendingSpeech = false
     @Volatile private var speechRevision = 0L
     internal val canPress get() = allowed() && prefs.getBoolean("calculator", false) && ready && !pendingSpeech
+    private var recoveryMessage: String? = null
+    private val recoveryDeadline = Runnable { finishRecovery() }
     private val readTimeout = Runnable { end(false, "Readback timed out") }
     private val timeout = Runnable { end(false, "Speech timed out. Try again.") }
     private val listen = Runnable { arm() }
@@ -146,7 +148,8 @@ class HandsFree(
         if (!allowed()) return end(true, "Access ended")
         ready = false
         handler.postDelayed(timeout, 6000)
-        input.listen({ input.onSpeech(); control(it) }, { phrase ->
+        input.listen({ if (scope.isActive) { input.onSpeech(); control(it) } }, { phrase ->
+            if (!scope.isActive) return@listen
             val correcting = interrupted || action != null
             // A recognizer can deliver a final transcript without onset or partials.
             supersede()
@@ -155,7 +158,7 @@ class HandsFree(
             handler.removeCallbacks(timeout)
             failures = 0
             interrupted = false
-            if (control(phrase)) return@listen
+            if (control(phrase) || finishRecovery()) return@listen
             if (!busy) {
                 busy = true
                 status("Starting voice controls")
@@ -172,6 +175,7 @@ class HandsFree(
             }
             handler.postDelayed(listen, 100)
         }, { reason ->
+            if (!scope.isActive || finishRecovery()) return@listen
             pendingSpeech = false
             ready = false
             handler.removeCallbacks(timeout)
@@ -235,20 +239,31 @@ class HandsFree(
         if (request == speechRevision) speak(message)
     }
 
+    private fun finishRecovery(): Boolean {
+        val hint = recoveryMessage ?: return false
+        if (scope.isActive) {
+            close()
+            end(true, hint)
+        }
+        return true
+    }
+
     private suspend fun recoveryPrompt(issue: ConnectionIssue) {
         currentCoroutineContext().ensureActive()
         action = null
         // Pause or Stop may cancel playback without a completion callback.
+        recoveryMessage = issue.hint
         recover(issue)
         if (!scope.isActive) return
         status(issue.hint)
-        fun finish() {
+        fun playbackEnded() {
             if (!scope.isActive) return
-            close()
-            end(true, issue.hint)
+            // Keep only the current turn for a pending Stop. Never rearm on recovery.
+            if (pendingSpeech) handler.postDelayed(recoveryDeadline, 1000)
+            else finishRecovery()
         }
-        handler.postDelayed({ finish() }, 15000)
-        output.read(issue.hint, ::finish, ::finish)
+        handler.postDelayed(recoveryDeadline, 15000)
+        output.read(issue.hint, ::playbackEnded, ::playbackEnded)
     }
 
     private suspend fun speak(message: String, prompt: Boolean = false) {

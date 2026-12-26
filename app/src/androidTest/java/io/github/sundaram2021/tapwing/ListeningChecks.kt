@@ -133,20 +133,22 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
         }
         val failures = mapOf("expired" to Recovery.INVALID_GRANT, "rejected" to Recovery.CHANGE_MODEL,
             "usage" to Recovery.USAGE_LIMIT, "temporary" to Recovery.RETRY_LATER)
-        for (pause in listOf(false, true)) for (mode in listOf("local", "missing") + failures.keys) {
-            if (pause && mode !in failures) continue
+        for (control in listOf("none", "Pause", "Stop", "unfinished", "replacement"))
+            for (mode in listOf("local", "missing") + failures.keys) {
+            if (mode == "local" && control != "none") continue
+            if (control in listOf("unfinished", "replacement") && mode != "missing") continue
             prefs.edit().putBoolean("cloud", mode != "local").apply()
             val input = ControlledSpeech()
             val output = ControlledSpeech()
             var calls = 0
             var clicks = 0
             val recovery = mutableListOf<Recovery?>()
-            var paused = false
+            val endings = LinkedBlockingQueue<Boolean>()
             lateinit var session: HandsFree
             runOnMainSync {
                 val model = if (mode !in listOf("local", "missing")) io.github.sundaram2021.tapwing.cloud.Model("test", "test") else null
                 session = HandsFree(activity, chat, model, {}, { value, _ ->
-                    paused = value
+                    endings.add(value)
                     session.close()
                 }, input, output,
                     validate = { _, _ ->
@@ -166,13 +168,24 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
             try {
                 val reply = checkNotNull(output.spoken.poll(3, TimeUnit.SECONDS))
                 runOnMainSync {
-                    if (pause) {
-                        check(recovery.single() == failures[mode])
-                        input.final("Pause")
-                        check(paused && input.stopped && output.stopped && !session.canPress)
-                    }
+                    if (control == "Pause") input.final("Pause")
+                    if (control in listOf("Stop", "unfinished", "replacement")) input.onSpeech()
                     output.finishReading()
-                    check(paused == (mode != "local"))
+                    if (control in listOf("Stop", "unfinished", "replacement")) {
+                        check(endings.isEmpty() && !input.stopped && !session.canPress)
+                    } else if (mode != "local") check(input.stopped)
+                }
+                if (control == "Stop" || control == "replacement") {
+                    SystemClock.sleep(150)
+                    runOnMainSync { input.final(if (control == "Stop") "Stop" else "18 times 8") }
+                }
+                if (mode != "local") check(endings.poll(2, TimeUnit.SECONDS) == (control != "Stop"))
+                if (control == "Stop" || control == "unfinished") SystemClock.sleep(200)
+                runOnMainSync {
+                    if (mode != "local") {
+                        check(input.stopped && output.stopped && !session.canPress && input.starts == 2)
+                        check(endings.isEmpty())
+                    }
                     check(calls == if (mode in listOf("local", "missing")) 0 else 1)
                     check(clicks == if (mode == "local") 1 else 0)
                     check(if (mode == "local") recovery.isEmpty() else recovery.single() == failures[mode])
