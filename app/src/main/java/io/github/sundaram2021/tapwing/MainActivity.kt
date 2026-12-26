@@ -1143,7 +1143,7 @@ open class MainActivity : Activity() {
         scheduleListen()
     }
 
-    private fun backgroundAllowed() = automatic && !paused && handedOff && microphoneLease &&
+    private fun backgroundAllowed() = automatic && !paused && crossApp && microphoneLease &&
         ListeningService.available(this)
 
     private fun requireSetup(reason: String) {
@@ -1187,7 +1187,7 @@ open class MainActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!automatic) return
-        if (hasFocus) scheduleListen()
+        if (hasFocus || backgroundAllowed()) scheduleListen()
         else if (!backgroundAllowed()) interruptAudio()
     }
 
