@@ -71,8 +71,13 @@ object TaskPlan {
     }
 
     fun parse(raw: String): List<Step>? {
-        if (raw.length !in 1..2000 || raw.any { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }) return null
+        if (raw.length !in 1..2000 || raw.any { it.isISOControl() }) return null
         val text = clean(raw)
+        if (raw.any { Character.getType(it) == Character.FORMAT.toInt() }) {
+            if (raw.any { it != '\u200d' && Character.getType(it) == Character.FORMAT.toInt() }) return null
+            val message = Commands.parse(text) as? Command.Message ?: return null
+            return listOf(Step.Handoff(message))
+        }
         // A conjunction in a message body or a query isn't authorization for a second action.
         if (freeText.containsMatchIn(text)) return Commands.parse(text)?.let { listOf(Step.Handoff(it)) }
         if (text.endsWith(" then",true) || text.endsWith(" and",true)) return null

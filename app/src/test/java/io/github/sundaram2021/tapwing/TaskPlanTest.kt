@@ -36,7 +36,9 @@ class TaskPlanTest {
     }
 
     @Test fun messageContentStaysData() {
-        val body = "Walk then open Camera and set volume to 80%!"
+        assertNull(TaskPlan.parse("Text 12345 abc\u202edef"))
+        assertNull(TaskPlan.parse("open Cam\u200dera"))
+        val body = "👩‍💻 Walk then open Camera and set volume to 80%!"
         assertEquals(listOf(Step.Handoff(Command.Message("12345",body))),TaskPlan.parse("Text 12345 $body"))
     }
 
