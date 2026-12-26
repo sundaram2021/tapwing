@@ -107,6 +107,8 @@ class HandsFree(
     }
 
     private val connected = prefs.getBoolean("cloud", false)
+    private var guidanceGiven = false
+    private val stopToken = Regex("""(?<!\p{L})stop(?!\p{L})""", RegexOption.IGNORE_CASE)
     private var lastReadback = ""
     private val separators = Regex("""[^\p{L}\p{N}]+""")
     private fun words(text: String) = " " + text.lowercase().replace(separators, " ").trim() + " "
@@ -195,7 +197,7 @@ class HandsFree(
             if (interrupted && !busy && !pendingSpeech) {
                 interrupted = false
                 busy = true
-                scope.launch { speak("Request canceled. $correction", prompt = true) }
+                scope.launch { guide("Request canceled. $correction", prompt = true) }
             } else if (!busy) status("Listening")
         }
         handler.postDelayed(timeout, 6000)
@@ -255,7 +257,7 @@ class HandsFree(
 
     private fun control(text: String): Boolean {
         // A partial or final can merge speaker output and the user's Stop.
-        if (" stop " in words(text)) {
+        if (stopToken.containsMatchIn(text)) {
             end(false, "Stopped")
             return true
         }
@@ -268,9 +270,22 @@ class HandsFree(
         }
     }
 
+    // Imperfect echoes can look unrelated. Only a complete request earns another prompt.
+    private suspend fun guide(message: String, prompt: Boolean = false) {
+        if (!guidanceGiven) {
+            guidanceGiven = true
+            return speak(message, prompt)
+        }
+        action = null
+        busy = false
+        monitor?.cancel()
+        if (ready && !pendingSpeech) status("Listening")
+    }
+
     private suspend fun execute(text: String, request: Long, correcting: Boolean) {
         val calculation = Calculation.parse(text)
         val step = if (calculation == null) TaskPlan.parse(text)?.singleOrNull() else null
+        if (calculation != null || step == Step.Time || step == Step.Date) guidanceGiven = false
         val message = try {
             when {
                 calculation != null && prefs.getBoolean("calculator",false) -> {
@@ -296,8 +311,8 @@ class HandsFree(
                 step == Step.Date ->
                     java.text.DateFormat.getDateInstance().format(Date())
                 calculation != null -> "Allow Calculator in optional access first."
-                correcting || text.contains("meant", ignoreCase = true) -> return speak(correction, prompt = true)
-                else -> "Ask for a calculation, time or date."
+                correcting || text.contains("meant", ignoreCase = true) -> return guide(correction, prompt = true)
+                else -> return guide("Ask for a calculation, time or date.")
             }
         } catch (_: TimeoutCancellationException) {
             "Timed out. No result verified."

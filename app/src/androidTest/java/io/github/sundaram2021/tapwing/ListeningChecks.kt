@@ -162,7 +162,7 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
             try {
                 val guidance = checkNotNull(output.spoken.poll(3, TimeUnit.SECONDS))
                 runOnMainSync { output.finishReading() }
-                for (echo in listOf(guidance, "calculation time or date", guidance)) {
+                for (echo in listOf(guidance, "ask for calculation time or date", "unrelated noise", "I meant seven")) {
                     SystemClock.sleep(550)
                     runOnMainSync { input.final(echo) }
                 }
@@ -181,14 +181,14 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 }
                 runOnMainSync {
                     input.partial("calculator shows")
-                    if (partialStop) input.partial("126, STOP!") else input.final("calculator shows 126 stop")
+                    if (partialStop) input.partial("126STOP!") else input.final("calculator shows 126 stop")
                     check(ended == "Stopped" && input.stopped && output.stopped)
                     output.finishReading()
                     input.final("18 times 8")
                 }
                 SystemClock.sleep(450)
                 runOnMainSync {
-                    check(input.starts == 7 && calls == listOf("18*7", "18*7") && output.spoken.isEmpty())
+                    check(input.starts == 8 && calls == listOf("18*7", "18*7") && output.spoken.isEmpty())
                 }
             } finally { runOnMainSync { session.close() } }
         }
