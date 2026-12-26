@@ -31,6 +31,7 @@ class SelectionActivity : MainActivity()
 open class MainActivity : Activity() {
     private lateinit var ui: Home
     private val session = SessionController { ui.renderSession(it) }
+    private val compact = lazy { CompactWindow(this, ::stop) }
     private val memory = ConversationMemory()
     private var pendingMic = false
     private var permissionRequest: Int? = null
@@ -73,7 +74,12 @@ open class MainActivity : Activity() {
             ui = Home(this)
             setContentView(ui.windowContent)
             session.update(muted = state?.getBoolean("muted") == true,
-                stopped = state?.getBoolean("stopped") == true, screenSharing = ScreenService.isSharing)
+                stopped = state?.getBoolean("stopped") == true, screenSharing = ScreenService.isSharing,
+                minimized = isInPictureInPictureMode)
+            if (isInPictureInPictureMode) {
+                compact.value.observe(true)
+                ui.setPictureInPicture(true)
+            }
         } finally { android.os.Trace.endSection() }
         ui.root.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
@@ -341,6 +347,7 @@ open class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (compact.isInitialized()) compact.value.observe(false)
         endTalk()
         if (scope.isInitialized()) tasks.cancel()
         voiceIfReady()?.close()
@@ -423,9 +430,24 @@ open class MainActivity : Activity() {
         pauseVoice()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.entry.windowToken,0)
         session.update(minimized = true)
+        if (this !is SelectionActivity && !compact.value.enter()) {
+            toast("Picture-in-picture unavailable. Tap Restore to return.")
+        }
     }
 
     private fun restore() = session.update(minimized = false)
+
+    override fun onPictureInPictureModeChanged(active: Boolean, config: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(active, config)
+        compact.value.observe(active)
+        session.update(minimized = active)
+        ui.setPictureInPicture(active)
+    }
+
+    override fun onStop() {
+        if (isInPictureInPictureMode && !isChangingConfigurations) stop()
+        super.onStop()
+    }
 
     private fun quit() {
         clear()
