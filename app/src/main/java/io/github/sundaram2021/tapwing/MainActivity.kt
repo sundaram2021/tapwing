@@ -31,6 +31,29 @@ class SelectionActivity : MainActivity()
 
 open class MainActivity : Activity() {
     private lateinit var ui: Home
+    private val pointer = lazy(LazyThreadSafetyMode.NONE) { ActionPointer(ui.windowContent) }
+    private var photoSource: Uri? = null
+
+    private fun point(target: android.view.View, hint: String, applied: Boolean = false) {
+        if (foreground && !session.state.minimized) pointer.value.point(target,hint,applied)
+    }
+
+    private fun clearPointer() {
+        if (pointer.isInitialized()) pointer.value.clear()
+    }
+
+    private fun openPoster(subject: String) {
+        if (!foreground) return
+        val editor = Intent(this, PosterActivity::class.java)
+            .putExtra("selection",sharedText)
+            .putExtra("subject",subject)
+            .putExtra("muted",session.state.muted)
+        if (!reviewingCapture) editor.putExtra("photo",photoSource)
+        cancelSession()
+        ui.status()
+        startActivity(editor)
+    }
+
     private val session = SessionController { ui.renderSession(it) }
     private val compact = lazy { CompactWindow(this, ::stop, ScreenService::togglePause, ::previewFrame) }
     private val memory = ConversationMemory()
@@ -106,6 +129,7 @@ open class MainActivity : Activity() {
         ui.options.setOnClickListener { endTalk(); options() }
         ui.model.setOnClickListener { endTalk(); pickModel() }
         ui.screen.setOnClickListener { capture() }
+        ui.poster.setOnClickListener { openPoster("") }
         ui.photo.setOnClickListener {
             endTalk()
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
@@ -199,6 +223,7 @@ open class MainActivity : Activity() {
         if (!reviewingCapture) return
         enlarged?.dismiss()
         reviewingCapture = false
+        photoSource = null
         attachment = null
         ui.attachment(null, null)
     }
@@ -356,6 +381,7 @@ open class MainActivity : Activity() {
                 invalidate()
                 ui.status()
                 presentText(options[index].apply(original))
+                point(ui.response,"Edited on device",true)
             }.setNegativeButton("Cancel",null).show()
     }
 
@@ -399,6 +425,7 @@ open class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        clearPointer()
         foreground = false
         endTalk()
         voiceIfReady()?.stop()
@@ -471,6 +498,7 @@ open class MainActivity : Activity() {
     private fun voiceBusy() = talk != null || task?.isActive == true || listening
     private fun busy() = voiceBusy() || ScreenService.isSharing
     private fun invalidate() {
+        clearPointer()
         revision.next()
         pendingMove = null
         preparingChange = false
@@ -501,6 +529,7 @@ open class MainActivity : Activity() {
     }
 
     private fun minimize() {
+        clearPointer()
         pauseVoice()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.entry.windowToken,0)
         session.update(minimized = true)
@@ -552,6 +581,7 @@ open class MainActivity : Activity() {
         cloudConsent = false
         session.begin()
         canReplace = false
+        photoSource = null
         attachment = null
         sharedText = null
         ui.reset()
@@ -617,6 +647,8 @@ open class MainActivity : Activity() {
             ui.show(it,true)
             return
         }
+        if (guideControl(request)) return
+        Poster.requestedTitle(request)?.let { return openPoster(it) }
         DeviceChange.parse(request)?.let { return prepareChange(it) }
         val local = Commands.parse(request)
         if (local != null) {
@@ -722,6 +754,7 @@ open class MainActivity : Activity() {
             awaitingReview = true
             ui.show(review.detail, button = review.button, approval = true) {
                 if (foreground && revision.consume(id)) {
+                    clearPointer()
                     awaitingReview = false
                     if (android.os.SystemClock.elapsedRealtime() >= expires ||
                         getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) {
@@ -729,16 +762,21 @@ open class MainActivity : Activity() {
                     } else {
                         ui.show("Applying on device…")
                         work("Checking result…", "On this phone") { ticket ->
+                            point(ui.response,review.button,true)
                             val result = withContext(Dispatchers.IO) {
                                 try { review.apply() }
                                 catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { "Couldn’t verify the change. Check the device before trying again." }
+                                catch (_: Exception) { ChangeResult("Couldn’t verify the change. Check the device before trying again.") }
                             }
-                            if (revision.valid(ticket)) ui.show(result)
+                            if (revision.valid(ticket)) {
+                                ui.show(result.message)
+                                if (!result.verified) clearPointer()
+                            }
                         }
                     }
                 }
             }
+            point(ui.reviewAction,"Review before applying")
         }
     }
 
@@ -751,6 +789,7 @@ open class MainActivity : Activity() {
                 launch(command)
             }
         }
+        point(ui.reviewAction,"Review before opening")
     }
 
     private fun launch(command: Command) {
@@ -772,12 +811,15 @@ open class MainActivity : Activity() {
             return
         }
         try {
+            point(ui.response,"Opening in Android",true)
             startActivity(intent)
             ui.show("Opened in Android. Check the destination app to confirm any changes.")
             ui.entry.text.clear()
         } catch (_: android.content.ActivityNotFoundException) {
+            clearPointer()
             ui.show("No installed app can handle that action.")
         } catch (_: SecurityException) {
+            clearPointer()
             ui.show("Android blocked that action.")
         }
     }
@@ -837,6 +879,19 @@ open class MainActivity : Activity() {
         ui.status()
     }
 
+    private fun guideControl(request: String): Boolean {
+        val (target,hint) = when (request.trimEnd('?', '.').lowercase()) {
+            "where do i share my screen", "how do i share my screen" -> ui.screen to "Tap Share screen, then choose what to show"
+            "where do i add a photo", "how do i add a photo" -> ui.photo to "Tap Add image to choose a photo"
+            "where do i make a poster", "how do i make a poster" -> ui.poster to "Open the poster editor here"
+            "where do i type", "how do i switch to typing" -> ui.entry to "Tap here to type"
+            else -> return false
+        }
+        ui.show(hint,true)
+        point(target,hint)
+        return true
+    }
+
     private fun localReply(raw: String): String? {
         val text = raw.trimEnd('.', '?', '!')
         return when {
@@ -853,6 +908,8 @@ open class MainActivity : Activity() {
         val local = session.command(text)
         invalidate()
         ui.entry.setText(text)
+        if (guideControl(text)) return endTalk()
+        Poster.requestedTitle(text)?.let { return openPoster(it) }
         DeviceChange.parse(text)?.let {
             endTalk()
             return prepareChange(it)
@@ -903,6 +960,7 @@ open class MainActivity : Activity() {
         clear()
         work("Preparing…","Resizing on device") {
             attachment = withContext(Dispatchers.IO) { Frames.read(this@MainActivity,uri) }
+            photoSource = uri
             review()
         }
     }
@@ -941,6 +999,7 @@ open class MainActivity : Activity() {
             ui.show("No frame available yet. Switch to a visible app, then review again.")
             return
         }
+        photoSource = null
         reviewingCapture = true
         attachment = image
         sharedText = null

@@ -16,7 +16,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
-class ChangeReview(val detail: String, val button: String, val apply: suspend () -> String)
+data class ChangeResult(val message: String, val verified: Boolean = false)
+
+class ChangeReview(val detail: String, val button: String, val apply: suspend () -> ChangeResult)
 
 class DeviceChanges(private val context: Context) {
     private val resolver get() = context.contentResolver
@@ -36,13 +38,13 @@ class DeviceChanges(private val context: Context) {
         return ChangeReview("Media volume on the current output: $before/$max → $target/$max ($percent% requested)",
             "Set media volume") {
             if (audio.getStreamVolume(stream) != before || audio.getStreamMaxVolume(stream) != max) {
-                "Volume changed. Review again."
+                ChangeResult("Volume changed. Review again.")
             } else {
                 currentCoroutineContext().ensureActive()
                 audio.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI)
                 val actual = audio.getStreamVolume(stream)
-                if (actual == target) "Verified media volume: $actual/$max."
-                else "Android reports $actual/$max. The requested volume wasn’t verified."
+                if (actual == target) ChangeResult("Verified media volume: $actual/$max.", verified = true)
+                else ChangeResult("Android reports $actual/$max. The requested volume wasn’t verified.")
             }
         }
     }
@@ -82,7 +84,7 @@ class DeviceChanges(private val context: Context) {
             "${time(event.slot.start)} – ${time(event.slot.end)}\n→ ${time(next.start)} – ${time(next.end)} ($zone)"
         return ChangeReview(detail, "Move event") {
             if (ZoneId.systemDefault() != zone || LocalDate.now(zone) != today || find(title, today, zone) != event) {
-                "Event or time changed. Review again."
+                ChangeResult("Event or time changed. Review again.")
             } else {
                 val uri = ContentUris.withAppendedId(E.CONTENT_URI, event.id)
                 val guard = ContentProviderOperation.newAssertQuery(uri)
@@ -99,8 +101,8 @@ class DeviceChanges(private val context: Context) {
                 currentCoroutineContext().ensureActive()
                 resolver.applyBatch(CalendarContract.AUTHORITY, arrayListOf(guard, alone, update))
                 if (find(title, today.plusDays(1), zone) == event.copy(slot = next)) {
-                    "Verified in ${event.name}: ${event.title} moved to ${time(next.start)}."
-                } else "Couldn’t verify the new time. Check Calendar before trying again."
+                    ChangeResult("Verified in ${event.name}: ${event.title} moved to ${time(next.start)}.", verified = true)
+                } else ChangeResult("Couldn’t verify the new time. Check Calendar before trying again.")
             }
         }
     }

@@ -250,6 +250,9 @@ class DeviceChecks : Instrumentation() {
                 results.putString("local_browser_return", "PASS")
                 runOnMainSync { checkPanel(activity) }
                 results.putString("panel", "PASS")
+                checkPointer(activity)
+                results.putString("action_pointer", "PASS")
+                checkPosterFiles(targetContext,results,argumentsForPreview)
             }
             runOnMainSync { activity.finish() }
             checks.getOrThrow()
@@ -313,6 +316,54 @@ class DeviceChecks : Instrumentation() {
         capture(home, "review", 360)
         home.status("Listening…", "Tap Stop to cancel", true)
         check(home.stop.visibility == View.VISIBLE && home.send.visibility == View.VISIBLE)
+    }
+
+    private fun checkPointer(activity: Activity) {
+        lateinit var editor: PosterPanel
+        lateinit var pointer: ActionPointer
+        var taps = 0
+        runOnMainSync {
+            editor = PosterPanel(activity)
+            editor.font.setOnClickListener { taps++ }
+            pointer = ActionPointer(editor.root)
+            activity.addContentView(editor.root, ViewGroup.LayoutParams(-1, -1))
+        }
+        waitForIdleSync()
+        fun render(name: String, color: Int, expected: Boolean = true) {
+            val view = editor.root
+            val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(image))
+            if (argumentsForPreview) {
+                targetContext.openFileOutput("$name.png", 0).use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            val pixels = IntArray(image.width * image.height)
+            image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+            image.recycle()
+            check((color in pixels) == expected) { name }
+        }
+        fun verify() {
+            pointer.point(editor.font, "Tap Aa to choose another font.")
+            pointer.onPreDraw()
+            render("font-guide", 0xffa4f9df.toInt())
+            check(taps == 0)
+            editor.font.performClick()
+            check(taps == 1)
+            pointer.point(editor.larger, "Title size increased", applied = true)
+            pointer.onPreDraw()
+            render("edit", 0xff2457e6.toInt())
+            pointer.point(editor.share, "Review before sharing")
+            pointer.onPreDraw()
+            check(editor.share.getLocalVisibleRect(android.graphics.Rect()))
+            render("handoff", 0xff2457e6.toInt(), false)
+            pointer.clear()
+            pointer.point(editor.stop, "Closing", applied = true)
+            pointer.onPreDraw()
+            pointer.clear()
+            render("cleared", 0xff2457e6.toInt(), false)
+        }
+        var failure: Throwable? = null
+        runOnMainSync { failure = runCatching { verify() }.exceptionOrNull() }
+        failure?.let { throw it }
     }
 
     private var argumentsForPreview = false

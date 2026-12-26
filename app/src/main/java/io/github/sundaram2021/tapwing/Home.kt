@@ -142,11 +142,27 @@ class Home(private val ctx: Context) {
     val send = icon(R.drawable.ic_send, "Send command", WHITE, INK)
     val screen = control("Share screen", R.drawable.ic_share)
     val photo = icon(R.drawable.ic_photo, "Add image", INK, PAPER)
+    val poster: View = object : TextView(ctx) {
+        override fun setOnClickListener(listener: OnClickListener?) {
+            super.setOnClickListener(listener)
+            visibility = if (listener == null) View.GONE else View.VISIBLE
+        }
+    }.apply {
+        text = "Create a poster"
+        textSize = 15f
+        setTextColor(color(WHITE))
+        gravity = Gravity.CENTER
+        minHeight = 48.dp()
+        isFocusable = true
+        background = ripple(INK, 26)
+        visibility = View.GONE
+    }
     val entry = EditText(ctx)
     val handsFree = control(ctx.getString(R.string.hands_free), R.drawable.ic_voice)
     val model = text("", 14, ACCENT, true)
     private val details = lazy(LazyThreadSafetyMode.NONE) { TaskPanel() }
     val preview get() = details.value.preview
+    val reviewAction get() = details.value.action
     val response get() = details.value.response
     var onClear: () -> Unit = {}
     var onPreview: () -> Unit = {}
@@ -232,6 +248,7 @@ class Home(private val ctx: Context) {
         tools.add(photo, 48, 48)
         tools.add(handsFree, 0, FIT, 1f)
         content.add(tools)
+        content.add(poster, top = 4)
         val composer = stack(true).apply { background = shape(WHITE, 32, true); pad(7, 7) }
         entry.apply {
             hint = "Type a command"

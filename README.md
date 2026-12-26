@@ -32,6 +32,15 @@ Tap **Try “timer 5 minutes” on device** to preview a timer. For any app hand
 
 Calendar permission is optional and grants broad read/write access. For a move, Tapwing checks today's exact title locally, shows the calendar, account and times, and refuses ambiguous matches, synced calendars, all-day or overnight events, guests and repeats. Many phones have no local calendar; use the native calendar editor instead. Calendar data isn't added to chat.
 
+## Local poster and action pointer
+
+Share selected chat text or a photo with Tapwing, then choose **Create a poster**, or type “make a poster for …”. Shared text is draft material, never a command. Tapwing looks for a title, date and location locally. For best results put **Title:** and **Location:** on their own lines and use **YYYY-MM-DD HH:mm**. Check the inferred year for dates without one. Edit everything before sharing.
+
+- Choose one image in Android’s picker or keep the gradient. Tapwing center-crops to a portrait poster. It does not search your library or read notifications. Opening the editor stops screen capture and hands-free listening.
+- Speak or type “make the title bigger”, “and yellow”, “where do I change the font?” or “undo” (last style change). The mint pointer offers guidance on a Tapwing control. Blue marks an action, not proof of success. For volume and event moves, look for the separate verification result.
+- “Add this to my calendar and draft a reply” prepares a caption and leaves Calendar ready for review. Open **Calendar** to check a one-hour draft in the phone’s time zone. Android handles saving. Return to edit the reply, then **Take over** to choose a destination. Check the recipient, attachment and caption yourself. Apps can drop captions, and Tapwing can’t verify saving or sending.
+- Save exports a 1080 × 1440 JPEG to a location you choose. Sharing grants temporary read access to a JPEG in private cache; cached copies older than a day are removed on the next share. The editor itself works offline and does not send anything to ChatGPT. Stop closes it and discards unsaved edits; it cannot recall a handoff.
+
 ## Session controls
 
 - **Mute** stops listening and disables voice input. You can still type. Tap **Unmute** to enable the microphone again.
@@ -82,7 +91,7 @@ The integration follows OpenAI's [local client guide](https://developers.openai.
 
 - Connection metadata and tokens persist encrypted with an Android Keystore key in no-backup storage. Choose **Settings and help → Forget ChatGPT connection** to remove them. Revocation in ChatGPT is separate.
 - Tapwing keeps up to eight eligible plain chat exchanges in memory. A plain follow-up can include up to 320 characters of the previous question and 640 of its answer. Attachment requests do not include this context.
-- Screens, questions, replies and shared text stay in process memory until discarded or the activity ends. No task history or raw content logs. Voice input and read-aloud use on-device engines.
+- Except for explicit poster exports and the share cache above, Tapwing keeps task content in memory only. No task history or raw content logs. Voice input and read-aloud use on-device engines.
 - OpenAI receives the selected questions and approved context directly. Requests set `store: false`. That flag is not a guarantee of zero provider retention. See [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data).
 - Third-party apps, browsers, OS services and keyboards have independent privacy policies. Do not share passcodes, financial screens or sensitive records.
 

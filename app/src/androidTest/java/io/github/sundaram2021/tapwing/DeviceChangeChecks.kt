@@ -24,9 +24,9 @@ fun checkDeviceChanges(context: Context, results: Bundle) = runBlocking {
     try {
         val volume = checkNotNull(changes.prepare(DeviceChange.Volume(if (original == 0) 30 else 0)))
         check(audio.getStreamVolume(stream) == original)
-        check(volume.apply().startsWith("Verified"))
+        check(volume.apply().verified)
         check(audio.getStreamVolume(stream) != original)
-        check(volume.apply().contains("Review again"))
+        check(volume.apply().message.contains("Review again"))
         results.putString("volume", "PASS")
     } finally {
         audio.setStreamVolume(stream, original, 0)
@@ -65,14 +65,14 @@ fun checkDeviceChanges(context: Context, results: Bundle) = runBlocking {
         val stale = checkNotNull(changes.prepare(move))
         val duplicate = checkNotNull(resolver.insert(E.CONTENT_URI, values))
         check(changes.prepare(move) == null)
-        check(stale.apply().contains("Review again"))
+        check(stale.apply().message.contains("Review again"))
         resolver.delete(duplicate, null, null)
         val review = checkNotNull(changes.prepare(move))
-        check(review.apply().startsWith("Verified"))
+        check(review.apply().verified)
         resolver.query(event, arrayOf(E.DTSTART), null, null, null)!!.use {
             check(it.moveToFirst() && it.getLong(0) == start.plusDays(1).toInstant().toEpochMilli())
         }
-        check(review.apply().contains("Review again"))
+        check(review.apply().message.contains("Review again"))
         results.putString("calendar_move", "PASS")
     } finally {
         resolver.delete(ContentUris.withAppendedId(calendars, id), null, null)
