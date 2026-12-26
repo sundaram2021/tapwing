@@ -698,6 +698,27 @@ class DeviceChecks : Instrumentation() {
             runOnMainSync {
                 repeatStarts()
                 check(!setupVisible() && activity.listeners == 1 && activity.input.starts == 1)
+                activity.input.final("calculator shows 126 pause")
+                check(activity.input.stopped && prefs.getBoolean("paused", false))
+            }
+            val stale = activity.input.final
+            SystemClock.sleep(500)
+            runOnMainSync {
+                check(activity.input.starts == 1 && ListeningService.active == null)
+                val resume = root.items().single { it.contentDescription == "Resume" && it.isShown }
+                check(resume.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
+            }
+            val deadline = SystemClock.elapsedRealtime() + 5000
+            var resumed = false
+            while (!resumed && SystemClock.elapsedRealtime() < deadline) {
+                SystemClock.sleep(50)
+                runOnMainSync { resumed = activity.input.starts == 2 }
+            }
+            check(resumed)
+            runOnMainSync { stale("18 times 8") }
+            SystemClock.sleep(500)
+            runOnMainSync {
+                check(activity.listeners == 2 && activity.input.starts == 2 && !prefs.getBoolean("paused", true))
                 activity.input.failed(Voice.LANGUAGE)
                 check(setupVisible() && activity.input.stopped)
             }

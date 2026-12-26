@@ -109,6 +109,7 @@ class HandsFree(
     private val connected = prefs.getBoolean("cloud", false)
     private var guidanceGiven = false
     private val stopToken = Regex("""(?<!\p{L})stop(?!\p{L})""", RegexOption.IGNORE_CASE)
+    private val pauseToken = Regex("""(?<!\p{L})pause(?!\p{L})""", RegexOption.IGNORE_CASE)
     private var lastReadback = ""
     private val separators = Regex("""[^\p{L}\p{N}]+""")
     private fun words(text: String) = " " + text.lowercase().replace(separators, " ").trim() + " "
@@ -256,16 +257,19 @@ class HandsFree(
     }
 
     private fun control(text: String): Boolean {
-        // A partial or final can merge speaker output and the user's Stop.
+        // Both controls may be embedded in playback. Stop always wins, in either order.
         if (stopToken.containsMatchIn(text)) {
             end(false, "Stopped")
+            return true
+        }
+        if (pauseToken.containsMatchIn(text)) {
+            end(true, "Paused")
             return true
         }
         val command = text.lowercase().replace(Regex("[.,!?]+"), " ").trim()
             .replace(Regex("\\s+"), " ").removePrefix("please ").removeSuffix(" please")
         return when (command) {
             "cancel", "cancel that", "never mind", "nevermind", "mute" -> { end(false, "Stopped"); true }
-            "pause", "pause listening" -> { end(true, "Paused"); true }
             else -> false
         }
     }

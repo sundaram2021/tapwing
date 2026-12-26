@@ -530,7 +530,7 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 runOnMainSync { session.close() }
             }
         }
-        for (command in listOf("Stop", "Pause", "Mute")) {
+        for (command in listOf("Stop", "Pause", "Mute", "126pause", "pause 126 stop", "stop 126 pause")) {
             val input = ControlledSpeech()
             val output = ControlledSpeech()
             lateinit var session: HandsFree
@@ -554,9 +554,9 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 SystemClock.sleep(450)
                 runOnMainSync {
                     check(!session.canPress && !input.stopped && input.starts == 2)
-                    if (command == "Stop") input.final(command) else input.partial(command)
+                    if (command == "Stop" || command.startsWith("pause ")) input.final(command) else input.partial(command)
                 }
-                check(paused == (command == "Pause") && input.stopped && output.stopped)
+                check(paused == (command == "Pause" || command == "126pause") && input.stopped && output.stopped)
                 SystemClock.sleep(450)
                 check(input.starts == 2)
             } finally {
