@@ -196,6 +196,13 @@ limit instead of proposing a partial plan. If missing details, ask. Otherwise gi
                 } catch (_: JSONException) {
                     break
                 }
+                when (event.optString("type")) {
+                    "response.failed", "response.error", "error" -> {
+                        val error = event.optJSONObject("response")?.optJSONObject("error")
+                            ?: event.optJSONObject("error") ?: event
+                        planIssue(error)?.let { throw it }
+                    }
+                }
                 // A normal chat can have several messages. It must never be mistaken
                 // for a single Calculator reply, even if its text has that prefix.
                 try {

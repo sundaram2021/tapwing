@@ -23,6 +23,21 @@ class StreamTest {
             }
         }
     }
+    @Test fun providerGuidanceSurvivesPartialCalculatorOutput() {
+        val partial = event("output_text.delta", "CALCULATE 18*7")
+        fun failed(json: String) = assertThrows(ConnectionIssue::class.java) {
+            ChatPlan.events(Buffer().writeUtf8(partial + "data: $json\n\n"), calculator = true) {}
+        }
+        val limit = failed("""{"type":"response.failed","response":{"status":"failed",
+            "error":{"code":"subscription_sharing_usage_limit_exceeded"}}}""".replace("\n", ""))
+        assertEquals(Recovery.USAGE_LIMIT, limit.recovery)
+        assertTrue(limit.hint.contains("Usage in ChatGPT settings"))
+        assertEquals(Recovery.RETRY_LATER, failed(
+            """{"type":"error","code":"subscription_sharing_usage_unavailable"}""").recovery)
+        assertEquals(Recovery.CHANGE_MODEL, failed(
+            """{"type":"response.error","error":{"code":"model_not_found"}}""").recovery)
+    }
+
     @Test fun eachTextPartHasItsOwnDoneEvent() {
         fun part(value: String) = event("output_text.delta", value) +
             """data: {"type":"response.output_text.done","text":"$value"}""" + "\n"
