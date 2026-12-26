@@ -9,7 +9,11 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w io.github.sundaram2021.tapwing.test/io.github.sundaram2021.tapwing.DeviceChecks
 ```
 
-The device harness should report `status=PASS`. It checks timer and alarm previews, canceling an approval by editing, and clearing a command. It measures 1,000 warmed command parses, compresses a synthetic high-entropy image under the small-frame budget and checks Android Keystore persistence and removal using a separate test key and record. The parser result excludes speech, drawing, startup, network and launching destination apps.
+Expect `status=PASS`. The harness checks the **Continue with ChatGPT** and **Hands-free** controls, deferred result panel, timer shortcut and alarm preview. Editing, **Stop** and **Clear** must dismiss the pending **Review** heading.
+
+- `panel=PASS` checks synthetic layout states, including a model label and compact sharing controls. It does not sign in or start screen capture.
+- `selection=PASS` requires API 29+. A debug-only editor sends command-like text through **Edit on device → Clean up spaces** and receives the replacement only after confirmation. Older versions skip this check.
+- `keystore=PASS` checks persistence and removal with a separate test key and record. The harness also compresses a synthetic high-entropy image under the small-frame budget and times 1,000 warmed command parses. Parser timing excludes speech, drawing, startup, network and launching destination apps.
 
 ## Repeat a startup measurement
 
@@ -21,9 +25,7 @@ The PowerShell script measures Android's time to initial display on a test devic
 
 For comparison, use the same hardware, renderer, Android image and network profile. Stop build jobs, record the guest load and keep the sample order. The script rejects launches that Android does not report as successful and cold. Inspect the `Tapwing.home` trace section for view construction and `Fully drawn` in the Android activity log after a first draw. System launch time also includes process startup, scheduling and rendering.
 
-The device harness now also checks that the result panel is absent at launch. A debug-only editor sends a command-like text selection, opens the offline cleanup dialog and verifies that the corrected text returns only after confirmation. The editor is excluded from release builds.
-
-## 0.2.0 launch comparison
+## Historical 0.2.0 launch comparison
 
 Both optimized APKs ran on the same Android 14 x86_64 test emulator with two CPU cores, 2 GiB configured RAM, 192 MiB heap limit, 720 × 1,480 display and host graphics. Gradle was stopped. The previous preview was tested first in each pair. All times below are cold launches reported by Android in milliseconds.
 
@@ -63,12 +65,14 @@ Startup missed the speed goal in this environment. The guest's one-minute load a
 
 After Android received `am send-trim-memory io.github.sundaram2021.tapwing RUNNING_CRITICAL`, a tap on **5 min timer** displayed the correct review screen. This simulates a memory-pressure notification. It does not emulate a smaller physical RAM allocation. Android reported 25,834 kB total PSS at the review screen. After Clear, tapping **Wi-Fi settings** dispatched the expected Android settings intent.
 
-## Test matrix
+## Manual test matrix
 
 | Test | Expectation |
 | --- | --- |
-| Airplane mode and no connected account | Typed timers and settings work. No sign-in or history required. |
-| EDGE emulation, 3G and a metered hotspot | The UI accepts Stop. Requests do not silently retry or switch providers. Confirm upload size separately from latency. |
+| Airplane mode and no connected account | Typed timers and settings show a preview without sign-in. Only **Review in Android** should launch the destination. |
+| **Settings and help → Choose mode** | Only **On device** and **Continue with ChatGPT** appear. Switching to local mode clears the task without forgetting the connection. |
+| Mute during listening, then unmute | Voice input stops. Typing stays available. Unmuting alone does not restart listening. |
+| EDGE emulation, 3G and a metered hotspot | The UI accepts Stop. Requests do not silently retry. Confirm upload size separately from latency. |
 | Low-memory Android, or Android heap class at most 128 MiB | Cap the longer edge at 576 px and compressed JPEG at 24 KiB. The normal maximum is 1,024 px and 88 KiB. Base64 adds about a third to payload size. |
 | Capture revoked, screen locked or notification Stop | Release the current projection and discard the in-memory capture buffer. A previously reviewed image is cleared separately. |
 | Denied mic, notifications or projection | Keep typed commands and image selection available. |
@@ -76,7 +80,9 @@ After Android received `am send-trim-memory io.github.sundaram2021.tapwing RUNNI
 | Lost connection after a partial action, canceled request, repeated approval | No executable truncated reply. No stale or duplicate launch. |
 | Expired or declined authorization | No paid fallback. Sign in again or return to local commands. |
 
-## Provider validation before release
+## ChatGPT validation before release
+
+ChatGPT is the only cloud provider. Test plain chat consent and a follow-up, then **Clear** and confirm the next cloud question asks again. Verify that each attachment needs separate approval and that canceling the prompt sends nothing.
 
 Use an eligible test account in a system browser. Verify cancellation, a fresh registration, the account-specific model list, a text request, an approved non-sensitive image, renewal, removal of the local connection and revocation. Compare the provider usage dashboard before and after a request. Never put credentials or full request bodies in bug reports.
 

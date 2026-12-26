@@ -2,7 +2,7 @@
 
 A small Android assistant for voice commands, typed requests, and help with a screen you choose to share. Kotlin and native Android views. No Tapwing account, application server, analytics SDK or cloud database.
 
-**Android preview.** Local actions work without an account. ChatGPT plan integration needs an eligible account and an end-to-end check. Claude and Gemini open their own apps or websites. Cross-app actions are limited to supported Android intents.
+**Android preview.** Local commands work without an account. ChatGPT is the only cloud provider. Sign-in and plan usage still need end-to-end verification with an eligible account.
 
 ## Try it
 
@@ -24,15 +24,21 @@ Windows users can run `gradlew.bat`. The minimum Android version is 8.0 (API 26)
 | `Calendar Dentist` | Prepare a calendar title in the native editor |
 | `Dial 5551234` or `Text 5551234 On my way` | Open a dialer or message draft after review |
 
-Apps installed on the device determine which handoffs succeed. Search and map results may require data. Tapwing reports a handoff separately from the user completing an operation. No direct call or send permission is requested.
+Tap **Try “timer 5 minutes” on device** to preview a timer. For any app handoff, check the preview and tap **Review in Android** to proceed. Editing the command cancels the pending approval. Check the destination app to confirm the action succeeded. Search and map results may require data. Tapwing requests no direct call or send permission.
+
+## Session controls
+
+- **Mute** stops listening and disables voice input. You can still type. Tap **Unmute** to enable the microphone again.
+- **Stop** cancels the current request, pending approval and screen capture. It does not erase the task or sign you out.
+- **Clear** removes the current input, result, attachment and chat context. **Quit Tapwing** clears the task and closes the window.
 
 ## Hands-free mode
 
-On Android 12 or later, install an offline speech language and an offline system voice. Tap **Hands-free mode** and approve a session. The microphone listens for one request, pauses during the spoken answer and then listens again. The blue microphone and send buttons turn into Stop controls.
+On Android 12 or later, install an offline speech language and an offline system voice. Tap **Hands-free** and approve the session. The microphone listens for one request, pauses during the spoken answer and then listens again. Tap **End hands-free** to leave the loop.
 
 - Try “timer five minutes”, then “make that ten minutes”. The preview updates. Tap **Review in Android** to proceed. Voice alone cannot confirm the action.
 - Ask “what time is it” or “what day is it” without a connection. Say “stop” while listening or tap Stop at any time.
-- With a ChatGPT model selected, the session confirmation explains plan use. Follow-up requests include at most 320 characters of the preceding question and 640 of its answer. The context is held in memory for that session. Use the single microphone button for questions about attachments.
+- With a ChatGPT model selected, starting hands-free authorizes cloud questions for that session. Use the single microphone button instead for questions about attachments.
 - Leaving the foreground, two minutes elapsing, silence or an unavailable voice ends the session. There is no background wake word.
 
 ## Use Tapwing from another app
@@ -43,30 +49,27 @@ On Android 12 or later, install an offline speech language and an offline system
 
 ## Screen guidance
 
-1. Choose **Share screen**. Prefer a single app. Switch to the desired view.
-2. Use the Tapwing foreground notification to review the most recent frame, or stop. Capture ends after one minute. Protected surfaces may appear blank.
+1. Choose **Share screen → Choose screen**. Allow notifications for the Stop control and approve Android's capture prompt. Prefer a single app when available. If notifications are disabled, use **Add image** instead.
+2. Switch to the desired view. In the Tapwing notification, choose **Review frame** to end capture and inspect the latest frame, or **Stop** to discard it. Capture ends after one minute. Protected surfaces may appear blank.
 3. Inspect the preview, then ask a question with a connected ChatGPT model. Approve sending the displayed frame. Use **Clear** to discard it. For small text, crop an image before sharing it into Tapwing.
 4. Ask where to tap. If the model returns a valid location, a ring marks the suggestion in the preview. Tap the preview to enlarge it. Verify guidance yourself. Tapwing never taps the indicated spot.
 5. Android's Share menu can pass an image or text for review. Tap a shared text snippet to read the full selection before sending. Shared material alone never starts an action.
 
-## Provider support
+## Connect ChatGPT
 
-| Choice | What happens | Who pays |
-| --- | --- | --- |
-| On device | Deterministic local intent parsing. No inference call. | No AI charge |
-| Continue with ChatGPT | System browser, OAuth with PKCE and an installation-specific registration, signed ID token verification, account model catalog, and streaming Responses API. No developer key. | Eligible users who grant plan usage spend their own allowance and any credits they enable in ChatGPT. |
-| Claude | Launch the official app or website. Sign in and choose a model there. | The user's arrangement with Claude |
-| Gemini | Launch the official app or website. Sign in and choose a model there. | The user's arrangement with Google |
+1. Tap **Continue with ChatGPT**. If prompted, continue in your browser. Sign-in and permission to use your plan are separate. Tapwing uses your eligible plan or enabled credits, not a developer API key.
+2. After connection, Tapwing selects the first model in your account's list. Tap its name to switch models or refresh the list. Recognized local commands still run through the on-device parser first.
+3. Review **Send to ChatGPT?** before sending. Approval for plain chat covers follow-ups in the same task. An image or shared text requires approval each time.
+4. To return to local commands without deleting the connection, choose **Settings and help → Choose mode → On device**.
 
-Tap the provider picker at the top of the screen. For Claude or Gemini, **Open** sends no question or attachment. If the official Android app accepts plain text and the editor has a question, **Share text** lets you review and send that question explicitly. Tapwing cannot read the reply from another app.
-
-The ChatGPT flow follows the [local client guide](https://developers.openai.com/siwc/token-sharing-open-source/sign-in). Test on-device sign-in, consent, model listing, image eligibility, renewal and plan accounting before distribution. The [current preview](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) does not cover native computer use, video, audio or transcription. Review [partner eligibility](https://developers.openai.com/siwc/quickstart) before commercial distribution. Sign-in with [Claude](https://support.claude.com/en/articles/19079180-let-people-sign-in-to-your-app-with-claude) grants identity. [Linked billing](https://platform.claude.com/docs/en/manage-claude/oauth-apps/linked-billing) needs a qualifying API organization. Google's [Gemini OAuth flow](https://ai.google.dev/gemini-api/docs/oauth) relies on [project quota and billing](https://ai.google.dev/gemini-api/docs/billing). Tapwing has no hidden API fallback or token extraction.
+The integration follows OpenAI's [local client guide](https://developers.openai.com/siwc/token-sharing-open-source/sign-in). See [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) and [partner eligibility](https://developers.openai.com/siwc/quickstart) before distribution.
 
 [Android Computer Control](https://developer.android.com/ai/computer-control) requires privileged access. The app uses explicit intents, with no accessibility service, synthetic touches, phone rooting or overlay privileges. See [Play's automation rules](https://support.google.com/googleplay/android-developer/answer/10964491?hl=en).
 
 ## Privacy
 
-- Only connection metadata and tokens persist in the app, encrypted with an Android Keystore key in no-backup storage. Choose **Settings → Forget ChatGPT connection** to remove them. Revocation in ChatGPT is separate.
+- Connection metadata and tokens persist encrypted with an Android Keystore key in no-backup storage. Choose **Settings and help → Forget ChatGPT connection** to remove them. Revocation in ChatGPT is separate.
+- Tapwing keeps up to eight eligible plain chat exchanges in memory. A plain follow-up can include up to 320 characters of the previous question and 640 of its answer. Attachment requests do not include this context.
 - Screens, questions, replies and shared text stay in process memory until discarded or the activity ends. No task history or raw content logs. Voice input and read-aloud use on-device engines.
 - OpenAI receives the selected questions and approved context directly. Requests set `store: false`. That flag is not a guarantee of zero provider retention. See [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data).
 - Third-party apps, browsers, OS services and keyboards have independent privacy policies. Do not share passcodes, financial screens or sensitive records.
