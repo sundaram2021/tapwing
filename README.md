@@ -50,7 +50,8 @@ Share selected chat text or a photo with Tapwing, then choose **Create a poster*
 - Choose one image in Android’s picker or keep the gradient. Tapwing center-crops to a portrait poster. It does not search your library or read notifications. Opening the editor stops screen capture and hands-free listening.
 - Speak or type “make the title bigger”, “and yellow”, “where do I change the font?” or “undo” (last style change). The pointer distinguishes guidance from applied edits. A pointer alone does not prove success. For volume and event moves, look for the separate verification result.
 - “Add this to my calendar and draft a reply” prepares a caption and leaves Calendar ready for review. Open **Calendar** to check a one-hour draft in the phone’s time zone. Android handles saving. Return to edit the reply, then **Take over** to choose a destination. Check the recipient, attachment and caption yourself. Apps can drop captions, and Tapwing can’t verify saving or sending.
-- Save exports a 1080 × 1440 JPEG to a location you choose. Sharing grants temporary read access to a JPEG in private cache; cached copies older than a day are removed on the next share. The editor itself works offline and does not send anything to ChatGPT. Stop closes it and discards unsaved edits; it cannot recall a handoff.
+- Save exports a 1080 × 1440 JPEG to a location you choose, not an editable draft. Share the original note again after an update or process restart. Shared notes stay in memory; editor fields can survive rotation but are not saved as a project.
+- Sharing grants temporary read access to a JPEG in private cache; cached copies older than a day are removed on the next share. The editor itself works offline and does not send anything to ChatGPT. Stop closes it and discards unsaved edits; it cannot recall a handoff.
 
 ## Session controls
 

@@ -1,5 +1,9 @@
 # Desktop reference and Android verification
 
+## What survives an update
+
+Android 8 offline on f6acb4f: the earlier shared note was absent after upgrade and did not seed a new poster. This is expected: Tapwing keeps passive shared text in memory across configuration changes, not in a draft store. Share it again after a process restart. A fresh note and poster fields survived Activity recreation; the editor uses Android saved state, not a durable editable file. **Save** exports a JPEG to a user-selected destination. The separate Android 15 synthetic poster retention check does not establish retention of editable drafts, private shared text or live login.
+
 **Skydive in ChatGPT** is the [official name](https://openai.com/index/meet-skydive/). The [launch film](https://x.com/OpenAI/status/2132557293476823050/video/1) shows the name at 00:39 and the Mac desktop end card at 02:17. Additional sources: [Photoshop demo](https://player.vimeo.com/video/1254654048?h=2fd66cbc22) and [Premiere demo](https://player.vimeo.com/video/1255223692?h=1bc8d5f2d1). Approximate timestamps reflect the edit, not latency. This review used sampled frames from all three clips and the team's timed playback notes; it was not a frame-by-frame or independent audio review.
 
 The important difference is whether the pointer **explains**, the user **approves**, or the target **changes**. At 00:17–19 the event itself moves; in Photoshop 00:04–08 the arrow only points. At Premiere 00:53–01:01 the question waits for a value. Tapwing keeps the phone input stationary, points at its own views, waits at approval boundaries and reads back supported device changes. Android [app intents](https://developer.android.com/guide/components/intents-common) hand off to the destination; [projection](https://developer.android.com/media/grow/media-projection) is not control. No permission to click through other apps or inspect protected screens is requested.
