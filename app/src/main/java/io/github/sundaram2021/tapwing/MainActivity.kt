@@ -1160,7 +1160,6 @@ open class MainActivity : Activity() {
     internal fun resumeVoice(startVoice: Boolean = true) {
         if (startVoice && (!foreground || getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked ||
                 !getSystemService(android.os.PowerManager::class.java).isInteractive)) return pauseHandsFree()
-        if (startVoice && prefs.getBoolean("cloud", false) && planPaused()) return
         voiceRequested = startVoice && prefs.getBoolean("enabled",false)
         if (voiceRequested && session.state.muted) return toast("Unmute to resume.")
         session.begin()
@@ -1249,6 +1248,12 @@ open class MainActivity : Activity() {
                     if (pause) pauseHandsFree() else stop()
                     ui.show(message)
                 }
+            }, validate = { item, request ->
+                usageHold?.let { throw it }
+                if (android.os.SystemClock.elapsedRealtime() < retryAfter) {
+                    throw ConnectionIssue("Please wait a few seconds before asking again.")
+                }
+                chat.ask(item, request, null, null, null, calculator = true) {}
             }, recover = { issue ->
                 if (leaseGeneration == id) {
                     pauseHandsFree()
