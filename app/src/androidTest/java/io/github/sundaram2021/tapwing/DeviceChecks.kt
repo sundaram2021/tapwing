@@ -485,6 +485,8 @@ class DeviceChecks : Instrumentation() {
         home.voiceMode(true, paused = true)
         capture(home, "paused", 296)
         check(status("Paused") && home.voicePause.contentDescription == "Resume listening")
+        home.feedback(Feedback.QUESTION,"What percentage?")
+        check(status("What percentage?"))
         home.voiceMode(true)
         home.show("Private conversation", speakable = true)
         home.feedback(Feedback.QUESTION, "What percentage?")

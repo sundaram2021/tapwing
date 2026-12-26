@@ -510,8 +510,8 @@ class Home(private val ctx: Context) {
         bar.visibility = if (state.minimized) View.GONE else View.VISIBLE
         voicePause.visibility = if (voiceActive && !state.minimized) View.VISIBLE else View.GONE
         val message = when {
-            voicePaused -> "Paused"
             phase == Feedback.QUESTION -> prompt.ifBlank { "Your input" }
+            voicePaused && phase !in listOf(Feedback.VERIFIED,Feedback.GUIDE,Feedback.ERROR) -> "Paused"
             phase == Feedback.LISTENING -> if (voiceActive && prompt == "Ready — what should I do?") prompt else "Listening"
             phase == Feedback.ERROR || phase == Feedback.GUIDE || phase == Feedback.VERIFIED ->
                 prompt.ifBlank { headline }
