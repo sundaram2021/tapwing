@@ -39,7 +39,7 @@ class ChatPlan(private val login: ChatLogin, private val network: Transport) {
             .put("input", JSONArray().put(JSONObject().put("role", "user").put("content",content)))
         val request = builder("responses").header("Accept", "text/event-stream")
             .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
-        return network.execute(request) { response -> events(checkNotNull(response.body).source(), onText) }
+        return network.execute(request) { response -> events(checkNotNull(response.body).source(), calculator, onText) }
     }
 
     companion object {
@@ -74,9 +74,29 @@ then one command per line (2 to 6), in order, without ACTION or numbering. Each 
 Never convert a dependent task into independent commands. If any step is unsupported, explain the
 limit instead of proposing a partial plan. If missing details, ask. Otherwise give brief plain guidance. Never suggest bypassing security."""
 
-        fun events(source: BufferedSource, partial: (String) -> Unit): String {
+        private fun inconsistent(): Nothing = throw ConnectionIssue("Inconsistent reply. No action taken.")
+
+        private fun checkOutput(response: JSONObject, expected: String) {
+            val items = response.optJSONArray("output") ?: inconsistent()
+            var found = false
+            for (index in 0 until items.length()) {
+                val item = items.optJSONObject(index) ?: inconsistent()
+                if (item.optString("type") == "reasoning") continue
+                if (found || item.optString("type") != "message" || item.optString("role") != "assistant" ||
+                    item.optString("status") != "completed") inconsistent()
+                val parts = item.optJSONArray("content") ?: inconsistent()
+                val part = parts.optJSONObject(0) ?: inconsistent()
+                if (parts.length() != 1 || part.optString("type") != "output_text" ||
+                    part.opt("text") != expected) inconsistent()
+                found = true
+            }
+            if (!found) inconsistent()
+        }
+
+        fun events(source: BufferedSource, calculator: Boolean = false, partial: (String) -> Unit): String {
             val text = StringBuilder()
             var last: Long? = null
+            var textDone = false
             while (!source.exhausted()) {
                 val line = try {
                     source.readUtf8LineStrict(512 * 1024L)
@@ -94,6 +114,7 @@ limit instead of proposing a partial plan. If missing details, ask. Otherwise gi
                 when (event.optString("type")) {
                     "response.refusal.delta", "response.refusal.done" -> throw ConnectionIssue("ChatGPT declined this request.")
                     "response.output_text.delta" -> {
+                        if (calculator && textDone) inconsistent()
                         text.append(event.getString("delta"))
                         if (text.length > 10000) throw ConnectionIssue("Reply too long. Try a shorter question.")
                         val now = System.nanoTime()
@@ -102,8 +123,23 @@ limit instead of proposing a partial plan. If missing details, ask. Otherwise gi
                             partial(text.toString())
                         }
                     }
-                    "response.completed" -> return text.toString().trim().ifBlank {
-                        throw ConnectionIssue("No text reply. Try a different model.")
+                    "response.output_text.done" -> {
+                        if (calculator && textDone || event.opt("text") != text.toString()) inconsistent()
+                        textDone = true
+                    }
+                    "response.completed" -> {
+                        val response = event.optJSONObject("response")
+                        val actual = text.toString()
+                        if (event.has("status") && event.optString("status") != "completed") inconsistent()
+                        if (response != null && (response.optString("status") != "completed" ||
+                                !response.isNull("error") || !response.isNull("incomplete_details"))) inconsistent()
+                        if (calculator || actual.startsWith("CALCULATE ")) {
+                            if (!textDone || response == null) inconsistent()
+                            if (response.has("output_text") && response.opt("output_text") != actual) inconsistent()
+                            checkOutput(response, actual)
+                            return actual
+                        }
+                        return actual.trim().ifBlank { throw ConnectionIssue("No text reply. Try a different model.") }
                     }
                     "response.failed", "response.incomplete", "error" ->
                         throw ConnectionIssue("The request was not completed. Try a different model or shorter input.")

@@ -31,9 +31,19 @@ class CalculationTest {
         assertEquals("example", models.single().id)
         assertEquals("gpt-4.1", ChatPlan.catalog(JSONObject("""{"data":[{"id":"gpt-4.1"}]}""")).single().id)
         val data = """data: {"type":"response.output_text.delta","delta":"CALCULATE 18*7"}
-data: {"type":"response.completed"}
+data: {"type":"response.output_text.done","text":"CALCULATE 18*7"}
+data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"CALCULATE 18*7"}]}]}}
 """
-        assertTrue(task.authorized(ChatPlan.events(Buffer().writeUtf8(data)) {}))
+        fun read(stream: String) = ChatPlan.events(Buffer().writeUtf8(stream), calculator = true) {}
+        assertTrue(task.authorized(read(data)))
+        val lines = data.lines()
+        for (bad in listOf(
+            data.replace(lines[1], lines[1].replace("18*7", "18+7")),
+            data.replace(lines[2], lines[2].replace("18*7", "18+7")),
+            data.replaceFirst("\"status\":\"completed\"", "\"status\":\"failed\""),
+            data.replace(lines[1], ""),
+            data.replace(lines[2], """data: {"type":"response.completed"}""")
+        )) assertThrows(ConnectionIssue::class.java) { read(bad) }
         assertThrows(ConnectionIssue::class.java) {
             ChatPlan.events(Buffer().writeUtf8(data.replace("output_text", "refusal"))) {}
         }
