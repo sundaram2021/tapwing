@@ -178,7 +178,12 @@ open class MainActivity : Activity() {
             if (paused) resumeVoice() else pauseHandsFree()
         }
         ui.entry.setOnFocusChangeListener { _, focused -> if (focused) interruptAudio() }
-        ui.mic.setOnClickListener { if (voiceBusy()) stop() else microphone() }
+        ui.mic.setOnClickListener {
+            if (speaking && volumeQuestion != null) {
+                interruptAudio()
+                microphone()
+            } else if (voiceBusy()) stop() else microphone()
+        }
         ui.send.setOnClickListener { submit(ui.entry.text.toString()) }
         ui.entry.setOnEditorActionListener { _, id, _ ->
             if (id != EditorInfo.IME_ACTION_SEND) false else {
