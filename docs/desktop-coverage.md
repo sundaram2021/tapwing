@@ -10,9 +10,9 @@ The last column identifies the scope of available tests or a missing capability.
 
 | ID · film time | Desktop observation | Tapwing equivalent and boundary |
 |---|---|---|
-| L01 00:04–09 | Listen and open Calendar | Final transcript and typed request enter the same planner. Calendar launch requires review; an intent does not prove foreground. |
+| L01 00:04–09 | Listen and open Calendar | Final transcript and typed request enter the same planner. Calendar launches directly; an intent does not prove foreground. |
 | L02 00:09–14 | Select and explain Creative review | Exact-title lookup on today's local calendar, not live visual selection. Ambiguous matches fail closed. |
-| L03 00:15–20 | Move Crit to tomorrow | Confirmed move and provider readback, including stale and duplicate checks. Keeps wall time, unlike the film. |
+| L03 00:15–20 | Move Crit to tomorrow | Authorized move and provider readback, including stale and duplicate checks. Keeps wall time, unlike the film. |
 | L04 00:20–30 | Read a paper recipe | Selected still with upload review; compression check only, no live camera extraction verification. |
 | L05 00:27–35 | Order and start music | Search or launch only. No checkout or verified playback. Film shows no receipt. |
 | L06 00:43–54 | Prioritize mail and retain two people | Explicitly shared text or approved still, not inbox access. Plain chat memory tests do not verify named mail follow-ups. |
@@ -26,20 +26,24 @@ The last column identifies the scope of available tests or a missing capability.
 | A01 00:00–04 | Compact input, mic and Stop | Home controls and injected partial/final callbacks. Input modality in clip uncertain. |
 | A02 00:04–08 | Point without activating Quick Selection | In-app target pointer and reviewed still. No automatic tap. |
 | A03 00:08–15 | Change callout to green | No conversational recoloring of annotations; poster edits change content. |
-| B01 00:17–32 | Open editor and locate playhead | Reviewed app launch only; no timeline navigation. |
+| B01 00:17–32 | Open editor and locate playhead | App launch only; no timeline navigation. |
 | B02 00:31–41 | Cut and refer back to that item | Calendar reference identity and multi-step poster draft are analogues, not sequence editing. |
-| B03 00:41–52 | Relative zoom adjustment | Poster size increments and timer correction, not arbitrary “10 more” property binding. |
-| B04 00:53–01:01 | Ask for missing saturation value | Volume question, validation, separate approval and readback; no saturation control. |
+| B03 00:41–52 | Relative zoom adjustment | Poster size increments, not arbitrary “10 more” property binding. |
+| B04 00:53–01:01 | Ask for missing saturation value | Volume question, validation and readback; no saturation control. |
 | B05 01:01–14 | Undo exposure and adjust audio | Single poster style undo, not system Back, track mixing or external undo. |
 | B06 01:16–30 | Name, export and reopen clip | JPEG generation and sharing only. No video identity or export/reopen proof. |
 
-## Android integration evidence
+## Hands-free revision
+
+Final speech and submitted text run supported actions directly. Speaker identity is not verified. Calendar voice writes need a separate default-off opt-in beyond Calendar access, even for hands-free or cross-app sessions. Return from a destination within 30 seconds for remaining steps. Model plans are suggestions only.
+
+## Historical Android integration evidence (review UI, not current performance)
 
 Android 15 x86_64 emulator, 2 vCPUs, software graphics, 720 × 1480 at 320 dpi, 192 MiB app heap. Airplane mode, disposable fixtures. Both DeviceChecks runs in [testing](testing.md) passed at aca9c7e.
 
 ### Upgrade evidence by signer
 
-- **Original-signed distribution pair** (certificate SHA-256 prefix `9f34342b`): the original build environment reported Android 15 in-place upgrades **0009cc5 → aca9c7e → f90ecb2**. Both installed hashes matched the intended files, app IDs and first-install times remained unchanged, and the synthetic poster survived relaunch. This verifies upgrade continuity, **not live login retention**. API 26/27 signature checks alone are not upgrade tests.
+- **Original-signed distribution pair** (certificate SHA-256 prefix `9f34342b`): the original build environment reported Android 15 in-place upgrades **0009cc5 → aca9c7e → f90ecb2 → f077096**. Both installed hashes matched the intended files, app IDs and first-install times remained unchanged, and the synthetic poster survived relaunch. This verifies upgrade continuity, **not live login retention**. API 26/27 signature checks alone are not upgrade tests.
 - **Locally rebuilt instrumentation pair** (certificate prefix `6b01371f`): isolated test emulator only. This warning does not apply to the original-signed pair above. Do not uninstall, clear data or transfer signing keys to resolve a mismatch.
 
 Original-signed SHA-256 values reported by the upgrade tester:
@@ -50,6 +54,16 @@ Original-signed SHA-256 values reported by the upgrade tester:
 | f90ecb2 | `3f712516deee6983c8e85cfb267a17700afa1036a1909c8cb922330854bd7a22` | `1656205ff415ea7b9cfed615788e7ba3690dee520d68713942dd94160add936f` |
 
 ### Task and recovery checks
+
+**Independent Android 11 run (f90ecb2, 1 GB, single core):** All 12 Send/Stop cycles passed. Accessibility events, not displayed pixels, gave these timings:
+
+| Median (ms) | Offline | Slow cellular |
+|---|---:|---:|
+| Review cue | 70 | 90 |
+| Actionable review | 308 | 302 |
+| Stop | 138 | 102 |
+
+Worst cellular feedback took 1,847 ms and Stop took 1,072 ms. Workload CPU was 8.1–8.9% of one core and PSS snapshots were about 43–53 MiB. Battery and app traffic were not measured. On a warm guest Wi-Fi Settings responded to Back on all three direct and three approved launches; controls appeared after 1.30–3.88 s direct and 3.39–4.94 s after approval. A first-boot timeout remains unexplained.
 
 **Keyboard checks on f90ecb2:** On Android 15 one recorded correction stalled in key dispatch (5,147 ms timeout). Independent runs reached the ten-minute review with Gboard closed and open at Send; the latter had no ANR warning over the next 12.1 seconds. This does not establish the cause or rule out recurrence. On Android 11 at 320×640 dp the keyboard returned after Calendar permission, leaving only 22 of 48 px of the confirmation visible. No event moved. The runtime now moves focus off the editor on submit and on Calendar permission return, without approving the review.
 

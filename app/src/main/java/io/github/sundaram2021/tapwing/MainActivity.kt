@@ -236,8 +236,12 @@ open class MainActivity : Activity() {
                     if (compact.isInitialized()) compact.value.refresh(session.state)
                     when {
                         !view.sharing || view.paused -> {
-                            if (automatic && sharingRequired && !view.sharing) requireSetup("Screen sharing ended")
-                            else pauseVoice()
+                            if (sharingRequired && (automatic || setup)) {
+                                discardReview()
+                                requireSetup("Screen sharing ended or paused")
+                                return@collect
+                            }
+                            pauseVoice()
                             invalidate()
                             discardReview()
                             ui.status()
@@ -786,7 +790,7 @@ open class MainActivity : Activity() {
         }
         val event = lastEvent
         val pending = volumeQuestion
-        val spokenTail = spoken && pending != null
+        val spokenTail = spoken
         if (automatic && !accessReady()) return requireSetup("Setup required")
         session.begin()
         invalidate()
@@ -799,13 +803,12 @@ open class MainActivity : Activity() {
             return prepareChange(DeviceChange.Move(event.title),expected = event)
         }
         if (pending != null) {
-            if (spokenTail && (TaskPlan.volumeAnswer(request) != null || request.first().isDigit() ||
-                request.first() in "+-−." || request.startsWith("minus ",true) || request.startsWith("negative ",true))) {
-                spoken = true
+            val answer = TaskPlan.volumeAnswer(request)
+            if (answer != null || request.first().isDigit() || request.first() in "+-−." ||
+                request.startsWith("minus ",true) || request.startsWith("negative ",true)) {
+                spoken = spoken || spokenTail
+                return runSteps(listOf(answer ?: Step.AskVolume) + pending)
             }
-            TaskPlan.volumeAnswer(request)?.let { return runSteps(listOf(it) + pending) }
-            if (request.first().isDigit() || request.first() in "+-−." ||
-                request.startsWith("minus ",true) || request.startsWith("negative ",true)) return runSteps(listOf(Step.AskVolume) + pending)
         }
         if (guideControl(request)) return
         TaskPlan.parse(request)?.let { return runSteps(it) }
@@ -1167,6 +1170,24 @@ open class MainActivity : Activity() {
         }
     }
 
+    private fun languageSetup() {
+        pauseHandsFree()
+        ui.voiceMode(false)
+        ui.feedback(Feedback.ERROR,"Offline speech unavailable. Type or install a language.")
+        ui.show("Install ${java.util.Locale.getDefault().displayName} in Android’s offline speech recognition settings. Then retry setup.",
+            button = "Speech setup") {
+            setupDialog = AlertDialog.Builder(this).setTitle("Offline speech")
+                .setMessage("Open Android settings and search for Offline speech recognition. Download ${java.util.Locale.getDefault().displayName}, then return and retry. You can also type.")
+                .setNegativeButton("Type instead",null)
+                .setNeutralButton("Settings") { _,_ ->
+                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
+                }
+                .setPositiveButton("Retry") { _,_ ->
+                    if (prefs.getBoolean("enabled",false)) resumeVoice() else microphone()
+                }.show()
+        }
+    }
+
     private fun pauseHandsFree() {
         endTalk()
         invalidate()
@@ -1260,8 +1281,8 @@ open class MainActivity : Activity() {
                 if (automatic && message == Voice.SILENCE && ++silenceCount <= 12) {
                     ui.status("Hands-free","Waiting for speech",true)
                     scheduleListen(minOf(3000L,silenceCount * 400L))
-                } else if (automatic && message != Voice.SILENCE) {
-                    requireSetup("Check offline speech language")
+                } else if (message != Voice.SILENCE) {
+                    languageSetup()
                 } else {
                     if (automatic) pauseHandsFree()
                     ui.show(message)

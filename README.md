@@ -15,9 +15,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Windows users can run `gradlew.bat`. The minimum Android version is 8.0 (API 26). Tapwing uses Android's on-device speech recognizer on Android 12+ when a suitable offline language is installed. Type commands on devices without offline recognition. The local grammar is English.
 
-Tap the mic and say the entire request, or type it in the same bottom field. Only final speech or a submitted message starts a task. The wing inside the field opens tools, including sign-in. Follow the moving pointer for guidance; it does not tap on your behalf.
+Enable hands-free in setup, tap the mic for a single request, or type in the same bottom field. Only final speech or a submitted message starts a task. The wing inside the field opens tools, including sign-in. Follow the moving pointer for guidance; it does not tap on your behalf.
 
-Try **“Please tell me the time, then set a timer for five minutes.”** Review the result, then choose **Next step**. Each Android handoff has its own approval. Tap **Stop** to abandon the remaining steps. For **“Change the volume”**, answer the question by voice or text before reviewing the exact change.
+Try **“Please tell me the time, then set a timer for five minutes.”** Tapwing handles clear authorized commands immediately. For **“Change the volume”**, answer the inline question with a percentage. **Stop** cancels pending work, not an already launched timer or committed change.
 
 The offline planner understands up to six supported English steps. Use “then” between steps. Message bodies, search queries and event drafts stay literal; submit those separately. With a connected model, plain requests can also return a proposal for several independent Android handoffs. This is not general control over other apps.
 
@@ -25,21 +25,23 @@ The offline planner understands up to six supported English steps. Use “then�
 | --- | --- |
 | `Open Camera` or `Open Calculator` | Open a matching Android app |
 | `Open Wi-Fi` or `Bluetooth settings` | Open the relevant settings page |
-| `Timer 5 minutes` or `Alarm 7:30 am` | Review, then hand off to Clock |
-| `Maps coffee nearby` or `Search for train times` | Review a Maps or browser query |
+| `Timer 5 minutes` or `Alarm 7:30 am` | Hand off to Clock |
+| `Maps coffee nearby` or `Search for train times` | Open a Maps or browser query |
 | `Calendar Dentist` | Prepare a calendar title in the native editor |
-| `When is Dentist on my calendar?` then `Move that to tomorrow` | Read one matching local event today; check identity again before review |
+| `When is Dentist on my calendar?` then `Move that to tomorrow` | Read one matching local event today; check identity again before moving |
 | `Make a poster for Jazz then make it bigger and make it yellow` | Edit a local poster without exporting it |
 | `Clean up this text then make it uppercase and make a bullet list` | Transform shared text into a draft, not a replacement |
-| `Move Dentist to tomorrow` | Review one local event starting today; keep its time and duration |
-| `Set media volume to 30%` | Review the exact device volume step |
-| `Dial 5551234` or `Text 5551234 On my way` | Open a dialer or message draft after review |
+| `Move Dentist to tomorrow` | Move one local event starting today; keep its time and duration |
+| `Set media volume to 30%` | Set the device volume and check the result |
+| `Dial 5551234` or `Text 5551234 On my way` | Open a dialer or message draft |
 
-For any app handoff, check the preview and tap **Review in Android** to proceed. Editing the command cancels the pending approval. Check the destination app to confirm the action succeeded. Search and map results may require data. Tapwing requests no direct call or send permission.
+There is no routine Tapwing review. After an app launch, return within 30 seconds for any remaining steps. A new request replaces the pending steps. Check the destination app to confirm the action succeeded. Search and map results may require data. Tapwing requests no direct call or send permission.
 
-**Direct changes** come only from typed commands or final speech, not a model, screen or shared text. Confirm within 30 seconds. Tapwing checks the device again and reads back the result. Use Android split screen to keep the destination visible beside Tapwing. Stop cannot undo an already submitted change.
+**Direct changes** come only from typed commands or final speech, not a model, screen or shared text. Tapwing checks the device again and reads back the result. Use Android split screen to keep the destination visible beside Tapwing. Stop cannot undo an already submitted change.
 
-Calendar permission is optional and grants broad read/write access. For a move, Tapwing checks today's exact title locally, shows the calendar, account and times, and refuses ambiguous matches, synced calendars, all-day or overnight events, guests and repeats. Many phones have no local calendar; use the native calendar editor instead. Calendar data isn't added to chat.
+**Voice Calendar writes** are off by default. Even with Calendar access and background listening, a spoken move needs this extra opt-in and an unlocked device. Android does not verify the speaker: nearby people or audio can issue commands. Leave this choice off to restrict moves to typing.
+
+Calendar permission is optional and grants broad read/write access. For a move, Tapwing checks today's exact title locally, rechecks the event, calendar and times, and refuses ambiguous matches, synced calendars, all-day or overnight events, guests and repeats. Many phones have no local calendar; use the native calendar editor instead. Calendar data isn't added to chat.
 
 ## Local poster and action pointer
 
@@ -64,12 +66,11 @@ Tap the pinned window for Android's controls. Choose **Stop** to cancel the task
 
 ## Hands-free mode
 
-On Android 12 or later, install an offline speech language and an offline system voice. Tap **Hands-free** and approve the session. The microphone listens for one request, pauses during the spoken answer and then listens again. Tap **End hands-free** to leave the loop.
+Use **Hands-free** in the wing menu. New and returning signed-in users are offered setup. Hands-free and cross-app listening require separate opt-ins. Calendar, local screen sharing and plain ChatGPT requests are independent, optional choices. Use **Settings and help → Set up optional access** for typing without continuous speech. Android may still request permissions. Screen sharing requires fresh system consent for each new session, not each command.
 
-- Try “timer five minutes”, then “make that ten minutes”. The preview updates. Tap **Review in Android** to proceed. Voice alone cannot confirm the action.
-- Ask “what time is it” or “what day is it” without a connection. Say “stop” while listening or tap Stop at any time.
-- With a ChatGPT model selected, starting hands-free authorizes cloud questions for that session. Use the single microphone button instead for questions about attachments.
-- Leaving the foreground, two minutes elapsing, silence or an unavailable voice ends the session. There is no background wake word.
+- Install an offline speech language and voice on Android 12+. After setup the bar shows readiness when the recognizer is ready. Final utterances, never partial results, run the same local planner as typing. The mic pauses during spoken feedback. Repeated silence backs off and eventually pauses; for a missing language, choose **Speech setup → Settings**, install the offline language, return and retry. Typing still works.
+- Use **Pause** and **Resume**, or say “stop” or tap **Stop**. Without background consent the mic pauses outside Tapwing. With consent, including switches through Home and Recents, a microphone foreground service maintains a notification with Stop. The session requires microphone and notification access, an unlocked interactive device and the original Activity. Android activity launches and cloud requests require returning to Tapwing. No wake word, synthetic touch or background app launch.
+- Screen sharing never authorizes the microphone. Access changes can interrupt work. Restore access in setup and repeat the request; Tapwing does not replay it. Android or the receiving app controls saving drafts, sending and other destination prompts.
 
 ## Use Tapwing from another app
 
@@ -89,7 +90,7 @@ On Android 12 or later, install an offline speech language and an offline system
 
 1. Open the wing in the bottom field and tap **Sign in with ChatGPT**. OpenAI hosts the browser page and controls the login methods for your ChatGPT account. Sign-in and permission to use your plan are separate. Tapwing uses your eligible plan or enabled credits, not a developer API key.
 2. Return to Tapwing to check the result. A short foreground service keeps the local callback listener responsive while you switch apps. Stop cancels the attempt. If the browser hasn't responded within three minutes, retry in a fresh tab. After connection, Tapwing selects the first model in your account's list. Tap its name to switch models or refresh the list. Recognized local commands still run through the on-device parser first.
-3. Review **Send to ChatGPT?** before sending. Approval for plain chat covers follow-ups in the same task. An image or shared text requires approval each time.
+3. Enable plain ChatGPT questions in optional access. This may include the last eligible plain exchange. An image or shared text requires approval each time.
 4. To return to local commands without deleting the connection, choose **Settings and help → Use offline commands only** while a model is selected.
 
 The integration follows OpenAI's [local client guide](https://developers.openai.com/siwc/token-sharing-open-source/sign-in). See [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) and [partner eligibility](https://developers.openai.com/siwc/quickstart) before distribution.
@@ -106,6 +107,6 @@ The integration follows OpenAI's [local client guide](https://developers.openai.
 
 ## Engineering
 
-The local path resolves submitted speech and typed Android commands before any cloud work. The account layer loads lazily. Screen capture keeps one latest preview, discards superseded frames and bounds JPEG size before encoding for transport. A generation counter invalidates canceled work. Cloud replies are streamed but cannot become executable previews until completion. Even then, a user must approve the handoff.
+The local path resolves submitted speech and typed Android commands before any cloud work. The account layer loads lazily. Screen capture keeps one latest preview, discards superseded frames and bounds JPEG size before encoding for transport. A generation counter invalidates canceled work. Streamed cloud replies and suggested actions never run directly. Only a new user command enters the local planner.
 
 See [verification and performance](docs/testing.md) for repeatable checks and known limitations.

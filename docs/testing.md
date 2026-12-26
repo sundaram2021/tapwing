@@ -9,14 +9,14 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w io.github.sundaram2021.tapwing.test/io.github.sundaram2021.tapwing.DeviceChecks
 ```
 
-Expect `status=PASS`. The harness checks that **Sign in with ChatGPT** is the only sign-in control, plus **Hands-free**, deferred result panel, timer shortcut and alarm preview. Editing, **Stop** and **Clear** must dismiss the pending **Review** heading.
+Expect `status=PASS`. The harness checks that **Sign in with ChatGPT** is the only sign-in control, plus **Hands-free**, inline status, optional tools and intercepted Android handoffs.
 
-- `fresh_approval=PASS` checks that changing the five-minute timer to ten minutes requires a new preview before handoff.
+- `typed_and_simulated_final=PASS` and `distinct_requests_once=PASS` check that submitted text and final callbacks dispatch once per request. Partial, duplicate and canceled results must not launch anything.
 - `panel=PASS` checks synthetic layout states, including a model label and compact sharing controls. It does not sign in, start screen capture or enter system picture-in-picture.
 - `selection=PASS` requires API 29+. A debug-only editor sends command-like text through **Edit on device → Clean up spaces** and receives the replacement only after confirmation. Older versions skip this check.
 - `keystore=PASS` checks persistence and removal with a separate test key and record. The harness also compresses a synthetic high-entropy image under the small-frame budget and times 1,000 warmed command parses. Parser timing excludes speech, drawing, startup, network and launching destination apps.
 
-## Live viewing and reviewed changes
+## Live viewing and authorized changes
 
 On a disposable emulator only, run the opt-in fixture after installing both APKs. It temporarily changes and restores media volume, creates a uniquely named local test calendar, checks ambiguous and stale moves, verifies the moved event and removes the fixture.
 
@@ -28,7 +28,7 @@ adb shell pm revoke io.github.sundaram2021.tapwing android.permission.READ_CALEN
 adb shell pm revoke io.github.sundaram2021.tapwing android.permission.WRITE_CALENDAR
 ```
 
-Expect volume, calendar_move and status to pass. In split screen, open Sound settings and request “volume 30%”. Check that changing the request cancels approval, then confirm and compare the media slider with the reported step. For screen sharing, try both an app and the entire display. Minimize, navigate in Settings and check the preview follows. Review in PiP and expand: the still should not change as the live preview updates. Pause must clear both images, Resume must only show new pixels and Stop must remove the notification. Repeat with lock and timeout. No sign-in is needed for these checks.
+Expect volume, calendar_move and status to pass. In split screen, open Sound settings and request “volume 30%”. Compare the media slider with the reported step. For screen sharing, try both an app and the entire display. Minimize, navigate in Settings and check the preview follows. Review in PiP and expand: the still should not change as the live preview updates. Pause must clear both images, Resume must only show new pixels and Stop must remove the notification. Repeat with lock and timeout. No sign-in is needed for these checks.
 
 While a debug build is viewing, run `adb shell dumpsys activity service io.github.sundaram2021.tapwing/.capture.ScreenService`. The in-memory sample counts changed thumbnails only, from image acquisition through binding to the preview view. It excludes waiting for an image, scheduling before acquisition, composition, actual display and network time. On one Android 15 Google Play x86_64 emulator run (2 cores, 2816 MiB, SwiftShader), navigating Settings gave 62 samples, p50 47 ms and p95 327 ms. The count held during notification Pause and increased after Resume. Protected pixels weren't inspected. On timeout, verify the pinned window closes and Tapwing reopens normally.
 
@@ -94,7 +94,7 @@ After Android received `am send-trim-memory io.github.sundaram2021.tapwing RUNNI
 
 | Test | Expectation |
 | --- | --- |
-| Airplane mode and no connected account | Typed timers and settings show a preview without sign-in. Only **Review in Android** should launch the destination. |
+| Airplane mode and no connected account | Typed timers and settings launch immediately without sign-in or a review card. |
 | **Settings and help → Use offline commands only** | Appears only with a model selected. Clears the task without forgetting the connection or showing a provider picker. |
 | Mute during listening, then unmute | Voice input stops. Typing stays available. Unmuting alone does not restart listening. |
 | EDGE emulation, 3G and a metered hotspot | The UI accepts Stop. Requests do not silently retry. Confirm upload size separately from latency. |
@@ -105,9 +105,13 @@ After Android received `am send-trim-memory io.github.sundaram2021.tapwing RUNNI
 | Lost connection after a partial action, canceled request, repeated approval | No executable truncated reply. No stale or duplicate launch. |
 | Expired or declined authorization | No paid fallback. Sign in again or return to local commands. |
 
+## Hands-free validation before release
+
+Test new and returning accounts. Decline hands-free, then enable foreground only and verify another app suspends recognition. Opt in to background separately and check notification Stop, lock, revocation, Pause/Resume and three consecutive commands. Missing offline language should offer Speech setup and typing without repeated prompts. Projection needs fresh consent per session and must not enable the mic. Verify a disposable Calendar event cannot move by voice without separate voice-write consent, but a typed move succeeds with Calendar access. Even with voice writes enabled, lock, revoked access, ambiguous events, partial speech, shared text and model proposals must not write.
+
 ## ChatGPT validation before release
 
-ChatGPT is the only cloud provider. Test plain chat consent and a follow-up, then **Clear** and confirm the next cloud question asks again. Verify that each attachment needs separate approval and that canceling the prompt sends nothing.
+ChatGPT is the only cloud provider. Test plain chat consent and a follow-up, then **Clear** and confirm the next cloud question has no previous exchange but retains the setup choice. Verify that each attachment needs separate approval and that canceling the prompt sends nothing.
 
 Use an eligible test account in a system browser. Verify cancellation, a fresh registration, the account-specific model list, a text request, an approved non-sensitive image, renewal, removal of the local connection and revocation. Compare the provider usage dashboard before and after a request. Never put credentials or full request bodies in bug reports.
 
