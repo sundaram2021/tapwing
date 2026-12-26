@@ -90,6 +90,11 @@ fun Instrumentation.checkTasks(results: Bundle) {
         check(items().filterIsInstance<TextView>().any {
             it.text.startsWith("Set a timer for 10 min") && it.text.contains("Calendar")
         })
+        type("Make that fifteen minutes")
+        check(has("Review in Android") && items().filterIsInstance<TextView>().any {
+            it.text.startsWith("Set a timer for 15 min") && it.text.contains("Calendar")
+        })
+        results.putString("timer_correction_tail","PASS")
         results.putString("typed_and_simulated_final","PASS")
         home.dictate(transcript)
         tap("Stop")

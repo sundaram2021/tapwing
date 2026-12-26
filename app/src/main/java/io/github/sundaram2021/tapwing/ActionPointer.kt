@@ -11,6 +11,9 @@ import android.util.TypedValue
 import android.view.View
 import android.view.ViewTreeObserver
 
+/** Keep guidance inside the target, away from its label and the review above it. */
+internal interface ReviewTarget
+
 /** Main-thread, local to Tapwing. A drawable overlay cannot receive or dispatch input. */
 class ActionPointer(private val root: View) : View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
     private var anchor: View? = null
@@ -44,7 +47,9 @@ class ActionPointer(private val root: View) : View.OnAttachStateChangeListener, 
         if (tray?.visibility == View.GONE) tray.onReveal()
         if (!target.isAttachedToWindow || !target.isShown) return
         anchor = target
-        marker.setMessage(caption, kind != Feedback.GUIDE, kind == Feedback.VERIFIED)
+        marker.setMessage(caption, kind != Feedback.GUIDE, kind == Feedback.VERIFIED,
+            inline = kind == Feedback.GUIDE && (target is ReviewTarget || target is android.widget.EditText),
+            arrowInset = target is ReviewTarget)
         root.overlay.add(marker)
         target.addOnAttachStateChangeListener(this)
         root.addOnAttachStateChangeListener(this)
@@ -124,6 +129,8 @@ internal class PointerMark(private val root: View) : Drawable() {
     private var hint = ""
     private var applied = false
     private var verified = false
+    private var inline = false
+    private var arrowInset = false
     private var started = 0L
     private var animate = false
     private var rx = 9f * d
@@ -131,10 +138,13 @@ internal class PointerMark(private val root: View) : Drawable() {
     private var x = 0f
     private var y = 0f
 
-    fun setMessage(message: String, action: Boolean, confirmed: Boolean = false) {
+    fun setMessage(message: String, action: Boolean, confirmed: Boolean = false,
+                   inline: Boolean = false, arrowInset: Boolean = false) {
         hint = message.take(480)
         applied = action
         verified = confirmed
+        this.inline = inline
+        this.arrowInset = arrowInset
         label = null
         started = SystemClock.uptimeMillis()
         animate = message.isNotEmpty() && !verified && ValueAnimator.areAnimatorsEnabled()
@@ -142,8 +152,8 @@ internal class PointerMark(private val root: View) : Drawable() {
     }
 
     fun move(left: Float, top: Float, width: Int = 0, height: Int = 0) {
-        val radiusX = (width * .48f).coerceIn(9f * d, 46f * d)
-        val radiusY = (height * .48f).coerceIn(9f * d, 24f * d)
+        val radiusX = if (inline) width / 2f else (width * .48f).coerceIn(9f * d, 46f * d)
+        val radiusY = if (inline) height / 2f else (height * .48f).coerceIn(9f * d, 24f * d)
         if (x == left && y == top && rx == radiusX && ry == radiusY) return
         rx = radiusX
         ry = radiusY
@@ -162,8 +172,13 @@ internal class PointerMark(private val root: View) : Drawable() {
         val down = y < height / 2f
         canvas.save()
         canvas.translate(x, y)
-        canvas.scale(if (right) 1f else -1f, if (down) 1f else -1f)
         val elapsed = if (animate && callback != null) SystemClock.uptimeMillis() - started else 400L
+        if (inline) {
+            drawInline(canvas, elapsed)
+            canvas.restore()
+            return
+        }
+        canvas.scale(if (right) 1f else -1f, if (down) 1f else -1f)
         if (verified) {
             canvas.scale(if (right) 1f else -1f, if (down) 1f else -1f)
             drawVerified(canvas)
@@ -201,6 +216,23 @@ internal class PointerMark(private val root: View) : Drawable() {
         canvas.translate(12f * d, 8f * d)
         caption.draw(canvas)
         canvas.restore()
+    }
+
+    private fun drawInline(canvas: Canvas, elapsed: Long) {
+        if (rx < 10f * d || ry < 10f * d) return
+        brush.style = Paint.Style.STROKE
+        brush.strokeWidth = 2f * d
+        brush.color = MINT
+        val inset = 3f * d
+        val corner = minOf(ry - inset, if (arrowInset) 23f * d else 6f * d)
+        canvas.drawRoundRect(-rx + inset, -ry + inset, rx - inset, ry - inset, corner, corner, brush)
+        if (!arrowInset || rx < 62f * d || ry < 18f * d) return
+        val progress = (elapsed / 140f).coerceAtMost(1f)
+        if (progress < 1f) invalidateSelf()
+        canvas.translate(-rx + (13f + 6f * progress) * d, -6f * d)
+        canvas.scale(.55f * d, .55f * d)
+        brush.style = Paint.Style.FILL
+        canvas.drawPath(cursor, brush)
     }
 
     private fun drawVerified(canvas: Canvas) {

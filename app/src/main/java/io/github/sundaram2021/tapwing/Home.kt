@@ -298,7 +298,7 @@ class Home(private val ctx: Context) {
         val heading = text("", 16, INK, true)
         val clear = text("Clear",14,ACCENT,true)
         val preview = ScreenPreview(ctx)
-        val action = text("",15,WHITE,true)
+        val action: TextView = object : TextView(ctx), ReviewTarget {}
         val read = icon(R.drawable.ic_read,"Read response",ACCENT,LIGHT)
         val share = icon(R.drawable.ic_export,"Share response",ACCENT,LIGHT)
         val response = text("",16).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
@@ -326,9 +326,13 @@ class Home(private val ctx: Context) {
             response.setTextIsSelectable(true)
             result.add(response,top=9)
             action.apply {
+                textSize = 15f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(color(WHITE))
                 background = ripple(INK,26)
                 gravity = Gravity.CENTER
-                pad(10,14)
+                minHeight = 48.dp()
+                pad(36,12)
                 visibility = View.GONE
             }
             result.add(action, top=12)
@@ -418,8 +422,12 @@ class Home(private val ctx: Context) {
         quit.visibility = if (expanded && !active) View.VISIBLE else View.GONE
         scroll.visibility = if (header.visibility == View.VISIBLE || subtitle.visibility == View.VISIBLE ||
             result.visibility == View.VISIBLE || liveSlot.visibility == View.VISIBLE) View.VISIBLE else View.GONE
-        menu.visibility = if (state.minimized) View.GONE else View.VISIBLE
-        entry.visibility = menu.visibility
+        val menuHost = if (phase == Feedback.QUESTION && !state.minimized && !state.screenSharing) header else composer
+        if (menu.parent !== menuHost) {
+            (menu.parent as ViewGroup).removeView(menu)
+            menuHost.addView(menu, 0, LayoutParams(48.dp(), 48.dp()))
+        }
+        entry.visibility = if (state.minimized) View.GONE else View.VISIBLE
         title.text = when {
             !state.minimized && headline.isNotBlank() -> headline
             state.screenSharing -> when {

@@ -368,6 +368,7 @@ class DeviceChecks : Instrumentation() {
                 checkBrowserReturn(vault)
                 results.putString("local_browser_return", "PASS")
                 runOnMainSync { checkPanel(activity) }
+                checkReviewGuide(activity)
                 results.putString("panel", "PASS")
                 checkPointer(activity)
                 results.putString("short_preview","PASS")
@@ -424,7 +425,7 @@ class DeviceChecks : Instrumentation() {
         home.entry.setText("Open my poster and make the title yellow")
         home.feedback(Feedback.QUESTION, "Which poster?")
         capture(home, "question", 296)
-        check(home.stop.right == stopEdge && home.entry.width >= 48 * density)
+        check(home.stop.right == stopEdge && home.entry.width >= 136 * density)
         check(home.send.visibility == View.VISIBLE && home.mic.visibility == View.VISIBLE)
         home.reset()
         home.renderSession(idle.copy(signedIn = true))
@@ -453,6 +454,68 @@ class DeviceChecks : Instrumentation() {
         capture(home, "review", 360)
         home.status("Listening…", "Tap Stop to cancel", true)
         check(home.stop.visibility == View.VISIBLE && home.send.visibility == View.GONE)
+    }
+
+    private fun checkReviewGuide(activity: Activity) {
+        lateinit var home: Home
+        val density = activity.resources.displayMetrics.density
+        runOnMainSync {
+            home = Home(activity)
+            home.renderSession(SessionState())
+            activity.addContentView(home.windowContent, ViewGroup.LayoutParams(-1, -1))
+            home.entry.setText("Tell me the time then set a timer for five minutes")
+        }
+        fun review(name: String, detail: String, button: String, hint: String) {
+            runOnMainSync {
+                home.show(detail, button = button, approval = button != "Next step")
+                home.feedback(Feedback.QUESTION, hint)
+            }
+            waitForIdleSync()
+            var failure: Throwable? = null
+            runOnMainSync {
+                failure = runCatching {
+                    val root = home.windowContent
+                    val action = home.reviewAction
+                    val pointer = ActionPointer(root)
+                    fun draw() = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+                        .also { root.draw(Canvas(it)) }
+                    val before = draw()
+                    pointer.point(action, hint, kind = Feedback.GUIDE)
+                    pointer.onPreDraw()
+                    val after = draw()
+                    val rect = android.graphics.Rect()
+                    action.getDrawingRect(rect)
+                    root.offsetDescendantRectToMyCoords(action, rect)
+                    val inset = (36 * density).roundToInt()
+                    var marked = false
+                    val row = IntArray(root.width)
+                    val guided = IntArray(root.width)
+                    for (y in 0 until root.height) {
+                        before.getPixels(row, 0, root.width, 0, y, root.width, 1)
+                        after.getPixels(guided, 0, root.width, 0, y, root.width, 1)
+                        for (x in row.indices) if (row[x] != guided[x]) {
+                            check(rect.contains(x, y)) { "Guide outside confirmation: $name" }
+                            check(x < rect.left + inset || x >= rect.right - inset ||
+                                y < rect.top + action.paddingTop || y >= rect.bottom - action.paddingBottom)
+                            marked = true
+                        }
+                    }
+                    check(marked)
+                    if (argumentsForPreview) targetContext.openFileOutput("$name.png", 0).use {
+                        after.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                    pointer.clear()
+                    before.recycle()
+                    after.recycle()
+                }.exceptionOrNull()
+            }
+            failure?.let { throw it }
+        }
+        review("next", "7:12 AM\nNext: Set a timer for 5 min", "Next step", "Review the next step")
+        review("five", "Set a timer for 5 min", "Review in Android", "Review before opening")
+        runOnMainSync { home.entry.setText("Make that ten minutes") }
+        review("ten", "Set a timer for 10 min", "Review in Android", "Review before opening")
+        runOnMainSync { (home.windowContent.parent as ViewGroup).removeView(home.windowContent) }
     }
 
     private fun checkPointer(activity: Activity) {
