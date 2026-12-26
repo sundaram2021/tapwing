@@ -1,8 +1,10 @@
 package io.github.sundaram2021.tapwing.capture
 
 import android.app.*
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -33,11 +35,17 @@ class ScreenService : Service() {
     private val callbacks = object : MediaProjection.Callback() {
         override fun onStop() { finishCapture() }
     }
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) finishCapture()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         thread.start()
         worker = Handler(thread.looper)
+        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
 
     override fun onBind(intent: Intent?) = null
@@ -45,13 +53,13 @@ class ScreenService : Service() {
     @Suppress("DEPRECATION")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val grant = intent?.getParcelableExtra<Intent>("grant")
-        if (grant == null) {
+        if (grant == null || getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
             finishCapture()
             return START_NOT_STICKY
         }
         if (projection != null) return START_NOT_STICKY
-        val note = notification()
         try {
+            val note = notification()
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(42, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             } else startForeground(42, note)
@@ -111,14 +119,16 @@ class ScreenService : Service() {
 
     private fun notification(): Notification {
         val nm = getSystemService(NotificationManager::class.java)
-        val id = "screen"
+        val id = CHANNEL
         nm.createNotificationChannel(NotificationChannel(id, "Screen sharing", NotificationManager.IMPORTANCE_LOW))
         val preview = PendingIntent.getActivity(this, 1,
             Intent(this, MainActivity::class.java).setAction(PREVIEW).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 2, Intent(this, ScreenService::class.java).setAction("STOP"),
             PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, id)
+        return Notification.Builder(this, id).apply {
+            if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
             .setContentTitle("Tapwing • Screen sharing")
             .setContentText("Tap to review the latest frame. Stops after 60 seconds.")
             .setSmallIcon(R.drawable.ic_app).setOngoing(true).setContentIntent(preview)
@@ -132,6 +142,7 @@ class ScreenService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(screenOff)
         clear()
         projection?.unregisterCallback(callbacks)
         screen?.release()
@@ -147,6 +158,7 @@ class ScreenService : Service() {
     }
 
     companion object {
+        const val CHANNEL = "screen"
         const val PREVIEW = "io.github.sundaram2021.tapwing.REVIEW"
         private val buffer = AtomicReference<Bitmap?>()
         private val state = lazy { MutableStateFlow(false) }
