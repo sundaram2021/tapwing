@@ -19,6 +19,9 @@ class TaskPlanTest {
         assertEquals(listOf(Step.Lookup("Creative review")),TaskPlan.parse("When is Creative review on my calendar?"))
         assertEquals(listOf(Step.Change(DeviceChange.Move("Crit"))),
             TaskPlan.parse("What time is Crit on my calendar and move it to tomorrow?"))
+        assertEquals(listOf(Step.Change(DeviceChange.Move("Show and Tell")),Step.Handoff(Command.Open("Calendar"))),
+            TaskPlan.parse("Move Show and Tell to tomorrow then open Calendar"))
+        assertEquals(listOf(Step.Lookup("Show and Tell")),TaskPlan.parse("When is Show and Tell on my calendar?"))
         assertNull(TaskPlan.parse("What time is that on my calendar?"))
         assertTrue(TaskPlan.refersToEvent("Please move that event to tomorrow."))
         assertNull(TaskPlan.parse("Move that event to tomorrow"))

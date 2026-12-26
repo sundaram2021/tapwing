@@ -41,7 +41,19 @@ object TaskPlan {
     }
 
     private fun clean(text: String) = text.trim().replaceFirst(polite, "")
-    private fun clauses(text: String) = separator.split(text, limit = 7).map(::clean)
+    private fun clauses(text: String): List<String> {
+        val parts = mutableListOf<String>()
+        var start = 0
+        for (match in separator.findAll(text)) {
+            val clause = clean(text.substring(start, match.range.first))
+            if (clause.startsWith("move ", true) && !clause.endsWith(" to tomorrow", true)) continue
+            if (clause.startsWith("when is ", true) && !lookup.matches(clause)) continue
+            parts.add(clause)
+            start = match.range.last + 1
+            if (parts.size == 6) break
+        }
+        return parts + clean(text.substring(start))
+    }
 
     fun posterEdits(text: String): List<String>? {
         val parts = clauses(text)
