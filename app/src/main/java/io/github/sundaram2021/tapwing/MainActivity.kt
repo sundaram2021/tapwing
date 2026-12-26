@@ -807,7 +807,7 @@ open class MainActivity : Activity() {
             val answer = TaskPlan.volumeAnswer(request)
             if (answer != null || request.first().isDigit() || request.first() in "+-−." ||
                 request.startsWith("minus ",true) || request.startsWith("negative ",true)) {
-                spoken = spoken || spokenTail
+                spoken = spokenTail
                 return runSteps(listOf(answer ?: Step.AskVolume) + pending)
             }
         }
