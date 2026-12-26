@@ -779,9 +779,9 @@ open class MainActivity : Activity() {
                 if (!foreground || !hasWindowFocus() || ui.entry.hasFocus()) return@work ui.show("Return to Tapwing and try again.")
                 calculatorLaunched = true
                 val actual = access.run(calculation) {
-                    revision.valid(ticket) && prefs.getBoolean("calculator",false) &&
+                    prefs.getBoolean("calculator",false) &&
                         !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked &&
-                        getSystemService(android.os.PowerManager::class.java).isInteractive
+                        getSystemService(android.os.PowerManager::class.java).isInteractive && revision.valid(ticket)
                 }
                 ui.show("Calculator shows $actual.",true)
             }

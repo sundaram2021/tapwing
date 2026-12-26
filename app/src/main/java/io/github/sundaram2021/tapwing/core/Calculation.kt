@@ -44,6 +44,18 @@ interface Keypad {
     suspend fun press(expected: Display, key: Char): Boolean
 }
 
+/** No suspension or dispatcher hop between the last checks and the platform action. */
+internal inline fun <T : Any> dispatchKey(
+    expected: Display,
+    resolve: () -> T?,
+    display: () -> Display?,
+    authorized: () -> Boolean,
+    click: (T) -> Boolean
+): Boolean {
+    val button = resolve() ?: return false
+    return display() == expected && authorized() && click(button)
+}
+
 /** Never repeat a click, even if Android loses its acknowledgement. */
 suspend fun Calculation.enter(pad: Keypad, allowed: () -> Boolean): String = withTimeout(6000) {
     suspend fun await(ready: (Display) -> Boolean): Display {

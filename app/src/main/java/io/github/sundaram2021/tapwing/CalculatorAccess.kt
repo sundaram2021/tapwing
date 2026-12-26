@@ -8,15 +8,17 @@ import android.view.accessibility.AccessibilityNodeInfo
 import io.github.sundaram2021.tapwing.core.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.yield
 
 class CalculatorAccess : AccessibilityService() {
     companion object {
-        var connected: CalculatorAccess? = null
+        @Volatile var connected: CalculatorAccess? = null
             private set
         private val packages = listOf("com.google.android.calculator", "com.android.calculator2")
     }
 
-    private var generation = 0L
+    @Volatile private var generation = 0L
 
     override fun onServiceConnected() { connected = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -38,7 +40,7 @@ class CalculatorAccess : AccessibilityService() {
             .single()
         val pkg = checkNotNull(intent.component).packageName
         val ticket = ++generation
-        fun valid() = generation == ticket && connected === this && allowed()
+        fun valid() = allowed() && generation == ticket && connected === this
         check(valid())
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return task.enter(Pad(pkg, ::valid), ::valid)
@@ -82,11 +84,16 @@ class CalculatorAccess : AccessibilityService() {
             return display
         }
 
-        override suspend fun press(expected: Display, key: Char): Boolean = withContext(Dispatchers.IO) {
-            val button = verifiedButton(expected, key) ?: return@withContext false
-            // Cross-process lookups can stall. Process pending Stop/lock changes before dispatch.
-            if (!withContext(Dispatchers.Main) { valid() }) return@withContext false
-            button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        override suspend fun press(expected: Display, key: Char): Boolean {
+            // Drain queued interruption callbacks before resolving any node.
+            yield()
+            return withContext(Dispatchers.IO) {
+                dispatchKey(expected,
+                    resolve = { verifiedButton(expected, key) },
+                    display = { readDisplay() },
+                    authorized = { valid() && isActive },
+                    click = { it.performAction(AccessibilityNodeInfo.ACTION_CLICK) })
+            }
         }
 
         private fun verifiedButton(expected: Display, key: Char): AccessibilityNodeInfo? {
@@ -100,9 +107,9 @@ class CalculatorAccess : AccessibilityService() {
             }
             val root = root() ?: return null
             val button = root.node(id) ?: return null
-            if (snapshot(root) != expected || !button.refresh() || !button.isEnabled ||
+            if (root.windowId != expected.window || !button.refresh() || !button.isEnabled ||
                 !button.isClickable || !button.isVisibleToUser || button.isEditable ||
-                button.viewIdResourceName != "$pkg:id/$id" || root()?.windowId != expected.window) return null
+                button.viewIdResourceName != "$pkg:id/$id") return null
             return button
         }
     }

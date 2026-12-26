@@ -23,9 +23,10 @@ class HandsFree(
     private val prefs = context.getSharedPreferences("voice-setup", Context.MODE_PRIVATE)
     private var busy = false
     private var failures = 0
-    private var ready = false
-    private var pendingSpeech = false
-    internal val canPress get() = ready && !pendingSpeech && allowed() && prefs.getBoolean("calculator", false)
+    @Volatile private var ready = false
+    @Volatile private var pendingSpeech = false
+    @Volatile private var speechRevision = 0L
+    internal val canPress get() = allowed() && prefs.getBoolean("calculator", false) && ready && !pendingSpeech
     private val readTimeout = Runnable { end(false, "Readback timed out") }
     private val timeout = Runnable { end(false, "Speech timed out. Try again.") }
     private val listen = Runnable { arm() }
@@ -36,6 +37,7 @@ class HandsFree(
 
     fun start() {
         input.onSpeech = {
+            speechRevision++
             pendingSpeech = true
             ready = false
         }
@@ -101,7 +103,8 @@ class HandsFree(
                         if (!calculation.authorized(reply)) return speak("The calculation did not match. Nothing entered.")
                     }
                     status("Checking Calculator")
-                    val actual = access.run(calculation) { canPress }
+                    val initialSpeech = speechRevision
+                    val actual = access.run(calculation) { canPress && initialSpeech == speechRevision }
                     "Calculator shows $actual."
                 }
                 step == Step.Time ->

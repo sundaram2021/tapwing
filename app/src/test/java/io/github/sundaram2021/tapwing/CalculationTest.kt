@@ -97,6 +97,28 @@ data: {"type":"response.completed","response":{"status":"completed","output":[{"
         }
     }
 
+    @Test fun invalidateAtDispatchBoundary() {
+        val expected = Display(3, "18", null)
+        for (change in listOf("focus", "window", "formula", "speech", "lock", "cancel", "none")) {
+            var authorized = true
+            var clicks = 0
+            val sent = dispatchKey(expected,
+                resolve = { "multiply" },
+                display = {
+                    when (change) {
+                        "focus" -> null
+                        "window" -> expected.copy(window = 4)
+                        "formula" -> expected.copy(formula = "19")
+                        else -> expected.also { authorized = change == "none" }
+                    }
+                },
+                authorized = { authorized },
+                click = { clicks++; true })
+            assertEquals(change, change == "none", sent)
+            assertEquals(change, if (sent) 1 else 0, clicks)
+        }
+    }
+
     @Test fun readbackOnlyFromFinalDisplay() = runBlocking {
         val pad = Fake()
         assertEquals("126", task.enter(pad) { true })
