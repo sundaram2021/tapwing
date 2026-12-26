@@ -160,7 +160,7 @@ internal class PointerMark(private val root: View) : Drawable() {
         val w = caption.width + 24f * d
         val h = caption.height + 16f * d
         val left = (if (right) x else x - w).coerceIn(0f, width - w)
-        val distance = if (applied) 34f * d else ry + 25f * d
+        val distance = if (applied) 34f * d else ry + 23f * d
         val top = if (down) y + distance else y - distance - h
         if (top < 0 || top + h > height) return
         canvas.save()
