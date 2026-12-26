@@ -440,6 +440,8 @@ class DeviceChecks : Instrumentation() {
                 } finally { prefs.edit().clear().commit() }
                 checkPermissionPause(activity as SpeechFixtureActivity)
                 results.putString("pause_during_permission", "PASS")
+                checkDirectCancellation(activity)
+                results.putString("direct_stop_around_dispatch", "PASS")
                 checkRepeatedRetry(activity)
                 results.putString("single_recovery_listener", "PASS")
                 checkListeningNotification(activity)
@@ -723,6 +725,58 @@ class DeviceChecks : Instrumentation() {
                 check(activity.direct.starts == if (pause == "none") 1 else 0)
             }
             activity.pauseHandsFree()
+            activity.supported = false
+        }
+    }
+
+    private fun checkDirectCancellation(activity: SpeechFixtureActivity) {
+        val root = activity.window.decorView
+        val input = activity.direct
+        val initial = input.starts
+        fun click(label: String) {
+            val button = root.items().single { it.contentDescription == label && it.isShown }
+            check(button.isEnabled && button.performClick())
+        }
+        fun stopped() {
+            check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "Stopped" })
+            check(root.items().none { it.contentDescription == "Stop" && it.isShown })
+            check(activity.requested == null && ListeningService.active == null)
+        }
+        runOnMainSync {
+            activity.supported = true
+            activity.requested = null
+            activity.beforeDispatch = { click("Stop") }
+            activity.retrySpeech(false)
+            activity.beforeDispatch = null
+            check(input.starts == initial) { "Canceled while installing callbacks but dispatched listen" }
+            stopped()
+
+            val support = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            activity.pendingSupport = support
+            click("Speak")
+            click("Stop")
+            support.complete(true)
+            activity.pendingSupport = null
+        }
+        waitForIdleSync()
+        runOnMainSync {
+            stopped()
+            check(input.starts == initial && activity.releasedProbes == activity.probes)
+            input.deferReady = true
+            click("Speak")
+            check(input.starts == initial + 1)
+            click("Stop")
+            stopped()
+        }
+        SystemClock.sleep(1415)
+        runOnMainSync {
+            input.onReady()
+            input.partial("18 times")
+            input.final("18 times 7")
+            input.failed(Voice.UNAVAILABLE)
+            stopped()
+            check(input.starts == initial + 1)
+            input.deferReady = false
             activity.supported = false
         }
     }

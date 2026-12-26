@@ -84,15 +84,23 @@ internal class SpeechFixtureActivity : MainActivity() {
     override fun hasMicPermission() = granted
     override fun askForMic(code: Int) { requested = code }
     var releasedProbes = 0
+    var pendingSupport: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
+    var beforeDispatch: (() -> Unit)? = null
     override fun directInput(): DirectTurn = object : DirectTurn, StartupSpeech by direct {
         private var checked = false
         override suspend fun languageInstalled(): Boolean {
             check(!checked)
             probes++
             if (stallProbe) kotlinx.coroutines.awaitCancellation()
-            checked = packInstalled || supportsCommandLocale(emptyList(), Voice.commandLocale)
+            checked = pendingSupport?.await() ?: (packInstalled || supportsCommandLocale(emptyList(), Voice.commandLocale))
             return checked
         }
+        override var onReady: () -> Unit
+            get() = direct.onReady
+            set(value) {
+                direct.onReady = value
+                beforeDispatch?.invoke()
+            }
         override fun listen(partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit) {
             check(checked && granted)
             checked = false
@@ -126,13 +134,14 @@ internal class ControlledSpeech : StartupSpeech {
     val spoken = LinkedBlockingQueue<String>()
     var stopped = false
     var starts = 0
+    var deferReady = false
 
     override fun listen(partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit) {
         this.failed = failed
         this.partial = partial
         this.final = final
         starts++
-        onReady()
+        if (!deferReady) onReady()
     }
 
     override fun read(text: String, done: () -> Unit, failed: () -> Unit) {

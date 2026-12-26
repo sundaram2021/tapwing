@@ -1454,8 +1454,9 @@ open class MainActivity : Activity() {
         if (session.state.muted) return toast("Unmute to use voice.")
         session.begin()
         if (!hasLocalSpeech()) return languageSetup(retryContinuous = false, unavailable = true)
-        speechProbe = tasks.launch {
+        val probe = tasks.launch(start = CoroutineStart.LAZY) {
             directInput().use { turn ->
+                ui.checkingSpeech = true
                 var timedOut = false
                 val installed = try {
                     withTimeout(3000) { turn.languageInstalled() }
@@ -1466,6 +1467,8 @@ open class MainActivity : Activity() {
                     throw e
                 } catch (_: RuntimeException) {
                     null
+                } finally {
+                    if (speechProbe === coroutineContext.job) ui.checkingSpeech = false
                 }
                 ensureActive()
                 if (!foreground || !canExecute() || !session.canListen || setup || startingLease || microphoneLease ||
@@ -1479,12 +1482,17 @@ open class MainActivity : Activity() {
                 }
                 if (!installed) return@use languageSetup(false, unavailable = false)
                 ui.clearSpeechSetup()
-                if (!hasMicPermission()) {
+                val granted = hasMicPermission()
+                ensureActive()
+                speechProbe = null
+                if (!granted) {
                     permissionRequest = MIC
                     askForMic(MIC)
                 } else dictate(turn)
             }
         }
+        speechProbe = probe
+        probe.start()
     }
 
     internal fun dictate(input: Speech) {
@@ -1534,6 +1542,7 @@ open class MainActivity : Activity() {
             ui.root.postDelayed(timeout, 8000)
             input.onReady = ::ready
         } else ready()
+        if (!current()) return
         input.listen({}, { final ->
             if (current()) {
                 cancelDictationTimeout()
