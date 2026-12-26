@@ -20,15 +20,15 @@ class HandsFree(
     private val validate: suspend (Model, String) -> String = { selected, request ->
         chat.ask(selected, request, null, null, null, calculator = true) {}
     },
-    private val calculator: suspend (Calculation, () -> Boolean) -> String? = { task, valid ->
-        CalculatorAccess.connected?.run(task, valid)
-    }
+    private val calculator: (suspend (Calculation, () -> Boolean) -> String)? = null
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val scope = MainScope()
     private val prefs = context.getSharedPreferences("voice-setup", Context.MODE_PRIVATE)
     private var busy = false
     private var action: Job? = null
+    private var interrupted = false
+    private val correction = "Please say the full calculation again, including both numbers and the operation."
     private var failures = 0
     @Volatile private var ready = false
     @Volatile private var pendingSpeech = false
@@ -54,6 +54,7 @@ class HandsFree(
 
     fun start() {
         input.onSpeech = {
+            if (action != null) interrupted = true
             supersede()
             pendingSpeech = true
             ready = false
@@ -62,7 +63,11 @@ class HandsFree(
             ready = true
             handler.removeCallbacks(timeout)
             handler.postDelayed(timeout, 30000)
-            if (!busy) status("Listening")
+            if (interrupted && !busy && !pendingSpeech) {
+                interrupted = false
+                busy = true
+                scope.launch { speak("Request canceled. $correction", prompt = true) }
+            } else if (!busy) status("Listening")
         }
         arm()
     }
@@ -72,12 +77,14 @@ class HandsFree(
         ready = false
         handler.postDelayed(timeout, 6000)
         input.listen({ input.onSpeech(); control(it) }, { phrase ->
+            val correcting = interrupted || action != null
             // A recognizer can deliver a final transcript without onset or partials.
             supersede()
             pendingSpeech = false
             ready = false
             handler.removeCallbacks(timeout)
             failures = 0
+            interrupted = false
             if (control(phrase)) return@listen
             if (!busy) {
                 busy = true
@@ -88,7 +95,7 @@ class HandsFree(
                     withTimeoutOrNull(6500) { while (!ready) delay(25) }
                     if (!ready || !allowed()) return@launch end(false, "Voice controls unavailable")
                     if (request != speechRevision) return@launch
-                    execute(phrase, request)
+                    execute(phrase, request, correcting)
                 }
                 action?.start()
             }
@@ -113,12 +120,14 @@ class HandsFree(
         }
     }
 
-    private suspend fun execute(text: String, request: Long) {
+    private suspend fun execute(text: String, request: Long, correcting: Boolean) {
         val calculation = Calculation.parse(text)
         val step = if (calculation == null) TaskPlan.parse(text)?.singleOrNull() else null
         val message = try {
             when {
                 calculation != null && prefs.getBoolean("calculator",false) -> {
+                    val access = calculator ?: CalculatorAccess.connected?.let { it::run }
+                        ?: return speak("Enable Tapwing Calculator access in Android settings.")
                     if (model != null) {
                         status("Asking ChatGPT")
                         val reply = withTimeout(12000) { validate(model, text) }
@@ -128,8 +137,7 @@ class HandsFree(
                     }
                     status("Checking Calculator")
                     if (!canPress || request != speechRevision) return speak("Calculation interrupted.")
-                    val actual = calculator(calculation) { canPress && request == speechRevision }
-                        ?: return speak("Enable Tapwing Calculator access in Android settings.")
+                    val actual = access(calculation) { canPress && request == speechRevision }
                     "Calculator shows $actual."
                 }
                 step == Step.Time ->
@@ -137,6 +145,7 @@ class HandsFree(
                 step == Step.Date ->
                     java.text.DateFormat.getDateInstance().format(Date())
                 calculation != null -> "Allow Calculator in optional access first."
+                correcting || text.contains("meant", ignoreCase = true) -> return speak(correction, prompt = true)
                 else -> "Ask for a calculation, time or date."
             }
         } catch (_: TimeoutCancellationException) {
@@ -151,7 +160,7 @@ class HandsFree(
         if (request == speechRevision) speak(message)
     }
 
-    private suspend fun speak(message: String) {
+    private suspend fun speak(message: String, prompt: Boolean = false) {
         currentCoroutineContext().ensureActive()
         action = null
         while (pendingSpeech) delay(25)
@@ -160,6 +169,12 @@ class HandsFree(
         handler.postDelayed(readTimeout, 15000)
         output.read(message, {
             handler.removeCallbacks(readTimeout)
+            if (prompt) {
+                // The recognizer is already armed. Accept the answer immediately after the prompt.
+                busy = false
+                if (ready && !pendingSpeech) status("Listening")
+                return@read
+            }
             // Keep the recognizer alive until any overlapping Stop has a final result.
             scope.launch {
                 delay(350)

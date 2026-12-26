@@ -71,14 +71,17 @@ internal fun checkListeningNotification(activity: Activity) {
 private class ControlledSpeech : StartupSpeech {
     override var onSpeech: () -> Unit = {}
     override var onReady: () -> Unit = {}
+    lateinit var failed: (String) -> Unit
     lateinit var partial: (String) -> Unit
     lateinit var final: (String) -> Unit
     lateinit var finishReading: () -> Unit
     val reading = java.util.concurrent.CountDownLatch(1)
+    val spoken = LinkedBlockingQueue<String>()
     var stopped = false
     var starts = 0
 
     override fun listen(partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit) {
+        this.failed = failed
         this.partial = partial
         this.final = final
         starts++
@@ -87,6 +90,7 @@ private class ControlledSpeech : StartupSpeech {
 
     override fun read(text: String, done: () -> Unit, failed: () -> Unit) {
         finishReading = done
+        spoken.add(text)
         reading.countDown()
     }
 
@@ -105,7 +109,24 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
     try {
         prefs.edit().putBoolean("enabled",true).putBoolean("cross",true).putBoolean("calculator",true).putBoolean("paused",false).apply()
         prefs.edit().putBoolean("cloud", true).apply()
-        for (phrase in listOf("cancel please", "never mind", "no I meant eight", "18 times 8")) {
+        if (CalculatorAccess.connected == null) {
+            val input = ControlledSpeech()
+            val output = ControlledSpeech()
+            var asked = false
+            lateinit var missing: HandsFree
+            runOnMainSync {
+                missing = HandsFree(activity, chat, io.github.sundaram2021.tapwing.cloud.Model("test", "test"),
+                    {}, { _, _ -> missing.close() }, input, output,
+                    validate = { _, _ -> asked = true; error("Unexpected cloud call") })
+                missing.start()
+                input.final("18 times 7")
+            }
+            try {
+                check(output.spoken.poll(3, TimeUnit.SECONDS)?.contains("Enable Tapwing Calculator") == true)
+                check(!asked)
+            } finally { runOnMainSync { missing.close() } }
+        }
+        for (phrase in listOf("cancel please", "never mind", "no I meant eight", "18 times 8", "no match", "no eight")) {
             val input = ControlledSpeech()
             val output = ControlledSpeech()
             val waiting = LinkedBlockingQueue<kotlin.coroutines.Continuation<String>>()
@@ -130,7 +151,10 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 val stale = checkNotNull(waiting.poll(3, TimeUnit.SECONDS))
                 runOnMainSync {
                     if (phrase == "no I meant eight") input.partial("no")
-                    input.final(phrase)
+                    if (phrase == "no match") {
+                        input.onSpeech()
+                        input.failed(Voice.SILENCE)
+                    } else input.final(phrase)
                 }
                 if (phrase == "18 times 8" || phrase.startsWith("no")) {
                     check(output.reading.await(3, TimeUnit.SECONDS))
@@ -139,6 +163,16 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
                 runOnMainSync { stale.resumeWith(Result.success("CALCULATE 18*7")) }
                 waitForIdleSync()
                 check(clicks.toList() == if (phrase == "18 times 8") listOf("18*8") else emptyList<String>())
+                if (phrase.startsWith("no")) {
+                    check(output.spoken.remove().contains("full calculation"))
+                    runOnMainSync {
+                        output.finishReading()
+                        input.onSpeech()
+                        input.final("18 times 8")
+                    }
+                    check(output.spoken.poll(3, TimeUnit.SECONDS) == "Calculator shows 144.")
+                    check(clicks.toList() == listOf("18*8"))
+                }
             } finally {
                 runOnMainSync { session.close() }
             }
