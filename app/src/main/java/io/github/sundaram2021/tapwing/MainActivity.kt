@@ -103,6 +103,7 @@ open class MainActivity : Activity() {
     private var timerPending = false
     private var volumeQuestion: List<Step>? = null
     private var spoken = false
+    private var hasFeedback = false
     private var preparingChange = false
 
     override fun onCreate(state: Bundle?) {
@@ -227,6 +228,7 @@ open class MainActivity : Activity() {
                         ui.show("Screen changed. Ask again to review the action.")
                     }
                     if (reviewingCapture) {
+                        clearPointer()
                         enlarged?.dismiss()
                         if (ui.preview.marker != null) ui.show("Screen changed. Review a fresh frame for guidance.")
                     }
@@ -524,6 +526,7 @@ open class MainActivity : Activity() {
     private fun busy() = voiceBusy() || ScreenService.isSharing
     private fun invalidate() {
         clearPointer()
+        hasFeedback = false
         revision.next()
         pendingMove = null
         pendingLookup = null
@@ -616,7 +619,6 @@ open class MainActivity : Activity() {
         attachment = null
         sharedText = null
         ui.reset()
-        ui.status()
     }
 
     /** Serializes UI ownership, while allowing a local request to cancel pending network I/O. */
@@ -659,7 +661,7 @@ open class MainActivity : Activity() {
             } finally {
                 if (revision.valid(id)) {
                     answering = false
-                    if (talk == null) ui.status()
+                    if (talk == null && !hasFeedback) ui.status()
                     else if (talk?.waiting == true) endTalk()
                 }
             }
@@ -667,6 +669,7 @@ open class MainActivity : Activity() {
     }
 
     private fun feedback(kind: Feedback, message: String) {
+        hasFeedback = true
         ui.feedback(kind, message)
         if (spoken && foreground && session.canListen && talk == null) {
             voice.read(message, {}, {})
@@ -919,6 +922,7 @@ open class MainActivity : Activity() {
                     } else {
                         ui.show("Applying on device…")
                         work("Checking result…", "On this phone") { ticket ->
+                            ui.feedback(Feedback.ACTING,"Checking result…")
                             if (foreground && !session.state.minimized && ui.reveal(ui.response)) {
                                 pointer.value.point(ui.response,review.button,kind = Feedback.ACTING)
                             }
