@@ -5,8 +5,10 @@ import io.github.sundaram2021.tapwing.cloud.Transport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -19,6 +21,31 @@ import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+
+// Activity and service clients share a single rotating registration on this device.
+private val refreshLock = Mutex()
+
+internal fun credentials(record: JSONObject, response: JSONObject, receivedAt: Long): JSONObject {
+    val scopes = response.optString("scope", record.optString("scope"))
+    if ("chatgpt.tokens.use.direct" !in scopes.split(' ')) {
+        return JSONObject().put("host", record.getString("host"))
+            .put("client", record.getString("client")).put("sub", record.getString("sub"))
+    }
+    val access = response.getString("access_token")
+    require(access.isNotBlank() && response.optString("token_type", "Bearer").equals("Bearer", true))
+    val lifetime = response.getLong("expires_in")
+    require(lifetime > 0)
+    return JSONObject(record.toString()).put("access", access)
+        .put("until", receivedAt + lifetime).put("scope", scopes)
+        .put("refresh", response.optString("refresh_token", record.optString("refresh")))
+}
+
+private fun JSONObject.planAccess(): String {
+    if (!has("access") || "chatgpt.tokens.use.direct" !in optString("scope").split(' ')) {
+        throw ConnectionIssue("Authorize ChatGPT plan use or continue with local commands.", needsSignIn = true)
+    }
+    return getString("access")
+}
 
 /** OpenAI's dynamic client flow for locally run clients. No shared credential or web relay. */
 class ChatLogin(private val store: Vault, private val network: Transport) {
@@ -50,7 +77,9 @@ class ChatLogin(private val store: Vault, private val network: Transport) {
                 .addQueryParameter("code_challenge_method", "S256").addQueryParameter("code_challenge", challenge)
                 .build()
             withContext(Dispatchers.Main) { openBrowser(url.toString()) }
-            withTimeout(180000) { accept(server, state) } to uri
+            val callback = withTimeoutOrNull(180000) { accept(server, state) }
+                ?: throw ConnectionIssue("Sign-in timed out. Try again.", needsSignIn = true)
+            callback to uri
         }
         if (callback.queryParameter("error") != null) throw ConnectionIssue("Sign-in canceled or permission declined.")
         val issued = callback.queryParameter("client_id") ?: returning
@@ -59,16 +88,16 @@ class ChatLogin(private val store: Vault, private val network: Transport) {
         val response = token(FormBody.Builder()
             .add("grant_type", "authorization_code").add("code", requireNotNull(callback.queryParameter("code")))
             .add("code_verifier", verifier).add("redirect_uri", redirect), issued)
+        val receivedAt = now()
         val keys = network.json(Request.Builder().url("$auth/.well-known/jwks.json").build())
         val subject = Identity.subject(response.getString("id_token"), keys, issued, nonce, now())
         require(!saved.has("sub") || subject == saved.getString("sub"))
         val record = JSONObject().put("host", saved.getString("host")).put("client", issued).put("sub", subject)
-        val granted = response.getString("scope")
-        if ("chatgpt.tokens.use.direct" !in granted.split(' ')) {
-            throw ConnectionIssue("Plan permission wasn’t granted. Local commands remain available.")
-        }
+        val connected = credentials(record, response, receivedAt)
         currentCoroutineContext().ensureActive()
-        store.saveIfCurrent(saved, updated(record, response))
+        store.saveIfCurrent(saved, connected)
+        connected.planAccess()
+        Unit
     }
 
     private suspend fun accept(server: ServerSocket, state: String): HttpUrl {
@@ -101,27 +130,21 @@ class ChatLogin(private val store: Vault, private val network: Transport) {
     }
 
     suspend fun access(): String = withContext(Dispatchers.IO) {
-        val account = store.read()
-        if (!account.has("access")) throw ConnectionIssue("Connect ChatGPT first.")
-        if (account.getLong("until") > now() + 90) return@withContext account.getString("access")
-        val refresh = account.optString("refresh")
-        if (refresh.isBlank()) throw ConnectionIssue("Sign in again to renew your connection.")
-        val response = token(FormBody.Builder().add("grant_type", "refresh_token")
-            .add("refresh_token", refresh), account.getString("client"))
-        val renewed = updated(JSONObject(account.toString()), response)
-        store.saveIfCurrent(account, renewed)
-        renewed.getString("access")
+        refreshLock.withLock {
+            val account = store.read()
+            val access = account.planAccess()
+            if (account.getLong("until") > now() + 90) return@withLock access
+            val refresh = account.optString("refresh")
+            if (refresh.isBlank()) throw ConnectionIssue("Sign in again to renew your connection.", needsSignIn = true)
+            val response = token(FormBody.Builder().add("grant_type", "refresh_token")
+                .add("refresh_token", refresh), account.getString("client"))
+            val renewed = credentials(account, response, now())
+            store.saveIfCurrent(account, renewed)
+            renewed.planAccess()
+        }
     }
 
     private suspend fun token(form: FormBody.Builder, client: String) =
         network.json(Request.Builder().url("$auth/api/accounts/oauth/token")
             .post(form.add("client_id", client).add("resource", resource).build()).build())
-
-    private fun updated(record: JSONObject, response: JSONObject): JSONObject {
-        val scopes = response.optString("scope", record.optString("scope"))
-        require("chatgpt.tokens.use.direct" in scopes.split(' '))
-        return record.put("access", response.getString("access_token"))
-            .put("until", now() + response.getLong("expires_in")).put("scope", scopes)
-            .put("refresh", response.optString("refresh_token", record.optString("refresh")))
-    }
 }

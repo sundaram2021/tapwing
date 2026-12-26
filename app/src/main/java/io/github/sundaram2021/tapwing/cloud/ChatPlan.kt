@@ -6,8 +6,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSource
+import org.json.JSONException
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.EOFException
 import java.util.Base64
 
 data class Model(val id: String, val name: String)
@@ -58,19 +60,27 @@ If missing details, ask. Otherwise give brief plain guidance. Never suggest bypa
 
         fun events(source: BufferedSource, partial: (String) -> Unit): String {
             val text = StringBuilder()
-            var last = 0L
+            var last: Long? = null
             while (!source.exhausted()) {
-                val line = source.readUtf8LineStrict(512 * 1024L)
+                val line = try {
+                    source.readUtf8LineStrict(512 * 1024L)
+                } catch (_: EOFException) {
+                    break
+                }
                 if (!line.startsWith("data:")) continue
                 val data = line.drop(5).trim()
                 if (data == "[DONE]") break
-                val event = JSONObject(data)
+                val event = try {
+                    JSONObject(data)
+                } catch (_: JSONException) {
+                    break
+                }
                 when (event.optString("type")) {
                     "response.output_text.delta", "response.refusal.delta" -> {
                         text.append(event.getString("delta"))
                         if (text.length > 10000) throw ConnectionIssue("Reply too long. Try a shorter question.")
                         val now = System.nanoTime()
-                        if (now - last > 70_000_000) {
+                        if (last == null || now - last > 70_000_000) {
                             last = now
                             partial(text.toString())
                         }

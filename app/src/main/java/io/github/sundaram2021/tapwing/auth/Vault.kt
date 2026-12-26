@@ -13,7 +13,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** The only persistent application data. No Android backup, plaintext files or analytics. */
+private val vaultLock = Any()
+
+/** Synchronize file and key changes across all Vault instances in the app process. */
 class Vault(context: Context, testOnly: Boolean = false) {
     private val file = AtomicFile(File(context.noBackupFilesDir, if (testOnly) "test-connection" else "connection"))
     private val alias = if (testOnly) "tapwing.test.v1" else "tapwing.account.v1"
@@ -28,23 +30,23 @@ class Vault(context: Context, testOnly: Boolean = false) {
         return gen.generateKey()
     }
 
-    @Synchronized fun read(): JSONObject {
-        val bytes = try { file.readFully() } catch (_: java.io.FileNotFoundException) { return JSONObject() }
+    fun read(): JSONObject = synchronized(vaultLock) {
+        val bytes = try { file.readFully() } catch (_: java.io.FileNotFoundException) { return@synchronized JSONObject() }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
-        return JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
+        JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
     }
 
-    @Synchronized fun registration(): JSONObject {
+    fun registration(): JSONObject = synchronized(vaultLock) {
         val record = read()
         if (!record.has("host")) {
             record.put("host", "urn:uuid:" + UUID.randomUUID())
             write(record)
         }
-        return record
+        record
     }
 
-    @Synchronized fun saveIfCurrent(old: JSONObject, updated: JSONObject) {
+    fun saveIfCurrent(old: JSONObject, updated: JSONObject) = synchronized(vaultLock) {
         val current = read()
         check(current.optString("host") == old.getString("host") &&
             current.optString("version") == old.optString("version")) { "Connection changed" }
@@ -64,7 +66,7 @@ class Vault(context: Context, testOnly: Boolean = false) {
         }
     }
 
-    @Synchronized fun forget() {
+    fun forget() = synchronized(vaultLock) {
         file.delete()
         if (store.containsAlias(alias)) store.deleteEntry(alias)
     }

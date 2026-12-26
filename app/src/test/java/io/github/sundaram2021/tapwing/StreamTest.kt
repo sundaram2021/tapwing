@@ -17,7 +17,7 @@ class StreamTest {
         assertTrue(seen.first().startsWith("ACTION"))
     }
     @Test fun truncatedOrRejectedActionsNeverComplete() {
-        for (tail in listOf("","data: [DONE]\n",event("failed"),event("incomplete"))) {
+        for (tail in listOf("", "data: {", "data: {\n", "data: [DONE]\n",event("failed"),event("incomplete"))) {
             assertThrows(ConnectionIssue::class.java) {
                 ChatPlan.events(Buffer().writeUtf8(prefix+tail)) {}
             }
