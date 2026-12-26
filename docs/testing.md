@@ -111,6 +111,13 @@ Test new and returning accounts. Decline hands-free, then enable foreground only
 
 ## ChatGPT validation before release
 
+On an isolated Android 15 emulator with no account, airplane mode, hands-free paused and optional access off, run these in order. The first temporarily enables synthetic consent and revokes it via the setup dialog while muted. The second checks the persisted denial after process restart. Both must show the consent gate **before** offline handling, with different PIDs. No request should leave the device.
+
+```sh
+adb shell am instrument -w -e consentPhase revoke io.github.sundaram2021.tapwing.test/io.github.sundaram2021.tapwing.DeviceChecks
+adb shell am instrument -w -e consentPhase restart io.github.sundaram2021.tapwing.test/io.github.sundaram2021.tapwing.DeviceChecks
+```
+
 ChatGPT is the only cloud provider. Test plain chat consent and a follow-up, then **Clear** and confirm the next cloud question has no previous exchange but retains the setup choice. Verify that each attachment needs separate approval and that canceling the prompt sends nothing.
 
 Use an eligible test account in a system browser. Verify cancellation, a fresh registration, the account-specific model list, a text request, an approved non-sensitive image, renewal, removal of the local connection and revocation. Compare the provider usage dashboard before and after a request. Never put credentials or full request bodies in bug reports.

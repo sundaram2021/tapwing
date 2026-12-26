@@ -39,9 +39,11 @@ class DeviceChecks : Instrumentation() {
     }
 
     private var barOnly = false
+    private var consentPhase: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         barOnly = arguments?.getString("barOnly") == "true"
+        consentPhase = arguments?.getString("consentPhase")
         super.onCreate(arguments)
         argumentsForPreview = arguments?.getString("preview") == "true"
         calendarFixture = arguments?.getString("calendarFixture")
@@ -252,6 +254,54 @@ class DeviceChecks : Instrumentation() {
         }
     }
 
+    // Disposable offline emulator, no account. Run restart in a second instrumentation process.
+    @android.annotation.TargetApi(29)
+    private fun checkRevocation(activity: MainActivity, phase: String, results: Bundle) {
+        check(Frames.link(targetContext) == Link.OFFLINE)
+        val prefs = targetContext.getSharedPreferences("voice-setup",Activity.MODE_PRIVATE)
+        check(prefs.getBoolean("enabled",false) && prefs.getBoolean("paused",false))
+        check(listOf("cloud","calendar","sharing","cross","voiceWrites").none { prefs.getBoolean(it,false) })
+        val root = activity.window.decorView
+        fun main(block: () -> Unit) {
+            var error: Throwable? = null
+            runOnMainSync { error = runCatching(block).exceptionOrNull() }
+            error?.let { throw it }
+            waitForIdleSync()
+        }
+        fun blocked() = main {
+            val field = root.items().filterIsInstance<EditText>().single()
+            field.setText("Explain synthetic sample 123")
+            field.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND)
+            check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text == "Enable ChatGPT in setup" })
+        }
+        val fake = io.github.sundaram2021.tapwing.cloud.Model("fixture","Synthetic")
+        if (phase == "revoke") {
+            try {
+                check(prefs.edit().putBoolean("cloud",true).commit())
+                main {
+                    activity.selectModel(fake)
+                    activity.toggleMute()
+                    activity.configureAccess(true,false)
+                }
+                clickDialog("ChatGPT: send plain questions and recent context to OpenAI using your plan.")
+                clickDialog("Continue")
+                check(!prefs.getBoolean("cloud",true))
+                blocked()
+                main { activity.toggleMute() }
+                blocked()
+            } finally {
+                if (prefs.getBoolean("cloud",false)) prefs.edit().putBoolean("cloud",false).commit()
+            }
+        } else {
+            check(phase == "restart" && !prefs.getBoolean("cloud",true))
+            main { activity.selectModel(fake) }
+            blocked()
+        }
+        results.putInt("pid",android.os.Process.myPid())
+        results.putString("consent_$phase","PASS")
+        main { activity.finish() }
+    }
+
     override fun onStart() {
         val results = Bundle()
         try {
@@ -265,6 +315,13 @@ class DeviceChecks : Instrumentation() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             val activity = startActivitySync(intent)
             waitForIdleSync()
+            consentPhase?.let {
+                check(android.os.Build.VERSION.SDK_INT >= 29)
+                checkRevocation(activity as MainActivity,it,results)
+                results.putString("status","PASS")
+                finish(Activity.RESULT_OK,results)
+                return
+            }
             if (barOnly) {
                 runOnMainSync { checkPanel(activity) }
                 checkInlineGuide(activity)

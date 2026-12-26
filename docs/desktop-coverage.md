@@ -37,13 +37,19 @@ The last column identifies the scope of available tests or a missing capability.
 
 Final speech and submitted text run supported actions directly. Speaker identity is not verified. Calendar voice writes need a separate default-off opt-in beyond Calendar access, even for hands-free or cross-app sessions. Return from a destination within 30 seconds for remaining steps. Model plans are suggestions only.
 
+**f6acb4f:** 50 JVM tests and both Android 15 instrumentation suites passed. The single bar, intercepted repeated timer requests, simulated partial/final callbacks, Stop, Calendar denial, volume and Calendar provider fixtures, note restoration, offline login recovery, poster and selection were exercised. Warmed planner median 124 µs, p95 2,208 µs (1,000 samples, not UI latency). A separate Android 15 run showed first-time voice setup, separate background choice and microphone denial with typing available on an existing install. Not a fresh install, signed-in run or microphone accuracy test.
+
+**Distribution hold:** Do not distribute f077096 or f6acb4f. Muted setup could leave an earlier ChatGPT choice active in memory after revocation. The fix checks persisted consent before offline handling and again before sending, and cancels pending work. Synthetic Android 15 checks passed while muted, after unmuting and after process restart. This was not a network or live-account test.
+
+**Constrained Android 11, f6acb4f:** One of six offline Stops took 1,535 ms to display Stopped, alongside 1,246 and 1,420 ms frames. Other Stops took 39–112 ms. No crash or ANR was reported. This is distinct from the earlier Android 15 keyboard warning.
+
 ## Historical Android integration evidence (review UI, not current performance)
 
 Android 15 x86_64 emulator, 2 vCPUs, software graphics, 720 × 1480 at 320 dpi, 192 MiB app heap. Airplane mode, disposable fixtures. Both DeviceChecks runs in [testing](testing.md) passed at aca9c7e.
 
 ### Upgrade evidence by signer
 
-- **Original-signed distribution pair** (certificate SHA-256 prefix `9f34342b`): the original build environment reported Android 15 in-place upgrades **0009cc5 → aca9c7e → f90ecb2 → f077096**. Both installed hashes matched the intended files, app IDs and first-install times remained unchanged, and the synthetic poster survived relaunch. This verifies upgrade continuity, **not live login retention**. API 26/27 signature checks alone are not upgrade tests.
+- **Original-signed distribution pair** (certificate SHA-256 prefix `9f34342b`): the original build environment reported Android 15 in-place upgrades **0009cc5 → aca9c7e → f90ecb2 → f077096 → f6acb4f**. Both installed hashes matched the intended files, app IDs and first-install times remained unchanged, and the synthetic poster survived relaunch. This verifies upgrade continuity, **not live login retention**. API 26/27 signature checks alone are not upgrade tests.
 - **Locally rebuilt instrumentation pair** (certificate prefix `6b01371f`): isolated test emulator only. This warning does not apply to the original-signed pair above. Do not uninstall, clear data or transfer signing keys to resolve a mismatch.
 
 Original-signed SHA-256 values reported by the upgrade tester:
@@ -52,6 +58,7 @@ Original-signed SHA-256 values reported by the upgrade tester:
 |---|---|---|
 | aca9c7e | `e52bf956e3fc512f1f4a706ce364916cd004b02edf8162ca69f9714222e42348` | `1656205ff415ea7b9cfed615788e7ba3690dee520d68713942dd94160add936f` |
 | f90ecb2 | `3f712516deee6983c8e85cfb267a17700afa1036a1909c8cb922330854bd7a22` | `1656205ff415ea7b9cfed615788e7ba3690dee520d68713942dd94160add936f` |
+| f6acb4f | `ffcc4cfeef2b3bac82a182e85046158d77b6fc2be09017203c2ddfb80d6fc349` | `6014e1ac566fceac20eaf0b89b907ca653ba8c31fd292cb7a350081dc4a0c900` |
 
 ### Task and recovery checks
 

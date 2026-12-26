@@ -359,7 +359,7 @@ open class MainActivity : Activity() {
         }.setPositiveButton("Refresh") { _,_ -> signIn(false) }.setNegativeButton("Close",null).show()
     }
 
-    private fun selectModel(item: Model) {
+    internal fun selectModel(item: Model) {
         if (item != selected) memory.clear()
         selected = item
         cloudConsent = prefs.getBoolean("cloud",false)
@@ -581,7 +581,7 @@ open class MainActivity : Activity() {
         task = null
         interruptAudio()
     }
-    private fun toggleMute() {
+    internal fun toggleMute() {
         session.update(muted = !session.state.muted)
         if (session.state.muted) pauseVoice()
     }
@@ -831,13 +831,13 @@ open class MainActivity : Activity() {
             feedback(Feedback.QUESTION,"Connect ChatGPT or try a local task")
             return
         }
+        if (!cloudConsent || !prefs.getBoolean("cloud",false)) return requireSetup("Enable ChatGPT in setup")
         if (Frames.link(this) == Link.OFFLINE) {
             ui.show("You’re offline. Local commands are ready. Nothing has been queued.")
             return
         }
         val frame = attachment
         val shared = sharedText
-        if (!cloudConsent || !prefs.getBoolean("cloud",false)) return requireSetup("Enable ChatGPT in setup")
         if (frame != null || shared != null) {
             if (fromVoice && automatic) return requireSetup("Use manual input to share attachments")
             val approval = revision.next()
@@ -859,6 +859,8 @@ open class MainActivity : Activity() {
             val startVersion = lastVersion
             val encoded = withContext(Dispatchers.Default) { image?.let { Frames.encode(it, Frames.budget(this@MainActivity)) } }
             val result = withContext(Dispatchers.IO) {
+                ensureActive()
+                if (!prefs.getBoolean("cloud",false)) throw SecurityException()
                 chat.ask(model,request,encoded,shared,previous) { delta ->
                     tasks.launch { if (revision.valid(ticket) && task?.isActive == true) ui.show(delta) }
                 }
@@ -1064,7 +1066,7 @@ open class MainActivity : Activity() {
         })
     }
 
-    private fun configureAccess(withVoice: Boolean, background: Boolean, startVoice: Boolean = withVoice) {
+    internal fun configureAccess(withVoice: Boolean, background: Boolean, startVoice: Boolean = withVoice) {
         val choices = booleanArrayOf(prefs.getBoolean("calendar",false),
             prefs.getBoolean("sharing",false),prefs.getBoolean("cloud",false),prefs.getBoolean("voiceWrites",false))
         setupDialog = AlertDialog.Builder(this).setTitle("Optional access")
