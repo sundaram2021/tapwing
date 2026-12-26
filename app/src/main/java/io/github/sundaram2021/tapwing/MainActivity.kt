@@ -859,6 +859,7 @@ open class MainActivity : Activity() {
         silenceCount = 0
         scheduleListen()
         ui.status()
+        Calculation.localReply(request)?.let { return feedback(Feedback.GUIDE, it) }
         if (TaskPlan.refersToEvent(request)) {
             if (event == null) return ui.show("Which event? Ask “When is Lunch on my calendar?” first.")
             return prepareChange(DeviceChange.Move(event.title),expected = event)

@@ -287,6 +287,16 @@ class HandsFree(
     }
 
     private suspend fun execute(text: String, request: Long, correcting: Boolean) {
+        Calculation.localReply(text)?.let {
+            if (it == Calculation.LOCAL_HINT) return guide(it, prompt = true)
+            guidanceGiven = false
+            return speak(it, prompt = true)
+        }
+        when (text.trim().trimEnd('.', '?', '!').lowercase()) {
+            "clear", "clear calculator" -> return guide(
+                "I can’t erase Calculator input. ${CalculatorFailure.RECOVERY}",
+                prompt = true)
+        }
         val calculation = Calculation.parse(text)
         val step = if (calculation == null) TaskPlan.parse(text)?.singleOrNull() else null
         if (calculation != null || step == Step.Time || step == Step.Date) guidanceGiven = false
@@ -321,6 +331,8 @@ class HandsFree(
                 else -> return guide("Ask for a calculation, time or date.")
             }
         } catch (failure: CalculatorFailure) {
+            if (failure.hint == CalculatorFailure.DRAFT || failure.hint == CalculatorFailure.POSSIBLE_INPUT)
+                return speak(failure.hint, prompt = true)
             failure.hint
         } catch (_: TimeoutCancellationException) {
             CalculatorFailure.POSSIBLE_INPUT

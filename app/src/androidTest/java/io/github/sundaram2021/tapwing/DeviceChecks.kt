@@ -45,6 +45,7 @@ class DeviceChecks : Instrumentation() {
     private var volumeTimeout = false
     private var calculatorOnly = false
     private var missingCalculator = false
+    private var recoverCalculator = false
     private var missingPack = false
     private var keyboardOnly = false
     private var notificationOnly = false
@@ -61,6 +62,7 @@ class DeviceChecks : Instrumentation() {
         consentPhase = arguments?.getString("consentPhase")
         volumeTimeout = arguments?.getString("volumeTimeout") == "true"
         calculatorOnly = arguments?.getString("calculatorOnly") == "true"
+        recoverCalculator = arguments?.getString("recoverCalculator") == "true"
         missingCalculator = arguments?.getString("missingCalculator") == "true"
         missingPack = arguments?.getString("missingPack") == "true"
         keyboardOnly = arguments?.getString("keyboardOnly") == "true"
@@ -367,6 +369,11 @@ class DeviceChecks : Instrumentation() {
                         SystemClock.sleep(100)
                     }
                     check(ready) { "Enable Calculator access after instrumentation starts" }
+                    if (recoverCalculator) {
+                        checkCalculatorRecovery(activity, results)
+                        finish(Activity.RESULT_OK, results)
+                        return
+                    }
                     val root = activity.window.decorView
                     val before = SystemClock.elapsedRealtime()
                     runOnMainSync {
@@ -591,6 +598,89 @@ class DeviceChecks : Instrumentation() {
             results.putString("error",error.stackTraceToString().take(2000))
             finish(Activity.RESULT_CANCELED,results)
         }
+    }
+
+    private fun checkCalculatorRecovery(activity: Activity, results: Bundle) {
+        check(Frames.link(activity) == Link.OFFLINE)
+        val prefs = activity.getSharedPreferences("voice-setup", Activity.MODE_PRIVATE)
+        prefs.edit().putBoolean("enabled", true).putBoolean("cross", true)
+            .putBoolean("calculator", true).putBoolean("paused", false).apply()
+        val network = Transport()
+        val chat = io.github.sundaram2021.tapwing.cloud.ChatPlan(ChatLogin(Vault(activity, testOnly = true), network), network)
+        val service = checkNotNull(CalculatorAccess.connected)
+        fun formula() = service.rootInActiveWindow?.findAccessibilityNodeInfosByViewId(
+            "com.android.calculator2:id/formula")?.singleOrNull()?.text?.toString()?.replace("×", "*")
+        fun awaitFixture(marker: String, expected: String) {
+            android.util.Log.i("DraftFixture", marker)
+            repeat(100) {
+                if (formula().orEmpty() == expected && service.rootInActiveWindow?.packageName == "com.android.calculator2") return
+                SystemClock.sleep(100)
+            }
+            error("Missing external fixture step: $marker")
+        }
+        for (prefix in listOf("1", "18*", "94+")) {
+            if (prefix == "94+") {
+                awaitFixture("seed", prefix)
+            }
+            var calls = 0
+            val stopped = java.util.concurrent.CountDownLatch(1)
+            var input = ControlledSpeech()
+            var output = ControlledSpeech()
+            lateinit var session: HandsFree
+            var injected = false
+            fun start() {
+                session = HandsFree(activity, chat, null, {}, { _, _ ->
+                    session.close()
+                    stopped.countDown()
+                }, input, output, calculator = { task, allowed ->
+                    calls++
+                    service.prepare()(task) {
+                        if (!injected && android.os.Looper.myLooper() == android.os.Looper.getMainLooper() &&
+                            prefix != "94+" && formula() == prefix) {
+                            injected = true
+                            input.final(if (prefix == "1") "18 times 8" else "Stop")
+                        }
+                        allowed()
+                    }
+                })
+                session.start()
+            }
+            fun expect(part: String) {
+                val text = output.spoken.poll(18, java.util.concurrent.TimeUnit.SECONDS)
+                check(text?.contains(part) == true) { "Expected $part, got $text" }
+            }
+            try {
+                runOnMainSync { start(); input.final("18 times 7") }
+                if (prefix == "18*") {
+                    check(stopped.await(15, java.util.concurrent.TimeUnit.SECONDS))
+                    runOnMainSync { input.final("Clear") }
+                    SystemClock.sleep(500)
+                    check(input.stopped && output.spoken.isEmpty() && formula() == prefix)
+                    runOnMainSync {
+                        input = ControlledSpeech()
+                        output = ControlledSpeech()
+                        start()
+                        input.final("Clear")
+                    }
+                }
+                expect(CalculatorFailure.RECOVERY)
+                check((injected || prefix == "94+") && formula() == prefix)
+                val before = calls
+                runOnMainSync { output.finishReading(); input.final("Locally, three plus two") }
+                expect("Local answer: 5. Not verified in Calculator.")
+                check(calls == before && formula() == prefix)
+                results.putString("preserved_$prefix", "PASS")
+                runOnMainSync { output.finishReading() }
+                awaitFixture("resolve ${prefix.length}", "")
+                check(calls == before)
+                if (prefix == "94+") {
+                    runOnMainSync { input.final("18 times 7") }
+                    expect("Calculator shows 126.")
+                    results.putString("fresh_verified_request", "PASS")
+                }
+            } finally { runOnMainSync { session.close() } }
+        }
+        results.putString("status", "PASS")
     }
 
     private fun checkMissingCalculator(activity: Activity) {

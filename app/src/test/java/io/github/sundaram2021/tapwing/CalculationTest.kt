@@ -11,6 +11,29 @@ import okio.Buffer
 class CalculationTest {
     private val task = checkNotNull(Calculation.parse("Could you find the product of eighteen and seven?"))
 
+    @Test fun localAnswerRequiresAFreshExplicitCalculation() {
+        for (text in listOf("locally 3+2", "Locally, three plus two.")) {
+            assertEquals("Local answer: 5. Not verified in Calculator.", Calculation.localReply(text))
+            assertNull(Calculation.parse(text))
+        }
+        for (text in listOf("3+2", "Clear", "yes", "not locally 3+2")) assertNull(Calculation.localReply(text))
+        for (text in listOf("locally 3", "locally 3+2 in Calculator and stop", "locally 1/0"))
+            assertFalse(Calculation.localReply(text)!!.contains("Local answer"))
+    }
+
+    @Test fun stopAfterClaimBlocksCommitAndCannotConsumeNextPermit() {
+        val clicks = ClickPermit()
+        val stale = clicks.prepare()
+        assertTrue(clicks.claim(stale))
+        clicks.revoke()
+        assertFalse(clicks.commit(stale))
+        val next = clicks.prepare()
+        assertTrue(clicks.claim(next))
+        assertFalse(clicks.commit(stale))
+        assertTrue(clicks.commit(next))
+        assertFalse(clicks.commit(next))
+    }
+
     @Test fun boundToCompleteRequest() {
         for (text in listOf("18*7", "Calculate 18 times 7", "what is eighteen multiplied by seven?", "18 × 7")) {
             assertEquals(task, Calculation.parse(text))

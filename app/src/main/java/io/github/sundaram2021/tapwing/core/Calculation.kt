@@ -20,6 +20,18 @@ data class Calculation private constructor(val expression: String, val answer: S
 
         private fun number(value: String) = value.toIntOrNull() ?: words.indexOf(value).takeIf { it >= 0 }
 
+        private val localPrefix = Regex("""^locally[,:]? +""", RegexOption.IGNORE_CASE)
+
+        const val LOCAL_HINT = "After locally, give both numbers and one operation."
+
+        fun localReply(request: String): String? {
+            val text = request.trim()
+            val prefix = localPrefix.find(text) ?: return null
+            val task = parse(text.substring(prefix.value.length))
+                ?: return LOCAL_HINT
+            return "Local answer: ${task.answer}. Not verified in Calculator."
+        }
+
         fun parse(request: String): Calculation? {
             if (request.length !in 3..120) return null
             val text = request.trim().lowercase()
@@ -45,8 +57,10 @@ data class Display(val window: Int, val formula: String, val result: String?)
 
 internal class CalculatorFailure(val hint: String) : Exception(hint) {
     companion object {
-        const val POSSIBLE_INPUT = "Keys may have been entered. No verified result. Check Calculator before continuing."
-        const val DRAFT = "Tapwing entered nothing. Finish or clear the existing Calculator input first."
+        const val RECOVERY = "If available, use Switch Access or Voice Access to finish the draft or select Delete until blank. " +
+            "Then ask again. For a local answer, say locally followed by the calculation."
+        const val POSSIBLE_INPUT = "Keys may have been entered. No verified result. $RECOVERY"
+        const val DRAFT = "Nothing entered. Calculator has unfinished input. $RECOVERY"
         const val LAYOUT = "Nothing entered. Can’t verify all required keys. Check the Calculator keypad."
         const val MISSING = "Nothing entered. No supported system Calculator found. Check that a built-in Google or Android Calculator is enabled."
         const val AMBIGUOUS = "Nothing entered. Two supported system Calculators found. Tapwing needs exactly one enabled."
@@ -69,10 +83,13 @@ interface Keypad {
 
 /** Stop and click compete for the same one-shot permit. Never hold a lock across Binder. */
 internal class ClickPermit {
+    class Token { val claimed = Any() }
     private val pending = java.util.concurrent.atomic.AtomicReference<Any?>()
-    fun prepare() = Any().also { pending.set(it) }
+    fun prepare() = Token().also { pending.set(it) }
     fun revoke() = pending.set(null)
-    fun claim(token: Any) = pending.compareAndSet(token, null)
+    fun claim(token: Token) = pending.compareAndSet(token, token.claimed)
+    // Revocable through preparation, not once committed to the platform call.
+    fun commit(token: Token) = pending.compareAndSet(token.claimed, null)
 }
 
 /** No suspension or dispatcher hop between the last checks and the platform action. */

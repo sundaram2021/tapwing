@@ -138,6 +138,7 @@ class CalculatorAccess : AccessibilityService() {
                     },
                     click = {
                         // Even a negative acknowledgement cannot prove the click was ignored.
+                        if (!isActive || !clicks.commit(permit)) return@dispatchKey false
                         attempted = true
                         it.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     })
