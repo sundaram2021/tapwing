@@ -60,6 +60,7 @@ open class MainActivity : Activity() {
     private val session = SessionController { ui.renderSession(it) }
     private val compact = lazy { CompactWindow(this, ::stop) }
     private val memory = ConversationMemory()
+    private var speechProbe: Job? = null
     private var pendingMic = false
     private var permissionRequest: Int? = null
     private var accountGeneration = 0
@@ -529,6 +530,7 @@ open class MainActivity : Activity() {
     override fun onPause() {
         clearPointer()
         foreground = false
+        speechProbe?.cancel()
         if (!backgroundAllowed()) {
             if (listening) ui.status()
             interruptAudio()
@@ -549,11 +551,11 @@ open class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        screenOff.close()
-        if (compact.isInitialized()) compact.value.observe(false)
         endTalk()
         if (scope.isInitialized()) tasks.cancel()
         voiceIfReady()?.close()
+        screenOff.close()
+        if (compact.isInitialized()) compact.value.observe(false)
         super.onDestroy()
     }
 
@@ -596,7 +598,7 @@ open class MainActivity : Activity() {
         setIntent(Intent(this, MainActivity::class.java))
     }
 
-    private fun voiceBusy() = task?.isActive == true || listening || speaking
+    private fun voiceBusy() = speechProbe?.isActive == true || task?.isActive == true || listening || speaking
     private fun busy() = voiceBusy()
     private fun invalidate() {
         clearPointer()
@@ -1382,6 +1384,7 @@ open class MainActivity : Activity() {
     }
 
     private fun interruptAudio() {
+        speechProbe?.cancel()
         ui.root.removeCallbacks(listenAgain)
         if (listening) readiness?.send(ListeningService.WAITING,null)
         listening = false
@@ -1402,10 +1405,36 @@ open class MainActivity : Activity() {
         ui.root.postDelayed(listenAgain,delay)
     }
 
+    internal open suspend fun languageInstalled(): Boolean? {
+        // Android 12 exposes provider availability only. Handle language errors in dictate.
+        if (Build.VERSION.SDK_INT < 33) return true
+        return voice.installedLanguages()?.let { supportsCommandLocale(it, Voice.commandLocale) }
+    }
+
     private fun microphone() {
+        if (speechProbe?.isActive == true || permissionRequest != null) return
         if (session.state.muted) return toast("Unmute to use voice.")
         session.begin()
         if (!hasLocalSpeech()) return languageSetup(retryContinuous = false, unavailable = true)
+        speechProbe = tasks.launch {
+            val installed = try {
+                withTimeoutOrNull(3000) { languageInstalled() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: RuntimeException) {
+                null
+            }
+            ensureActive()
+            if (!foreground || !canExecute() || !session.canListen || setup || startingLease || microphoneLease ||
+                permissionRequest != null || !getSystemService(android.os.PowerManager::class.java).isInteractive) return@launch
+            if (installed != true) {
+                return@launch languageSetup(false, unavailable = installed == null)
+            }
+            startDictation()
+        }
+    }
+
+    private fun startDictation() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermission(Manifest.permission.RECORD_AUDIO, MIC)
             return

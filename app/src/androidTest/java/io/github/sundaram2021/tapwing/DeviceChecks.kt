@@ -44,11 +44,12 @@ class DeviceChecks : Instrumentation() {
     private var consentPhase: String? = null
     private var volumeTimeout = false
     private var calculatorOnly = false
+    private var missingPack = false
     private var keyboardOnly = false
     private var notificationOnly = false
 
     override fun newActivity(cl: ClassLoader, className: String, intent: Intent): Activity {
-        if (notificationOnly && className == MainActivity::class.java.name) return SpeechFixtureActivity()
+        if ((notificationOnly || missingPack) && className == MainActivity::class.java.name) return SpeechFixtureActivity().apply { supported = missingPack }
         return super.newActivity(cl, className, intent)
     }
 
@@ -57,6 +58,7 @@ class DeviceChecks : Instrumentation() {
         consentPhase = arguments?.getString("consentPhase")
         volumeTimeout = arguments?.getString("volumeTimeout") == "true"
         calculatorOnly = arguments?.getString("calculatorOnly") == "true"
+        missingPack = arguments?.getString("missingPack") == "true"
         keyboardOnly = arguments?.getString("keyboardOnly") == "true"
         notificationOnly = arguments?.getString("notificationOnly") == "true"
         super.onCreate(arguments)
@@ -632,7 +634,7 @@ class DeviceChecks : Instrumentation() {
             key(KeyEvent.KEYCODE_ENTER)
             check(prefs.contains("enabled") && prefs.all.values.none { it == true }) { "Unexpected setup: ${prefs.all.keys}" }
             results.putString("keyboard_offline_setup", "PASS")
-            if (!activity.hasLocalSpeech()) {
+            if (missingPack || !activity.hasLocalSpeech()) {
                 val permission = android.Manifest.permission.RECORD_AUDIO
                 check(activity.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_DENIED)
                 focus("Speak")
@@ -646,7 +648,10 @@ class DeviceChecks : Instrumentation() {
                 check(activity.hasWindowFocus() && ListeningService.active == null)
                 check(prefs.all.values.none { it == true })
                 check(activity.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_DENIED)
-                results.putString("direct_speak_without_provider", "PASS")
+                if (missingPack) {
+                    check((activity as SpeechFixtureActivity).probes == 2 && activity.listeners == 0)
+                    results.putString("direct_speak_without_pack", "PASS")
+                } else results.putString("direct_speak_without_provider", "PASS")
             }
             val input = ControlledSpeech()
             runOnMainSync {

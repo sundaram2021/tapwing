@@ -12,7 +12,11 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import io.github.sundaram2021.tapwing.core.Speech
+import kotlinx.coroutines.CompletableDeferred
 import java.util.Locale
+
+internal fun supportsCommandLocale(installed: List<String>, locale: Locale) =
+    installed.any { it.equals(locale.toLanguageTag(), ignoreCase = true) }
 
 interface StartupSpeech : Speech {
     var onReady: () -> Unit
@@ -37,6 +41,34 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
     override var onReady: () -> Unit = {}
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+
+    private fun recognitionIntent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, commandLocale.toLanguageTag())
+        .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+        .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+
+    @androidx.annotation.RequiresApi(33)
+    internal suspend fun installedLanguages(): List<String>? {
+        val probe = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        val result = CompletableDeferred<List<String>?>()
+        try {
+            probe.checkRecognitionSupport(recognitionIntent(), context.mainExecutor,
+                object : android.speech.RecognitionSupportCallback {
+                    override fun onSupportResult(support: android.speech.RecognitionSupport) {
+                        result.complete(support.installedOnDeviceLanguages)
+                    }
+
+                    override fun onError(error: Int) {
+                        result.complete(null)
+                    }
+                })
+            return result.await()
+        } finally {
+            probe.destroy()
+        }
+    }
 
     override fun listen(partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit) {
         stop()
@@ -82,12 +114,7 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
-            mic.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, commandLocale.toLanguageTag())
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
-                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
+            mic.startListening(recognitionIntent())
         } catch (_: RuntimeException) { stop(); failed(UNAVAILABLE) }
     }
 

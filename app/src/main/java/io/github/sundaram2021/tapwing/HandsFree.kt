@@ -119,6 +119,7 @@ class HandsFree(
     }
 
     fun start() {
+        if (!scope.isActive) return
         try {
             ops.startWatchingMode(AppOpsManager.OPSTR_RECORD_AUDIO, context.packageName, micChanges)
         } catch (_: RuntimeException) {
@@ -303,12 +304,13 @@ class HandsFree(
 
     fun close() {
         if (!scope.isActive) return
-        ops.stopWatchingMode(micChanges)
-        screenOff.close()
         supersede()
         scope.cancel()
         handler.removeCallbacksAndMessages(null)
         if (input is Voice) input.close() else input.stop()
         if (output is Voice) output.close() else output.stop()
+        // Binder cleanup can block; neither speech stream should depend on it.
+        ops.stopWatchingMode(micChanges)
+        screenOff.close()
     }
 }

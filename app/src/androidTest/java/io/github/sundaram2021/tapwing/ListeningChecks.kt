@@ -78,6 +78,11 @@ internal class SpeechFixtureActivity : MainActivity() {
     var listeners = 0
     val started = java.util.concurrent.CountDownLatch(1)
     val input = ControlledSpeech()
+    var probes = 0
+    override suspend fun languageInstalled(): Boolean {
+        probes++
+        return supportsCommandLocale(emptyList(), Voice.commandLocale)
+    }
     override fun hasLocalSpeech() = supported
     override fun handsFreeInput(): StartupSpeech {
         listeners++
@@ -127,6 +132,32 @@ internal fun android.app.Instrumentation.checkInterruptions(activity: Activity) 
     try {
         prefs.edit().putBoolean("enabled",true).putBoolean("cross",true).putBoolean("calculator",true).putBoolean("paused",false).apply()
         prefs.edit().putBoolean("cloud", true).apply()
+        run {
+            val input = ControlledSpeech()
+            val output = ControlledSpeech()
+            lateinit var session: HandsFree
+            var cleanups = 0
+            var endings = 0
+            val slow = object : android.content.ContextWrapper(activity) {
+                override fun unregisterReceiver(receiver: android.content.BroadcastReceiver) {
+                    cleanups++
+                    check(input.stopped && output.stopped && !session.canPress)
+                    SystemClock.sleep(300)
+                    super.unregisterReceiver(receiver)
+                }
+            }
+            runOnMainSync {
+                session = HandsFree(slow, chat, null, {}, { _, _ -> endings++ }, input, output)
+                session.start()
+                input.failed(Voice.SILENCE)
+                session.screenOff.onReceive(slow, Intent(Intent.ACTION_SCREEN_OFF))
+                input.final("18 times 7")
+                session.start()
+                session.close()
+            }
+            waitForIdleSync()
+            check(cleanups == 1 && endings == 1 && input.starts == 1 && output.spoken.isEmpty())
+        }
         if (CalculatorAccess.connected == null) {
             val input = ControlledSpeech()
             val output = ControlledSpeech()
