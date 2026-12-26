@@ -9,12 +9,12 @@ sealed interface DeviceChange {
     data class Move(val title: String) : DeviceChange
 
     companion object {
-        private val volume = Regex("""(?:set )?(?:media )?volume (?:to )?(\d{1,3})(?:%| percent)?""", RegexOption.IGNORE_CASE)
+        private val volume = Regex("""(?:(?:set|change) )?(?:the |my )?(?:media )?volume (?:to )?(\d{1,3}|[a-z]+(?:[ -][a-z]+)??)(?:%| percent)?""", RegexOption.IGNORE_CASE)
         private val move = Regex("""move (.{1,80}) to tomorrow""", RegexOption.IGNORE_CASE)
         fun parse(text: String): DeviceChange? {
             if (text.any { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }) return null
             volume.matchEntire(text)?.let {
-                return it.groupValues[1].toInt().takeIf { n -> n in 0..100 }?.let(::Volume)
+                return Commands.percentage(it.groupValues[1])?.let(::Volume)
             }
             val title = move.matchEntire(text)?.groupValues?.get(1)?.trim() ?: return null
             return if (title.lowercase() in setOf("", "it", "that", "this", "that event", "this event")) null else Move(title)

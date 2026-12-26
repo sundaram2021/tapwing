@@ -239,6 +239,11 @@ class DeviceChecks : Instrumentation() {
         verify {
             check(!editor.isFinishing)
             control("Close poster editor").performClick()
+        }
+        verify {
+            check(home.window.decorView.items().filterIsInstance<TextView>().any {
+                it.isShown && it.text.startsWith("Title: Hill Walk")
+            }) { "Shared note missing after closing recreated editor" }
             home.finish()
         }
     }
@@ -262,6 +267,9 @@ class DeviceChecks : Instrumentation() {
                 runOnMainSync {
                     runCatching {
                         fun find(title: String) = root.items().filterIsInstance<TextView>().first { it.text.toString() == title }
+                        check(!find("Sign in with ChatGPT").isShown && !find("Hands-free").isShown)
+                        check(root.items().single { it.contentDescription == "Speak" }.isShown)
+                        root.items().single { it.contentDescription == "Tapwing tools and sign-in" }.performClick()
                         val signIns = root.items().filterIsInstance<TextView>().filter {
                             it.isShown && it.isClickable && (it.text.startsWith("Sign in") || it.text.startsWith("Continue with"))
                         }
@@ -299,6 +307,7 @@ class DeviceChecks : Instrumentation() {
                 check(failures.isEmpty()) { failures.first() }
                 if (android.os.Build.VERSION.SDK_INT >= 29 && Frames.link(targetContext) == Link.OFFLINE) {
                     runOnMainSync {
+                        root.items().single { it.contentDescription == "Tapwing tools and sign-in" }.performClick()
                         root.items().filterIsInstance<TextView>().first {
                             it.isShown && it.text == "Sign in with ChatGPT"
                         }.performClick()
@@ -367,6 +376,7 @@ class DeviceChecks : Instrumentation() {
             }
             runOnMainSync { activity.finish() }
             checks.getOrThrow()
+            checkTasks(results)
             if (android.os.Build.VERSION.SDK_INT >= 29) {
                 posterRoundTrip()
                 results.putString("poster_workflow","PASS")
@@ -403,6 +413,20 @@ class DeviceChecks : Instrumentation() {
         home.renderSession(idle)
         check(home.mic.visibility == View.VISIBLE && home.stop.visibility == View.GONE)
         capture(home, "synthetic", 360)
+        check(home.root.height <= 80 * density && home.send.visibility == View.GONE)
+        check(home.entry.height >= 48 * density && home.mic.width >= 48 * density)
+        home.root.items().single { it.contentDescription == "Tapwing tools and sign-in" }.performClick()
+        capture(home, "tools", 320)
+        home.root.items().single { it.contentDescription == "Close tools" }.performClick()
+        home.feedback(Feedback.LISTENING, "Say the whole request")
+        capture(home, "listening", 296)
+        val stopEdge = home.stop.right
+        home.entry.setText("Open my poster and make the title yellow")
+        home.feedback(Feedback.QUESTION, "Which poster?")
+        capture(home, "question", 296)
+        check(home.stop.right == stopEdge && home.entry.width >= 48 * density)
+        check(home.send.visibility == View.VISIBLE && home.mic.visibility == View.VISIBLE)
+        home.reset()
         home.renderSession(idle.copy(signedIn = true))
         check(home.connect.visibility == View.VISIBLE)
         home.account("ChatGPT", "Test model")
@@ -428,7 +452,7 @@ class DeviceChecks : Instrumentation() {
         home.show("Set a timer for 5 min", button = "Review in Android", approval = true)
         capture(home, "review", 360)
         home.status("Listening…", "Tap Stop to cancel", true)
-        check(home.stop.visibility == View.VISIBLE && home.send.visibility == View.VISIBLE)
+        check(home.stop.visibility == View.VISIBLE && home.send.visibility == View.GONE)
     }
 
     private fun checkPointer(activity: Activity) {

@@ -1,6 +1,6 @@
 # Tapwing
 
-A small Android assistant for voice commands, typed requests, and help with a screen you choose to share. Kotlin and native Android views. No Tapwing account, application server, analytics SDK or cloud database.
+A voice-first Android assistant for multi-step tasks and help with a screen you choose to share. Kotlin and native Android views. No Tapwing account, application server, analytics SDK or cloud database.
 
 **Android preview.** Local commands work without an account. ChatGPT is the only cloud provider. Sign-in and plan usage still need end-to-end verification with an eligible account.
 
@@ -15,6 +15,12 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Windows users can run `gradlew.bat`. The minimum Android version is 8.0 (API 26). Tapwing uses Android's on-device speech recognizer on Android 12+ when a suitable offline language is installed. Type commands on devices without offline recognition. The local grammar is English.
 
+Tap the mic and say the entire request, or type it in the same bottom field. Only final speech or a submitted message starts a task. The wing inside the field opens tools, including sign-in. Follow the moving pointer for guidance; it does not tap on your behalf.
+
+Try **“Please tell me the time, then set a timer for five minutes.”** Review the result, then choose **Next step**. Each Android handoff has its own approval. Tap **Stop** to abandon the remaining steps. For **“Change the volume”**, answer the question by voice or text before reviewing the exact change.
+
+The offline planner understands up to six supported English steps. Use “then” between steps. Message bodies, search queries and event drafts stay literal; submit those separately. With a connected model, plain requests can also return a proposal for several independent Android handoffs. This is not general control over other apps.
+
 | Say or type | Expected action |
 | --- | --- |
 | `Open Camera` or `Open Calculator` | Open a matching Android app |
@@ -22,11 +28,14 @@ Windows users can run `gradlew.bat`. The minimum Android version is 8.0 (API 26)
 | `Timer 5 minutes` or `Alarm 7:30 am` | Review, then hand off to Clock |
 | `Maps coffee nearby` or `Search for train times` | Review a Maps or browser query |
 | `Calendar Dentist` | Prepare a calendar title in the native editor |
+| `When is Dentist on my calendar?` then `Move that to tomorrow` | Read one matching local event today; check identity again before review |
+| `Make a poster for Jazz then make it bigger and make it yellow` | Edit a local poster without exporting it |
+| `Clean up this text then make it uppercase and make a bullet list` | Transform shared text into a draft, not a replacement |
 | `Move Dentist to tomorrow` | Review one local event starting today; keep its time and duration |
 | `Set media volume to 30%` | Review the exact device volume step |
 | `Dial 5551234` or `Text 5551234 On my way` | Open a dialer or message draft after review |
 
-Tap **Try “timer 5 minutes” on device** to preview a timer. For any app handoff, check the preview and tap **Review in Android** to proceed. Editing the command cancels the pending approval. Check the destination app to confirm the action succeeded. Search and map results may require data. Tapwing requests no direct call or send permission.
+For any app handoff, check the preview and tap **Review in Android** to proceed. Editing the command cancels the pending approval. Check the destination app to confirm the action succeeded. Search and map results may require data. Tapwing requests no direct call or send permission.
 
 **Direct changes** come only from typed commands or final speech, not a model, screen or shared text. Confirm within 30 seconds. Tapwing checks the device again and reads back the result. Use Android split screen to keep the destination visible beside Tapwing. Stop cannot undo an already submitted change.
 
@@ -37,7 +46,7 @@ Calendar permission is optional and grants broad read/write access. For a move, 
 Share selected chat text or a photo with Tapwing, then choose **Create a poster**, or type “make a poster for …”. Shared text is draft material, never a command. Tapwing looks for a title, date and location locally. For best results put **Title:** and **Location:** on their own lines and use **YYYY-MM-DD HH:mm**. Check the inferred year for dates without one. Edit everything before sharing.
 
 - Choose one image in Android’s picker or keep the gradient. Tapwing center-crops to a portrait poster. It does not search your library or read notifications. Opening the editor stops screen capture and hands-free listening.
-- Speak or type “make the title bigger”, “and yellow”, “where do I change the font?” or “undo” (last style change). The mint pointer offers guidance on a Tapwing control. Blue marks an action, not proof of success. For volume and event moves, look for the separate verification result.
+- Speak or type “make the title bigger”, “and yellow”, “where do I change the font?” or “undo” (last style change). The pointer distinguishes guidance from applied edits. A pointer alone does not prove success. For volume and event moves, look for the separate verification result.
 - “Add this to my calendar and draft a reply” prepares a caption and leaves Calendar ready for review. Open **Calendar** to check a one-hour draft in the phone’s time zone. Android handles saving. Return to edit the reply, then **Take over** to choose a destination. Check the recipient, attachment and caption yourself. Apps can drop captions, and Tapwing can’t verify saving or sending.
 - Save exports a 1080 × 1440 JPEG to a location you choose. Sharing grants temporary read access to a JPEG in private cache; cached copies older than a day are removed on the next share. The editor itself works offline and does not send anything to ChatGPT. Stop closes it and discards unsaved edits; it cannot recall a handoff.
 
@@ -78,7 +87,7 @@ On Android 12 or later, install an offline speech language and an offline system
 
 ## Connect ChatGPT
 
-1. Tap **Sign in with ChatGPT**. OpenAI hosts the browser page and controls the login methods for your ChatGPT account. Sign-in and permission to use your plan are separate. Tapwing uses your eligible plan or enabled credits, not a developer API key.
+1. Open the wing in the bottom field and tap **Sign in with ChatGPT**. OpenAI hosts the browser page and controls the login methods for your ChatGPT account. Sign-in and permission to use your plan are separate. Tapwing uses your eligible plan or enabled credits, not a developer API key.
 2. Return to Tapwing to check the result. A short foreground service keeps the local callback listener responsive while you switch apps. Stop cancels the attempt. If the browser hasn't responded within three minutes, retry in a fresh tab. After connection, Tapwing selects the first model in your account's list. Tap its name to switch models or refresh the list. Recognized local commands still run through the on-device parser first.
 3. Review **Send to ChatGPT?** before sending. Approval for plain chat covers follow-ups in the same task. An image or shared text requires approval each time.
 4. To return to local commands without deleting the connection, choose **Settings and help → Use offline commands only** while a model is selected.
@@ -97,6 +106,6 @@ The integration follows OpenAI's [local client guide](https://developers.openai.
 
 ## Engineering
 
-The local path resolves typed Android commands before any cloud work. The account layer loads lazily. Screen capture keeps one latest preview, discards superseded frames and bounds JPEG size before encoding for transport. A generation counter invalidates canceled work. Cloud replies are streamed but cannot become executable previews until completion. Even then, a user must approve the handoff.
+The local path resolves submitted speech and typed Android commands before any cloud work. The account layer loads lazily. Screen capture keeps one latest preview, discards superseded frames and bounds JPEG size before encoding for transport. A generation counter invalidates canceled work. Cloud replies are streamed but cannot become executable previews until completion. Even then, a user must approve the handoff.
 
 See [verification and performance](docs/testing.md) for repeatable checks and known limitations.

@@ -19,6 +19,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import io.github.sundaram2021.tapwing.core.Poster
 import io.github.sundaram2021.tapwing.core.PosterAction
+import io.github.sundaram2021.tapwing.core.TaskPlan
 import kotlinx.coroutines.*
 import java.time.ZoneId
 
@@ -86,6 +87,11 @@ class PosterActivity : Activity() {
             stop.setOnClickListener { finish() }
         }
         render()
+        val edits = intent.getStringArrayListExtra("edits")
+        intent.removeExtra("edits")
+        if (state == null && !edits.isNullOrEmpty()) {
+            TaskPlan.posterEdits(edits.joinToString(" then "))?.let { initialEdits = it }
+        }
         if (intent.getBooleanExtra("muted",false)) ui.mic.isEnabled = false
         @Suppress("DEPRECATION")
         val source = if (state == null) intent.getParcelableExtra<android.net.Uri>("photo")
@@ -142,6 +148,10 @@ class PosterActivity : Activity() {
         silence()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.command.windowToken,0)
         val text = ui.command.text.toString()
+        TaskPlan.posterEdits(text)?.let {
+            ui.command.text.clear()
+            return applyEdits(it)
+        }
         val action = PosterAction.parse(text)
         val ink = PosterAction.ink(text)
         if (action == null && ink == null) {
@@ -150,6 +160,16 @@ class PosterActivity : Activity() {
         }
         ui.command.text.clear()
         if (ink != null) changeInk(ink) else act(requireNotNull(action))
+    }
+
+    private var initialEdits: List<String>? = null
+
+    private fun applyEdits(edits: List<String>) {
+        for (part in edits) {
+            val ink = PosterAction.ink(part)
+            if (ink != null) changeInk(ink)
+            else act(requireNotNull(PosterAction.parse(part)))
+        }
     }
 
     private fun changeInk(ink: Poster.Ink) = edit(draft.copy(ink = ink),ui.color,"Title · ${ink.name.lowercase()}")
@@ -345,7 +365,14 @@ class PosterActivity : Activity() {
         }
     }
 
-    override fun onResume() { super.onResume(); active = true }
+    override fun onResume() {
+        super.onResume()
+        active = true
+        initialEdits?.let {
+            initialEdits = null
+            applyEdits(it)
+        }
+    }
 
     override fun onPause() {
         active = false

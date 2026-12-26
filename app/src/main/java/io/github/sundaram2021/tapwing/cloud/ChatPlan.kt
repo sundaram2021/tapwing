@@ -56,7 +56,10 @@ image, left to right and top to bottom. Point at the center of the target. Examp
 Otherwise give plain guidance or, for a supported action, output just one line starting ACTION and a space,
 then a command like open Camera, open Wi-Fi, search for cats, maps Seattle, timer 5 minutes,
 alarm 07:30, calendar Dentist, dial 5551234 or text 5551234 Hello. Never invent numbers or recipients.
-If missing details, ask. Otherwise give brief plain guidance. Never suggest bypassing security."""
+For several independent supported handoffs with no attachment, return PLAN on its own line
+then one command per line (2 to 6), in order, without ACTION or numbering. Each needs separate review.
+Never convert a dependent task into independent commands. If any step is unsupported, explain the
+limit instead of proposing a partial plan. If missing details, ask. Otherwise give brief plain guidance. Never suggest bypassing security."""
 
         fun events(source: BufferedSource, partial: (String) -> Unit): String {
             val text = StringBuilder()

@@ -25,12 +25,26 @@ class ActionPointer(private val root: View) : View.OnAttachStateChangeListener, 
     }
 
     fun point(target: View, hint: String, applied: Boolean = false) {
+        show(target, if (applied) hint else "Guide · $hint", if (applied) Feedback.ACTING else Feedback.GUIDE)
+    }
+
+    fun point(target: View, hint: String, kind: Feedback) {
+        show(target, "${kind.title} · $hint", kind)
+    }
+
+    private fun show(target: View, caption: String, kind: Feedback) {
         clear()
+        if (kind != Feedback.GUIDE && kind != Feedback.ACTING && kind != Feedback.VERIFIED) return
         var ancestor: View? = target
-        while (ancestor != root) ancestor = ancestor?.parent as? View ?: return
+        var tray: ToolTray? = null
+        while (ancestor != root) {
+            ancestor = ancestor?.parent as? View ?: return
+            if (ancestor is ToolTray) tray = ancestor
+        }
+        if (tray?.visibility == View.GONE) tray.onReveal()
         if (!target.isAttachedToWindow || !target.isShown) return
         anchor = target
-        marker.setMessage(hint, applied)
+        marker.setMessage(caption, kind != Feedback.GUIDE, kind == Feedback.VERIFIED)
         root.overlay.add(marker)
         target.addOnAttachStateChangeListener(this)
         root.addOnAttachStateChangeListener(this)
@@ -38,7 +52,7 @@ class ActionPointer(private val root: View) : View.OnAttachStateChangeListener, 
         root.viewTreeObserver.addOnGlobalFocusChangeListener(focusChanged)
         scrollPending = true
         root.invalidate()
-        root.postDelayed(dismiss, if (applied) 1300L else 4500L)
+        root.postDelayed(dismiss, if (kind == Feedback.GUIDE) 4500L else 1300L)
     }
 
     override fun onPreDraw(): Boolean {
@@ -109,6 +123,7 @@ internal class PointerMark(private val root: View) : Drawable() {
 
     private var hint = ""
     private var applied = false
+    private var verified = false
     private var started = 0L
     private var animate = false
     private var rx = 9f * d
@@ -116,12 +131,13 @@ internal class PointerMark(private val root: View) : Drawable() {
     private var x = 0f
     private var y = 0f
 
-    fun setMessage(message: String, action: Boolean) {
+    fun setMessage(message: String, action: Boolean, confirmed: Boolean = false) {
         hint = message.take(480)
         applied = action
+        verified = confirmed
         label = null
         started = SystemClock.uptimeMillis()
-        animate = action && ValueAnimator.areAnimatorsEnabled()
+        animate = message.isNotEmpty() && !verified && ValueAnimator.areAnimatorsEnabled()
         invalidateSelf()
     }
 
@@ -147,7 +163,19 @@ internal class PointerMark(private val root: View) : Drawable() {
         canvas.save()
         canvas.translate(x, y)
         canvas.scale(if (right) 1f else -1f, if (down) 1f else -1f)
-        if (applied) drawAction(canvas) else drawGuide(canvas)
+        val elapsed = if (animate && callback != null) SystemClock.uptimeMillis() - started else 400L
+        if (verified) {
+            canvas.scale(if (right) 1f else -1f, if (down) 1f else -1f)
+            drawVerified(canvas)
+        } else {
+            val remaining = (1f - elapsed / 140f).coerceAtLeast(0f)
+            val offset = remaining * remaining
+            if (remaining > 0f) {
+                if (applied) canvas.translate(24f * d * offset, 14f * d * offset)
+                invalidateSelf()
+            }
+            if (applied) drawAction(canvas) else drawGuide(canvas, offset)
+        }
         canvas.restore()
         if (hint.isBlank()) return
         val limit = minOf(width - 32f * d, 232f * d).toInt()
@@ -168,27 +196,40 @@ internal class PointerMark(private val root: View) : Drawable() {
         brush.style = Paint.Style.FILL
         brush.color = 0x6614151a
         canvas.drawRoundRect(-d, -d, w + d, h + d, 11f * d, 11f * d, brush)
-        brush.color = if (applied) Color.WHITE else MINT
+        brush.color = if (applied && !verified) Color.WHITE else MINT
         canvas.drawRoundRect(0f, 0f, w, h, 10f * d, 10f * d, brush)
         canvas.translate(12f * d, 8f * d)
         caption.draw(canvas)
         canvas.restore()
     }
 
-    private fun drawGuide(canvas: Canvas) {
+    private fun drawVerified(canvas: Canvas) {
+        canvas.scale(d, d)
+        brush.style = Paint.Style.FILL
+        brush.color = 0xff14151a.toInt()
+        canvas.drawCircle(0f, 0f, 13f, brush)
+        brush.color = MINT
+        canvas.drawCircle(0f, 0f, 11f, brush)
+        brush.color = 0xff14151a.toInt()
+        brush.strokeWidth = 2.5f
+        canvas.drawLine(-5f, 0f, -1f, 4f, brush)
+        canvas.drawLine(-1f, 4f, 6f, -4f, brush)
+    }
+
+    private fun drawGuide(canvas: Canvas, offset: Float) {
         brush.style = Paint.Style.STROKE
         brush.strokeWidth = 4f * d
         brush.color = 0xff14151a.toInt()
         canvas.drawOval(-rx, -ry, rx, ry, brush)
         canvas.save()
-        canvas.translate(0f, ry - 9f * d)
+        canvas.translate(16f * d * offset, ry - 9f * d + 8f * d * offset)
         canvas.drawPath(arrow, brush)
         canvas.restore()
         brush.strokeWidth = 2f * d
         brush.color = MINT
         canvas.drawOval(-rx, -ry, rx, ry, brush)
         canvas.save()
-        canvas.translate(0f, ry - 9f * d)
+        canvas.translate(16f * d * offset, ry - 9f * d + 8f * d * offset)
         canvas.drawPath(arrow, brush)
         canvas.restore()
     }

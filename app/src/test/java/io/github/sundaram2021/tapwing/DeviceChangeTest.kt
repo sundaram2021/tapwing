@@ -9,6 +9,8 @@ import org.junit.Test
 class DeviceChangeTest {
     @Test fun onlyCompleteUserRequestsCanProposeDirectChanges() {
         assertEquals(DeviceChange.Volume(40), DeviceChange.parse("SET media volume to 40 percent"))
+        assertEquals(DeviceChange.Volume(75), DeviceChange.parse("change the media volume to seventy-five percent"))
+        assertEquals(DeviceChange.Volume(40), DeviceChange.parse("set my volume to forty percent"))
         assertEquals(DeviceChange.Volume(0), DeviceChange.parse("volume 0%"))
         assertEquals(DeviceChange.Move("Creative review"), DeviceChange.parse("Move Creative review to tomorrow"))
         for (text in listOf("volume 101%", "volume -5", "volume 1.5", "volume 50 and call",

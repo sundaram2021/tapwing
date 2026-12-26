@@ -35,18 +35,21 @@ open class MainActivity : Activity() {
     private var photoSource: Uri? = null
 
     private fun point(target: android.view.View, hint: String, applied: Boolean = false) {
-        if (foreground && !session.state.minimized) pointer.value.point(target,hint,applied)
+        if (foreground && !session.state.minimized && ui.reveal(target)) {
+            pointer.value.point(target,hint,kind = if (applied) Feedback.VERIFIED else Feedback.GUIDE)
+        }
     }
 
     private fun clearPointer() {
         if (pointer.isInitialized()) pointer.value.clear()
     }
 
-    private fun openPoster(subject: String) {
+    private fun openPoster(subject: String, edits: List<String> = emptyList()) {
         if (!foreground) return
         val editor = Intent(this, PosterActivity::class.java)
             .putExtra("selection",sharedText)
             .putExtra("subject",subject)
+            .putStringArrayListExtra("edits",ArrayList(edits))
             .putExtra("muted",session.state.muted)
         if (!reviewingCapture) editor.putExtra("photo",photoSource)
         cancelSession()
@@ -93,7 +96,13 @@ open class MainActivity : Activity() {
     private var reviewingCapture = false
     private var lastVersion = 0L
     private var enlarged: AlertDialog? = null
-    private var pendingMove: DeviceChange.Move? = null
+    private data class PendingMove(val change: DeviceChange.Move, val remaining: List<Step>, val expected: DeviceChanges.Event?)
+    private var pendingLookup: String? = null
+    private var lastEvent: DeviceChanges.Event? = null
+    private var pendingMove: PendingMove? = null
+    private var timerPending = false
+    private var volumeQuestion: List<Step>? = null
+    private var spoken = false
     private var preparingChange = false
 
     override fun onCreate(state: Bundle?) {
@@ -157,9 +166,11 @@ open class MainActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                if (!awaitingReview && !preparingChange && pendingMove == null) return
+                if (!awaitingReview && !answering && !preparingChange && pendingMove == null && pendingLookup == null) return
+                val timer = timerPending
                 endTalk()
                 invalidate()
+                timerPending = timer
                 ui.status()
                 ui.show("Request changed. Tap Send to review the new request.")
             }
@@ -169,7 +180,13 @@ open class MainActivity : Activity() {
         ui.onRead = { endTalk(); voice.read(ui.response.text.toString(), {}) { toast("No offline voice is available.") } }
         ui.example = { submit(it) }
 
-        receive(intent)
+        val retained = lastNonConfigurationInstance as? Note
+        if (state == null) receive(intent)
+        else if (retained != null) {
+            sharedText = retained.text
+            canReplace = retained.writable
+            review()
+        }
         if (ScreenService.isSharing) observeCapture()
         val generation = accountGeneration
         ui.root.post {
@@ -391,6 +408,7 @@ open class MainActivity : Activity() {
             ui.show(value,true)
             return
         }
+        awaitingReview = true
         ui.show(value,true,"Replace selection", approval = true) {
             confirm("Replace the selected text?",value,"Replace") {
                 if (canReplace && sharedText == original && ui.response.text.toString() == value) {
@@ -406,6 +424,7 @@ open class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("OK",null).show()
     }
     private fun confirm(title: String, message: String, yes: String, go: () -> Unit) {
+        clearPointer()
         AlertDialog.Builder(this).setTitle(title).setMessage(message)
             .setNegativeButton("Cancel",null).setPositiveButton(yes) { _,_ -> go() }.show()
     }
@@ -436,6 +455,11 @@ open class MainActivity : Activity() {
         }
     }
 
+    // Keep passive input only in RAM. Never recreate a pending action, permission or approval.
+    private data class Note(val text: String, val writable: Boolean)
+
+    override fun onRetainNonConfigurationInstance(): Any? = sharedText?.let { Note(it, canReplace) }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("muted", session.state.muted)
         outState.putBoolean("stopped", session.state.stopped)
@@ -458,6 +482,7 @@ open class MainActivity : Activity() {
         private const val IMAGE = 24
         private const val TALK = 25
         private const val CALENDAR = 26
+        private const val LOOKUP = 27
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -501,6 +526,10 @@ open class MainActivity : Activity() {
         clearPointer()
         revision.next()
         pendingMove = null
+        pendingLookup = null
+        lastEvent = null
+        timerPending = false
+        volumeQuestion = null
         preparingChange = false
         browserReturn = null
         if (awaitingReview) ui.show("Previous action canceled.")
@@ -573,10 +602,12 @@ open class MainActivity : Activity() {
         cancelSession()
         session.stop()
         ui.status()
+        spoken = false
         ui.show("Stopped")
     }
     private fun clear() {
         cancelSession()
+        spoken = false
         memory.clear()
         cloudConsent = false
         session.begin()
@@ -585,6 +616,7 @@ open class MainActivity : Activity() {
         attachment = null
         sharedText = null
         ui.reset()
+        ui.status()
     }
 
     /** Serializes UI ownership, while allowing a local request to cancel pending network I/O. */
@@ -634,32 +666,116 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun submit(raw: String) {
+    private fun feedback(kind: Feedback, message: String) {
+        ui.feedback(kind, message)
+        if (spoken && foreground && session.canListen && talk == null) {
+            voice.read(message, {}, {})
+        }
+    }
+
+    private fun runSteps(steps: List<Step>) {
+        val facts = steps.takeWhile { it == Step.Time || it == Step.Date }
+        val answer = facts.joinToString(" · ") {
+            val now = java.util.Date()
+            if (it == Step.Time) android.text.format.DateFormat.getTimeFormat(this).format(now)
+            else java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL).format(now)
+        }
+        val remaining = steps.drop(facts.size)
+        if (facts.isNotEmpty()) {
+            if (remaining.isNotEmpty()) return offerNext(answer,remaining)
+            ui.show(answer,true)
+            point(ui.response,"On this phone",true)
+            feedback(Feedback.VERIFIED,answer)
+            return
+        }
+        val tail = steps.drop(1)
+        when (val step = steps.first()) {
+            is Step.Lookup -> lookupEvent(step.title)
+            is Step.Handoff -> propose(step.command,revision.next(),tail)
+            is Step.Change -> prepareChange(step.change,tail)
+            is Step.Design -> openPoster(step.subject,step.edits)
+            is Step.Rewrite -> {
+                val source = sharedText ?: return ui.show("Share or select text first. Nothing changed.")
+                val output = step.edits.fold(source) { value, edit -> edit.apply(value) }
+                if (output.length > TextEdit.LIMIT) return ui.show("The edited text is too long. Try a shorter selection.")
+                presentText(output)
+                point(ui.response,"Draft edited",true)
+                feedback(Feedback.VERIFIED,"Draft ready")
+            }
+            Step.AskVolume -> {
+                volumeQuestion = tail
+                ui.entry.text.clear()
+                val current = runCatching {
+                    val audio = getSystemService(android.media.AudioManager::class.java)
+                    val stream = android.media.AudioManager.STREAM_MUSIC
+                    "Media volume: ${audio.getStreamVolume(stream)}/${audio.getStreamMaxVolume(stream)}. "
+                }.getOrDefault("")
+                ui.show(current + "What media volume? Say or type a percentage from 0 to 100.")
+                feedback(Feedback.QUESTION,"What percentage?")
+                point(ui.entry,"0 to 100 percent")
+            }
+            Step.Time, Step.Date -> error("Facts already handled")
+        }
+    }
+
+    private fun offerNext(result: String, remaining: List<Step>) {
+        val id = revision.next()
+        awaitingReview = true
+        ui.status()
+        ui.show(result + "\nNext: " + remaining.first().summary(), button = "Next step") {
+            if (foreground && revision.consume(id)) {
+                awaitingReview = false
+                clearPointer()
+                runSteps(remaining)
+            }
+        }
+        point(ui.reviewAction,"Next step")
+        feedback(Feedback.QUESTION,"Review the next step")
+    }
+
+    private fun submit(raw: String, fromVoice: Boolean = false) {
         endTalk()
         val request = raw.trim()
         if (request.isBlank()) return toast("Type a command or tap the microphone.")
-        if (request.equals("stop",true)) return stop()
+        when (request.trimEnd('.', '!').lowercase()) {
+            "stop", "cancel", "stop listening" -> return stop()
+            "clear", "clear current task" -> return clear()
+        }
+        val event = lastEvent
+        val timer = timerPending
+        val pending = volumeQuestion
         session.begin()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.entry.windowToken,0)
         invalidate()
+        spoken = fromVoice
         ui.status()
-        localReply(request)?.let {
-            ui.show(it,true)
-            return
+        if (TaskPlan.refersToEvent(request)) {
+            if (event == null) return ui.show("Which event? Ask “When is Lunch on my calendar?” first.")
+            return prepareChange(DeviceChange.Move(event.title),expected = event)
+        }
+        if (timer && request.startsWith("make that ",true)) {
+            val revised = Commands.parse("timer " + request.drop(10).trimEnd('.', '!'))
+            if (revised !is Command.Timer) return ui.show("What duration? Ask for a new timer.")
+            return runSteps(listOf(Step.Handoff(revised)))
+        }
+        if (pending != null) {
+            TaskPlan.volumeAnswer(request)?.let { return runSteps(listOf(it) + pending) }
+            if (request.first().isDigit()) return runSteps(listOf(Step.AskVolume) + pending)
         }
         if (guideControl(request)) return
-        Poster.requestedTitle(request)?.let { return openPoster(it) }
-        DeviceChange.parse(request)?.let { return prepareChange(it) }
-        val local = Commands.parse(request)
-        if (local != null) {
-            propose(local,revision.next())
+        TaskPlan.parse(request)?.let { return runSteps(it) }
+        localReply(request)?.let {
+            ui.show(it,true)
+            point(ui.response,"On this phone")
             return
         }
         if (ScreenService.isSharing && attachment == null) return previewFrame()
         val model = selected
         if (model == null) {
-            ui.show("Connect ChatGPT for that question, or try “open Camera”, “timer 5 minutes” or “Wi-Fi settings”.",
+            ui.show("Connect ChatGPT for that request, or try “tell me the time then set a timer for five minutes”.",
                 button = "Connect ChatGPT") { connect() }
+            point(ui.reviewAction,"Connect for more requests")
+            feedback(Feedback.QUESTION,"Connect ChatGPT or try a local task")
             return
         }
         if (Frames.link(this) == Link.OFFLINE) {
@@ -690,6 +806,7 @@ open class MainActivity : Activity() {
         ui.show("Waiting for ${model.name}…")
         work("Thinking…","Tap Stop to interrupt") { ticket ->
             answering = true
+            ui.feedback(Feedback.THINKING,"Thinking…")
             val startVersion = lastVersion
             val encoded = withContext(Dispatchers.Default) { image?.let { Frames.encode(it, Frames.budget(this@MainActivity)) } }
             val result = withContext(Dispatchers.IO) {
@@ -698,11 +815,14 @@ open class MainActivity : Activity() {
                 }
             }
             if (!revision.valid(ticket)) return@work
-            val suggested = if (plain) Proposals.parse(result) else null
-            if (plain && suggested == null && !result.startsWith("ACTION ")) memory.remember(request,result)
+            val plan = if (plain) Proposals.plan(result) else null
+            val suggested = if (plain) plan?.first() ?: Proposals.parse(result) else null
+            if (plain && suggested == null && !result.startsWith("ACTION ") && !result.startsWith("PLAN")) {
+                memory.remember(request,result)
+            }
             val guide = if (image != null) Guide.parse(result) else null
             when {
-                suggested != null -> propose(suggested,ticket)
+                suggested != null -> propose(suggested,ticket,plan.orEmpty().drop(1).map(Step::Handoff))
                 guide != null -> {
                     if (reviewingCapture && startVersion != ScreenService.active.value.version) {
                         ui.show("Screen changed. Review a fresh frame for guidance.")
@@ -712,7 +832,11 @@ open class MainActivity : Activity() {
                     }
                 }
                 session != null -> ui.show(result)
-                else -> presentText(result)
+                else -> {
+                    presentText(result)
+                    point(ui.response,"ChatGPT")
+                    feedback(Feedback.GUIDE,"Reply ready")
+                }
             }
             if (session != null && session === talk) {
                 if (suggested != null) {
@@ -725,11 +849,43 @@ open class MainActivity : Activity() {
     private val calendarPermissions = arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
     private fun calendarAllowed() = calendarPermissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
-    private fun prepareChange(change: DeviceChange) {
+    private fun lookupEvent(title: String) {
+        if (checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+            pendingLookup = title
+            confirm("Read today’s event?", "Android grants read access to all calendars. Tapwing checks for “$title” locally. Nothing goes to ChatGPT.", "Continue") {
+                if (pendingLookup == title && permissionRequest == null) {
+                    permissionRequest = LOOKUP
+                    requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR),LOOKUP)
+                }
+            }
+            return
+        }
+        work("Checking Calendar…","On this phone") { id ->
+            preparingChange = true
+            val event = try {
+                withContext(Dispatchers.IO) { DeviceChanges(applicationContext).today(title) }
+            } finally {
+                if (revision.valid(id)) preparingChange = false
+            }
+            if (!revision.valid(id)) return@work
+            if (event == null) {
+                ui.show("Need one matching timed event today on a local calendar.")
+            } else {
+                lastEvent = event
+                val clock = android.text.format.DateFormat.getTimeFormat(this)
+                val time = clock.format(java.util.Date(event.slot.start)) + " – " + clock.format(java.util.Date(event.slot.end))
+                ui.show("${event.title} · ${event.name}\nToday · $time")
+                point(ui.response,"Calendar",true)
+                feedback(Feedback.VERIFIED,"Found one event")
+            }
+        }
+    }
+
+    private fun prepareChange(change: DeviceChange, remaining: List<Step> = emptyList(), expected: DeviceChanges.Event? = null) {
         if (change is DeviceChange.Move && !calendarAllowed()) {
-            pendingMove = change
+            pendingMove = PendingMove(change,remaining,expected)
             confirm("Allow Calendar access?", "Android grants access to all calendars. Tapwing checks today for one local, nonrepeating event named “${change.title}” without guests. Nothing moves until you confirm the calendar and times.", "Continue") {
-                if (pendingMove === change && permissionRequest == null) {
+                if (pendingMove?.change === change && permissionRequest == null) {
                     permissionRequest = CALENDAR
                     requestPermissions(calendarPermissions, CALENDAR)
                 }
@@ -739,7 +895,7 @@ open class MainActivity : Activity() {
         work("Checking on device…", "Nothing changed yet") { id ->
             preparingChange = true
             val review = try {
-                withContext(Dispatchers.IO) { DeviceChanges(applicationContext).prepare(change) }
+                withContext(Dispatchers.IO) { DeviceChanges(applicationContext).prepare(change,expected) }
             } finally {
                 if (revision.valid(id)) preparingChange = false
             }
@@ -752,7 +908,8 @@ open class MainActivity : Activity() {
             }
             val expires = android.os.SystemClock.elapsedRealtime() + 30_000
             awaitingReview = true
-            ui.show(review.detail, button = review.button, approval = true) {
+            val next = remaining.firstOrNull()?.let { "\nNext: " + it.summary() }.orEmpty()
+            ui.show(review.detail + next, button = review.button, approval = true) {
                 if (foreground && revision.consume(id)) {
                     clearPointer()
                     awaitingReview = false
@@ -762,59 +919,77 @@ open class MainActivity : Activity() {
                     } else {
                         ui.show("Applying on device…")
                         work("Checking result…", "On this phone") { ticket ->
-                            point(ui.response,review.button,true)
+                            if (foreground && !session.state.minimized && ui.reveal(ui.response)) {
+                                pointer.value.point(ui.response,review.button,kind = Feedback.ACTING)
+                            }
                             val result = withContext(Dispatchers.IO) {
                                 try { review.apply() }
                                 catch (e: CancellationException) { throw e }
                                 catch (_: Exception) { ChangeResult("Couldn’t verify the change. Check the device before trying again.") }
                             }
                             if (revision.valid(ticket)) {
-                                ui.show(result.message)
-                                if (!result.verified) clearPointer()
+                                if (result.verified && remaining.isNotEmpty()) {
+                                    offerNext(result.message,remaining)
+                                } else {
+                                    ui.show(result.message)
+                                    if (result.verified) {
+                                        point(ui.response,"Verified",true)
+                                        feedback(Feedback.VERIFIED,"Change verified")
+                                    } else {
+                                        clearPointer()
+                                        feedback(Feedback.ERROR,"Check the result")
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
             point(ui.reviewAction,"Review before applying")
+            feedback(Feedback.QUESTION,"Review the change")
         }
     }
 
-    private fun propose(command: Command, id: Long) {
+    private fun propose(command: Command, id: Long, remaining: List<Step> = emptyList()) {
         awaitingReview = true
-        ui.show(command.label(),button = "Review in Android", approval = true) {
-            if (revision.consume(id)) {
+        timerPending = command is Command.Timer
+        val suffix = if (remaining.isEmpty()) "" else "\nThen: " + remaining.joinToString(" → ") { it.summary() }
+        ui.show(command.label() + suffix,button = "Review in Android", approval = true) {
+            if (foreground && revision.consume(id)) {
                 awaitingReview = false
                 endTalk()
-                launch(command)
+                launch(command,remaining)
             }
         }
         point(ui.reviewAction,"Review before opening")
+        if (talk == null) feedback(Feedback.QUESTION,"Review before opening")
     }
 
-    private fun launch(command: Command) {
+    private fun launch(command: Command, remaining: List<Step>) {
         // Only resolving a launcher label scans installed apps. Other intents need no worker.
         if (command !is Command.Open) {
             invalidate()
-            dispatch(actions.intent(command))
+            dispatch(actions.intent(command),remaining)
             return
         }
         work("Opening…","On this phone") { ticket ->
             val intent = withContext(Dispatchers.Default) { actions.intent(command) }
-            if (revision.valid(ticket)) dispatch(intent)
+            if (revision.valid(ticket)) dispatch(intent,remaining)
         }
     }
 
-    private fun dispatch(intent: Intent?) {
+    private fun dispatch(intent: Intent?, remaining: List<Step>) {
         if (intent == null) {
             ui.show("No unique match. Use the exact app name shown on your home screen.")
             return
         }
         try {
-            point(ui.response,"Opening in Android",true)
+            if (!foreground) return ui.show("Return to Tapwing and try again.")
+            clearPointer()
             startActivity(intent)
-            ui.show("Opened in Android. Check the destination app to confirm any changes.")
             ui.entry.text.clear()
+            val result = "Opened in Android. Check the destination app to confirm any changes."
+            if (remaining.isEmpty()) ui.show(result) else offerNext(result,remaining)
         } catch (_: android.content.ActivityNotFoundException) {
             clearPointer()
             ui.show("No installed app can handle that action.")
@@ -888,6 +1063,7 @@ open class MainActivity : Activity() {
             else -> return false
         }
         ui.show(hint,true)
+        feedback(Feedback.GUIDE,hint)
         point(target,hint)
         return true
     }
@@ -905,15 +1081,19 @@ open class MainActivity : Activity() {
 
     private fun spokenTurn(text: String) {
         val session = talk ?: return
-        val local = session.command(text)
+        spoken = false
+        val steps = TaskPlan.parse(text)
+        val single = steps?.singleOrNull()
+        if (TaskPlan.refersToEvent(text) || (steps != null && single !is Step.Handoff && single != Step.Date && single != Step.Time)) {
+            endTalk()
+            ui.entry.setText(text)
+            return submit(text,true)
+        }
+        val local = (single as? Step.Handoff)?.command
+            ?: if (text.startsWith("make that ",true)) session.command(text) else null
         invalidate()
         ui.entry.setText(text)
         if (guideControl(text)) return endTalk()
-        Poster.requestedTitle(text)?.let { return openPoster(it) }
-        DeviceChange.parse(text)?.let {
-            endTalk()
-            return prepareChange(it)
-        }
         if (local != null) {
             propose(local,revision.next())
             val instruction = if (local is Command.Timer) "Tap Review or say a new duration." else "Tap Review to continue."
@@ -921,7 +1101,11 @@ open class MainActivity : Activity() {
             return
         }
         val model = selected
-        val message = localReply(text) ?: when {
+        val message = when (single) {
+            Step.Date -> localReply("what day is it")
+            Step.Time -> localReply("what time is it")
+            else -> localReply(text)
+        } ?: when {
             model == null -> "Try a local command or choose ChatGPT for other questions."
             Frames.link(this) == Link.OFFLINE -> "You're offline. Local commands are available."
             else -> null
@@ -939,15 +1123,43 @@ open class MainActivity : Activity() {
             requestPermission(Manifest.permission.RECORD_AUDIO, MIC)
             return
         }
+        dictate(voice)
+    }
+
+    internal fun dictate(input: Speech) {
+        if (!foreground || !session.canListen) return
+        val timer = timerPending
+        val question = volumeQuestion
+        val event = lastEvent
         invalidate()
+        lastEvent = event
+        timerPending = timer
+        volumeQuestion = question
         listening = true
         ui.status("Listening…","Tap Stop to cancel", true)
-        voice.listen({ ui.entry.setText(it) }, { final ->
-            listening = false
-            ui.status()
-            ui.entry.setText(final)
-            submit(final)
-        }, { message -> listening = false; ui.status(); ui.show(message) })
+        ui.feedback(Feedback.LISTENING,"Listening…")
+        val ticket = revision.next()
+        fun current() = listening && foreground && revision.valid(ticket)
+        input.listen({ if (current()) ui.entry.setText(it) }, { final ->
+            if (current()) {
+                listening = false
+                ui.status()
+                if (final.length > 2000) {
+                    ui.entry.text.clear()
+                    ui.show("That was too long. Try a shorter request. Nothing was submitted.")
+                } else {
+                    ui.entry.setText(final)
+                    submit(final,true)
+                }
+            }
+        }, { message ->
+            if (current()) {
+                listening = false
+                ui.status()
+                ui.show(message)
+                ui.feedback(Feedback.ERROR,"Type or try again")
+            }
+        })
     }
 
     private fun review() {
@@ -1034,10 +1246,17 @@ open class MainActivity : Activity() {
         super.onRequestPermissionsResult(code,permissions,grants)
         if (code != permissionRequest) return
         permissionRequest = null
+        if (code == LOOKUP) {
+            val title = pendingLookup ?: return
+            pendingLookup = null
+            if (checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) lookupEvent(title)
+            else ui.show("Calendar permission not granted. No event read.")
+            return
+        }
         if (code == CALENDAR) {
             val move = pendingMove ?: return
             pendingMove = null
-            if (calendarAllowed()) prepareChange(move)
+            if (calendarAllowed()) prepareChange(move.change,move.remaining,move.expected)
             else ui.show("Calendar permission not granted. No event changed.")
             return
         }

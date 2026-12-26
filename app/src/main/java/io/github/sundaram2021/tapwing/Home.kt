@@ -11,18 +11,29 @@ import android.view.*
 import android.view.inputmethod.EditorInfo
 import android.widget.*
 import android.widget.LinearLayout.LayoutParams
+import android.text.Editable
+import android.text.TextWatcher
 import kotlin.math.roundToInt
 
 private const val MATCH = -1
 private const val FIT = -2
 private const val INK = "#14151A"
 private const val ACCENT = "#244AD1"
+private const val SKY = "#ABE3FF"
 private const val LIGHT = "#E6EBFE"
 private const val MUTED = "#545863"
 private const val PAPER = "#F5F6FA"
 private const val WHITE = "#FFFFFF"
 private fun color(hex: String) = Color.parseColor(hex)
 private fun Context.px(dp: Int) = if (dp < 0) dp else (dp * resources.displayMetrics.density).roundToInt()
+
+internal fun EditText.onDraftChanged(update: (Editable?) -> Unit) {
+    addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        override fun afterTextChanged(s: Editable?) = update(s)
+    })
+}
 
 /** Flat Android views keep cold startup and per-frame allocation small on Android Go devices. */
 class Home(private val ctx: Context) {
@@ -99,12 +110,16 @@ class Home(private val ctx: Context) {
         }
     }
     val windowContent = FrameLayout(ctx).apply {
-        addView(root, FrameLayout.LayoutParams(MATCH, FIT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        addView(root, FrameLayout.LayoutParams(MATCH, FIT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         setOnApplyWindowInsetsListener { view, insets ->
-            val gutter = maxOf(10.dp(), (resources.displayMetrics.widthPixels - 420.dp()) / 2)
+            val gutter = maxOf(12.dp(), (resources.displayMetrics.widthPixels - 380.dp()) / 2)
             @Suppress("DEPRECATION")
             if (pictureInPicture) view.setPadding(0, 0, 0, 0)
-            else view.setPadding(insets.systemWindowInsetLeft + gutter, insets.systemWindowInsetTop + 12.dp(),
+            else if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or
+                    WindowInsets.Type.displayCutout())
+                view.setPadding(safe.left + gutter, safe.top + 8.dp(), safe.right + gutter, safe.bottom + 12.dp())
+            } else view.setPadding(insets.systemWindowInsetLeft + gutter, insets.systemWindowInsetTop + 12.dp(),
                 insets.systemWindowInsetRight + gutter, insets.systemWindowInsetBottom + 8.dp())
             insets
         }
@@ -121,7 +136,11 @@ class Home(private val ctx: Context) {
         updateControls()
     }
 
-    private val panel = stack()
+    private val tray = ToolTray(ctx)
+    private val menu = icon(R.drawable.ic_wing, "Tapwing tools and sign-in", SKY, INK)
+    private val composer = stack(true)
+    private val header = stack(true)
+    private val modelSlot = stack()
     val pause = text("Pause", 14, WHITE, true).apply {
         background = ripple(ACCENT, 24)
         gravity = Gravity.CENTER
@@ -134,11 +153,11 @@ class Home(private val ctx: Context) {
     val minimize = icon(R.drawable.ic_minimize, "Minimize", INK, PAPER)
     val restore get() = title
     val quit = icon(R.drawable.ic_close, "Quit Tapwing", INK, PAPER)
-    val stop = icon(R.drawable.ic_stop, "Stop", WHITE, INK)
+    val stop = icon(R.drawable.ic_stop, "Stop", INK, WHITE)
     val mute = icon(R.drawable.ic_mic, "Mute", INK, PAPER)
     val connect = text("Sign in with ChatGPT", 15, WHITE, true)
     val options = icon(R.drawable.ic_settings, "Settings and help", INK, PAPER)
-    val mic = icon(R.drawable.ic_mic, "Speak", INK)
+    val mic = icon(R.drawable.ic_mic, "Speak", INK, SKY)
     val send = icon(R.drawable.ic_send, "Send command", WHITE, INK)
     val screen = control("Share screen", R.drawable.ic_share)
     val photo = icon(R.drawable.ic_photo, "Add image", INK, PAPER)
@@ -171,33 +190,34 @@ class Home(private val ctx: Context) {
     var onShare: () -> Unit = {}
     private val scroll = ScrollView(ctx)
     private val result = stack()
-    private val welcome = stack()
     private var headline = ""
     private val subtitle = text("", 14, MUTED)
     private val local = text("Try “timer 5 minutes” on device", 14, MUTED)
     var example: (String) -> Unit = {}
 
     init {
-        root.background = shape(PAPER, 30)
-        root.pad(10, 8)
+        root.isFocusableInTouchMode = true
+        scroll.background = shape(PAPER, 24)
+        scroll.pad(12, 8)
+        scroll.addView(stack().apply {
+            add(header)
+            add(modelSlot)
+            add(subtitle)
+            add(liveSlot, MATCH, 176)
+            add(result)
+            add(tray)
+        })
+        root.add(scroll, MATCH, FIT, 1f)
         title.apply {
-            letterSpacing = -0.025f
             gravity = Gravity.CENTER_VERTICAL
-            compoundDrawablePadding = 6.dp()
-            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_wing, 0, 0, 0)
             minHeight = 48.dp()
-            pad(2, 0)
+            pad(6, 0)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        val header = stack(true)
         header.add(title, 0, FIT, 1f)
-        header.add(options, 48, 48)
         header.add(mute, 48, 48)
         header.add(pause, FIT)
-        header.add(stop, 48, 48, left = 5)
         header.add(minimize, 48, 48)
-        header.add(quit, 48, 48)
-        root.add(header)
-        root.add(panel, MATCH, FIT, 1f)
         model.apply {
             gravity = Gravity.CENTER
             pad(6, 0)
@@ -207,14 +227,11 @@ class Home(private val ctx: Context) {
             isFocusable = true
         }
 
-        val content = stack().apply { gravity = Gravity.CENTER }
-        scroll.apply {
-            isFillViewport = true
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            addView(content, ViewGroup.LayoutParams(MATCH, FIT))
-        }
-        panel.add(scroll, MATCH, FIT, 1f)
-        welcome.pad(6, 8)
+        tray.orientation = LinearLayout.VERTICAL
+        tray.onReveal = { setExpanded(true) }
+        menu.setOnClickListener { setExpanded(tray.visibility != View.VISIBLE) }
+        header.add(options, 48, 48)
+        header.add(quit, 48, 48)
         connect.apply {
             background = ripple(ACCENT, 30)
             gravity = Gravity.CENTER
@@ -222,18 +239,11 @@ class Home(private val ctx: Context) {
             minHeight = 48.dp()
             isFocusable = true
         }
-        welcome.add(connect)
-        content.add(model, MATCH, 48)
-        content.add(welcome)
-        subtitle.apply {
-            pad(8, 6)
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-        }
-        content.add(subtitle)
-        content.add(liveSlot, MATCH, 176)
-        result.apply { pad(8, 4); visibility = View.GONE }
-        content.add(result)
+        tray.add(connect)
+        modelSlot.add(model, MATCH, 48)
+        subtitle.pad(6, 6)
+        result.pad(4, 4)
+        result.visibility = View.GONE
 
         local.apply {
             gravity = Gravity.CENTER
@@ -242,21 +252,29 @@ class Home(private val ctx: Context) {
             isFocusable = true
             setOnClickListener { example("timer 5 minutes") }
         }
-        welcome.add(local)
-        val tools = stack(true).apply { gravity = Gravity.CENTER }
-        tools.add(screen, 0, FIT, 1f)
-        tools.add(photo, 48, 48)
-        tools.add(handsFree, 0, FIT, 1f)
-        content.add(tools)
-        content.add(poster, top = 4)
-        val composer = stack(true).apply { background = shape(WHITE, 32, true); pad(7, 7) }
+        val media = stack(true)
+        media.add(screen, 0, FIT, 1f)
+        media.add(photo, 48, 48)
+        tray.add(media, top = 6)
+        tray.add(handsFree)
+        tray.add(poster, top = 4)
+        tray.add(local)
+        composer.apply {
+            background = shape(INK, 32, true)
+            elevation = 5.dp().toFloat()
+            pad(5, 5)
+        }
         entry.apply {
-            hint = "Type a command"
-            setHintTextColor(color("#626671"))
-            setTextColor(color(INK))
+            hint = "Ask Tapwing"
+            setHintTextColor(color("#CBD0DB"))
+            setTextColor(color(WHITE))
+            highlightColor = color("#475888")
+            if (android.os.Build.VERSION.SDK_INT >= 29) textCursorDrawable?.setTint(color(SKY))
+            onDraftChanged { updateInput() }
             setTextSize(16f)
             background = null
             isSingleLine = true
+            minHeight = 48.dp()
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             filters = arrayOf(InputFilter.LengthFilter(2000))
@@ -264,10 +282,15 @@ class Home(private val ctx: Context) {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             pad(9,12)
         }
+        composer.add(menu, 48, 48)
         composer.add(entry,0,FIT,1f)
         composer.add(mic, 48, 48)
         composer.add(send, 48, 48)
-        panel.add(composer, top = 4)
+        composer.add(stop, 48, 48, left = 4)
+        root.add(composer, top = 6)
+        status()
+        setExpanded(false)
+        updateInput()
     }
 
     // Result-only controls, text selection and the bitmap view stay off the launch path.
@@ -278,7 +301,7 @@ class Home(private val ctx: Context) {
         val action = text("",15,WHITE,true)
         val read = icon(R.drawable.ic_read,"Read response",ACCENT,LIGHT)
         val share = icon(R.drawable.ic_export,"Share response",ACCENT,LIGHT)
-        val response = text("",16)
+        val response = text("",16).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         val extra = text("",14,MUTED)
 
         init {
@@ -317,17 +340,43 @@ class Home(private val ctx: Context) {
         }
     }
 
-    private fun updateWelcome() {
-        val idle = session?.screenSharing != true && result.visibility == View.GONE && headline.isBlank()
-        welcome.visibility = if (idle && connect.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+    private fun setExpanded(expanded: Boolean) {
+        tray.visibility = if (expanded) View.VISIBLE else View.GONE
+        menu.contentDescription = if (expanded) "Close tools" else "Tapwing tools and sign-in"
+        menu.setColorFilter(color(if (expanded) INK else SKY))
+        menu.background = ripple(if (expanded) SKY else INK, 30)
+        updateControls()
+        scroll.scrollTo(0, 0)
+    }
+
+    fun reveal(target: View): Boolean {
+        if (session?.minimized == true || pictureInPicture) return false
+        var parent: View = target
+        var inTray = false
+        while (parent !== root) {
+            if (parent === tray) inTray = true
+            parent = parent.parent as? View ?: return false
+        }
+        setExpanded(inTray || target === options || target === quit || target === minimize || target === model)
+        return target.isShown
+    }
+
+    private var phase = Feedback.IDLE
+
+    fun feedback(kind: Feedback, message: String) {
+        status(kind.title, if (kind == Feedback.IDLE) "" else message,
+            kind == Feedback.LISTENING || kind == Feedback.THINKING || kind == Feedback.ACTING)
+        phase = kind
+        updateControls()
     }
 
     fun status(title: String = "", hint: String = "", busy: Boolean = false) {
+        phase = Feedback.IDLE
         headline = title
         subtitle.visibility = if (hint.isBlank()) View.GONE else View.VISIBLE
         subtitle.text = hint
-        updateWelcome()
         this.busy = busy
+        if (busy && tray.visibility == View.VISIBLE) setExpanded(false)
         updateControls()
     }
 
@@ -338,25 +387,41 @@ class Home(private val ctx: Context) {
         if (state.paused || state.stopped || !state.screenSharing) liveFrame(null)
         if ((state.paused || state.stopped) && details.isInitialized()) preview.marker = null
         session = state
-        panel.visibility = if (state.minimized) View.GONE else View.VISIBLE
+        if (state.minimized) setExpanded(false)
+        val host = if (state.minimized) header else composer
+        if (stop.parent !== host) {
+            (stop.parent as ViewGroup).removeView(stop)
+            host.add(stop, 48, 48, left = 4)
+        }
         title.isClickable = state.minimized
         title.isFocusable = state.minimized
-        minimize.visibility = panel.visibility
         mute.setImageResource(if (state.muted) R.drawable.ic_muted else R.drawable.ic_mic)
         mute.contentDescription = if (state.muted) "Unmute" else "Mute"
         screen.text = if (state.screenSharing) "Review frame" else "Share screen"
         pause.visibility = if (state.screenSharing) View.VISIBLE else View.GONE
         pause.text = if (state.paused) "Resume" else "Pause"
-        title.setCompoundDrawablesRelativeWithIntrinsicBounds(if (state.screenSharing) 0 else R.drawable.ic_wing, 0, 0, 0)
         connect.text = if (state.signedIn) "Connect to ChatGPT" else "Sign in with ChatGPT"
-        updateWelcome()
         updateControls()
     }
 
     private fun updateControls() {
         val state = session ?: return
-        val active = busy || state.screenSharing || (!state.stopped && result.visibility == View.VISIBLE)
+        val expanded = tray.visibility == View.VISIBLE
+        result.visibility = if (hasResult && !expanded && !state.minimized) View.VISIBLE else View.GONE
+        modelSlot.visibility = if (expanded || result.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        val active = busy || state.screenSharing || phase == Feedback.QUESTION || phase == Feedback.GUIDE ||
+            (!state.stopped && hasResult)
+        header.visibility = if (state.minimized || expanded || busy || headline.isNotBlank() ||
+            state.screenSharing || state.muted) View.VISIBLE else View.GONE
+        minimize.visibility = if (state.minimized) View.GONE else View.VISIBLE
+        options.visibility = if (expanded) View.VISIBLE else View.GONE
+        quit.visibility = if (expanded && !active) View.VISIBLE else View.GONE
+        scroll.visibility = if (header.visibility == View.VISIBLE || subtitle.visibility == View.VISIBLE ||
+            result.visibility == View.VISIBLE || liveSlot.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        menu.visibility = if (state.minimized) View.GONE else View.VISIBLE
+        entry.visibility = menu.visibility
         title.text = when {
+            !state.minimized && headline.isNotBlank() -> headline
             state.screenSharing -> when {
                 state.paused -> "Paused"
                 state.minimized -> "Sharing"
@@ -383,13 +448,20 @@ class Home(private val ctx: Context) {
         }
         title.contentDescription = if (state.minimized) "Restore Tapwing" else null
         val showMute = busy || state.screenSharing || state.muted
-        options.visibility = if (state.minimized || showMute) View.GONE else View.VISIBLE
-        quit.visibility = if (state.screenSharing || (active && !state.minimized)) View.GONE else View.VISIBLE
         stop.visibility = if (active) View.VISIBLE else View.GONE
+        composer.visibility = if (state.minimized) View.GONE else View.VISIBLE
         mute.visibility = if (showMute) View.VISIBLE else View.GONE
-        mic.visibility = if (busy || state.muted) View.GONE else View.VISIBLE
+        updateInput()
         handsFree.isEnabled = !state.muted
         handsFree.alpha = if (state.muted) 0.5f else 1f
+    }
+
+    private fun updateInput() {
+        val typing = !entry.text.isNullOrBlank()
+        val available = session?.minimized != true
+        mic.visibility = if (available && !busy && session?.muted != true &&
+            (!typing || stop.visibility == View.VISIBLE)) View.VISIBLE else View.GONE
+        send.visibility = if (available && typing) View.VISIBLE else View.GONE
     }
 
     fun account(name: String, label: String?) {
@@ -397,16 +469,15 @@ class Home(private val ctx: Context) {
         model.text = label
         model.contentDescription = "$name model: $label"
         connect.visibility = if (label == null) View.VISIBLE else View.GONE
-        entry.hint = if (label == null) "Type a command" else "Ask ChatGPT"
-        updateWelcome()
+        entry.hint = if (label == null) "Ask Tapwing" else "Ask ChatGPT"
     }
 
+    private var hasResult = false
+
     fun show(message: String, speakable: Boolean = false, button: String? = null, approval: Boolean = false, onClick: () -> Unit = {}) = with(details.value) {
-        if (result.visibility != View.VISIBLE) {
-            result.visibility = View.VISIBLE
-            updateWelcome()
-            updateControls()
-        }
+        hasResult = true
+        if (tray.visibility == View.VISIBLE) setExpanded(false)
+        updateControls()
         preview.marker = null
         val compact = session?.stopped == true && button == null && !speakable
         heading.text = when {
@@ -473,9 +544,15 @@ class Home(private val ctx: Context) {
             show("")
             attachment(null,null)
         }
+        hasResult = false
         result.visibility = View.GONE
+        setExpanded(false)
         entry.text.clear()
         scroll.scrollTo(0,0)
         status()
     }
+}
+
+internal class ToolTray(context: Context) : LinearLayout(context) {
+    lateinit var onReveal: () -> Unit
 }
