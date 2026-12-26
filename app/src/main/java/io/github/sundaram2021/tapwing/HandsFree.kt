@@ -16,7 +16,7 @@ class HandsFree(
     private val status: (String) -> Unit,
     private val end: (Boolean, String) -> Unit,
     private val input: StartupSpeech = Voice(context),
-    private val output: Speech = Voice(context)
+    private val output: Speech = Voice(context, Voice.commandLocale)
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val scope = MainScope()

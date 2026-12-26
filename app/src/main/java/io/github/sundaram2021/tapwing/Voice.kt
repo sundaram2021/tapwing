@@ -20,7 +20,7 @@ interface StartupSpeech : Speech {
 }
 
 /** Each turn requires the platform's on-device speech recognizer. */
-class Voice(private val context: Context) : StartupSpeech {
+class Voice(private val context: Context, private val readLocale: Locale = Locale.getDefault()) : StartupSpeech {
     companion object {
         val commandLocale: Locale
             get() = Locale.getDefault().takeIf { it.language == "en" } ?: Locale.US
@@ -105,7 +105,7 @@ class Voice(private val context: Context) : StartupSpeech {
             val engine = tts ?: return complete(false)
             try {
                 val local = engine.voices?.firstOrNull {
-                    it.locale.language == commandLocale.language &&
+                    it.locale.language == readLocale.language &&
                         !it.isNetworkConnectionRequired &&
                         TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
                 }
