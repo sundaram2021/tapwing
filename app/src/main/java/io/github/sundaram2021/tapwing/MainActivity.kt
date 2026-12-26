@@ -166,7 +166,7 @@ open class MainActivity : Activity() {
         })
         if (this !is SelectionActivity && !prefs.contains("enabled") && !prefs.getBoolean("cloud", false) &&
             intent.action == Intent.ACTION_MAIN) {
-            ui.offline.visibility = View.VISIBLE
+            ui.offerOffline = true
             ui.offline.setOnClickListener { configureAccess(false, false, offline = true) }
         }
         ui.connect.setOnClickListener { endTalk(); connect() }
@@ -1182,7 +1182,7 @@ open class MainActivity : Activity() {
             }
             .setNegativeButton("Cancel",null)
             .setPositiveButton("Continue") { _,_ ->
-                ui.offline.visibility = View.GONE
+                ui.offerOffline = false
                 if (offline) {
                     choices[2] = false
                     choices[3] = false

@@ -591,6 +591,24 @@ class DeviceChecks : Instrumentation() {
         val root = activity.window.decorView
         fun control(name: String) = root.items().single { it.contentDescription == name }
         fun bounds(view: View) = android.graphics.Rect().also { check(view.getGlobalVisibleRect(it)) }
+        val scanner = uiAutomation
+        scanner.serviceInfo = scanner.serviceInfo.apply {
+            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        fun scanDismiss() {
+            waitForIdleSync()
+            scanner.waitForIdle(200, 5000)
+            val window = checkNotNull(scanner.rootInActiveWindow)
+            check(window.packageName == activity.packageName)
+            fun scan(node: android.view.accessibility.AccessibilityNodeInfo): List<android.view.accessibility.AccessibilityNodeInfo> =
+                listOf(node) + (0 until node.childCount).flatMap { node.getChild(it)?.let(::scan).orEmpty() }
+            val visible = scan(window).filter { it.isVisibleToUser && it.isEnabled }
+            check(visible.none { it.isEditable })
+            val targets = visible.filter { it.isClickable }
+            val dismiss = targets.single { it.text?.toString() == "Listening ended. Dismiss" }
+            check(targets.single { it !== dismiss }.contentDescription == "Stop")
+            check(dismiss.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        }
         check(prefs.all.isEmpty())
         prefs.edit().putBoolean("enabled", true).putBoolean("cross", true).apply()
         try {
@@ -629,9 +647,10 @@ class DeviceChecks : Instrumentation() {
                     val dismiss = root.items().filterIsInstance<TextView>().single {
                         it.isShown && it.text == "Listening ended. Dismiss"
                     }
-                    check(dismiss.isFocusable && dismiss.isClickable && dismiss.performAccessibilityAction(click, null))
+                    check(dismiss.isFocusable && dismiss.isClickable)
                 } else check(stop.performAccessibilityAction(click, null))
             }
+            if (droppedSelect) scanDismiss()
             waitForIdleSync()
             runOnMainSync {
                 check(!android.graphics.Rect.intersects(before, bounds(control("Speak"))))
@@ -662,17 +681,18 @@ class DeviceChecks : Instrumentation() {
                     it.isShown && it.text == "Listening ended. Dismiss"
                 }
                 check(dismiss.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE)
-                check(dismiss.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
             }
+            scanDismiss()
             waitForIdleSync()
             runOnMainSync {
                 check(direct.starts == 1 && activity.listeners == 1 && ListeningService.active == null)
-                check(control("Speak").isShown && control("Speak").performClick())
+                check(control("Speak").isShown && control("Speak").performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
             }
             waitForIdleSync()
             runOnMainSync {
                 check(direct.starts == 2)
-                direct.final("Stop")
+                if (droppedSelect) check(control("Stop").performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
+                else direct.final("Stop")
                 check(control("Speak").isShown && !control("Stop").isShown)
                 check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "Stopped" })
             }
