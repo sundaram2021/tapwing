@@ -616,7 +616,10 @@ class DeviceChecks : Instrumentation() {
         fun focus(label: String) {
             repeat(12) {
                 var found = false
-                runOnMainSync { found = (activity.currentFocus as? TextView)?.text?.toString() == label }
+                runOnMainSync {
+                    val focused = activity.currentFocus
+                    found = (focused as? TextView)?.text?.toString() == label || focused?.contentDescription == label
+                }
                 if (found) return
                 key(KeyEvent.KEYCODE_TAB)
             }
@@ -629,6 +632,22 @@ class DeviceChecks : Instrumentation() {
             key(KeyEvent.KEYCODE_ENTER)
             check(prefs.contains("enabled") && prefs.all.values.none { it == true }) { "Unexpected setup: ${prefs.all.keys}" }
             results.putString("keyboard_offline_setup", "PASS")
+            if (!activity.hasLocalSpeech()) {
+                val permission = android.Manifest.permission.RECORD_AUDIO
+                check(activity.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_DENIED)
+                focus("Speak")
+                key(KeyEvent.KEYCODE_ENTER)
+                focus("Speech setup")
+                key(KeyEvent.KEYCODE_ENTER)
+                check(!activity.hasWindowFocus())
+                key(KeyEvent.KEYCODE_BACK)
+                runOnMainSync { activity.retrySpeech(false) }
+                focus("Speech setup")
+                check(activity.hasWindowFocus() && ListeningService.active == null)
+                check(prefs.all.values.none { it == true })
+                check(activity.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_DENIED)
+                results.putString("direct_speak_without_provider", "PASS")
+            }
             val input = ControlledSpeech()
             runOnMainSync {
                 activity.dictate(input)

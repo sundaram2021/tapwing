@@ -1312,8 +1312,7 @@ open class MainActivity : Activity() {
     }
 
     private fun languageSetup(retryContinuous: Boolean, unavailable: Boolean) {
-        pauseHandsFree()
-        ui.voiceMode(retryContinuous, retryContinuous)
+        if (retryContinuous) pauseHandsFree() else invalidate()
         val hint = if (unavailable) Voice.UNAVAILABLE else Voice.LANGUAGE
         ui.feedback(Feedback.ERROR, hint)
         ui.show(hint, button = "Speech setup") {
@@ -1406,6 +1405,7 @@ open class MainActivity : Activity() {
     private fun microphone() {
         if (session.state.muted) return toast("Unmute to use voice.")
         session.begin()
+        if (!hasLocalSpeech()) return languageSetup(retryContinuous = false, unavailable = true)
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermission(Manifest.permission.RECORD_AUDIO, MIC)
             return
