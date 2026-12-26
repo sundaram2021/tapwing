@@ -78,10 +78,17 @@ internal class SpeechFixtureActivity : MainActivity() {
     var listeners = 0
     val started = java.util.concurrent.CountDownLatch(1)
     val input = ControlledSpeech()
+    val direct = ControlledSpeech()
+    var granted = false
+    var requested: Int? = null
+    override fun hasMicPermission() = granted
+    override fun askForMic(code: Int) { requested = code }
+    override fun directInput() = direct
+    var packInstalled = false
     var probes = 0
     override suspend fun languageInstalled(): Boolean {
         probes++
-        return supportsCommandLocale(emptyList(), Voice.commandLocale)
+        return packInstalled || supportsCommandLocale(emptyList(), Voice.commandLocale)
     }
     override fun hasLocalSpeech() = supported
     override fun handsFreeInput(): StartupSpeech {

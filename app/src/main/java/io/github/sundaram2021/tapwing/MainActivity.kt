@@ -623,9 +623,13 @@ open class MainActivity : Activity() {
         if (session.state.muted) pauseVoice()
     }
 
-    private fun pauseVoice() {
+    private fun cancelPendingMic() {
         pendingMic = false
         if (permissionRequest == MIC) permissionRequest = null
+    }
+
+    private fun pauseVoice() {
+        cancelPendingMic()
         if (automatic) pauseHandsFree() else interruptAudio()
     }
 
@@ -1356,6 +1360,7 @@ open class MainActivity : Activity() {
     }
 
     internal fun pauseHandsFree(keepVolumeQuestion: Boolean = false) {
+        cancelPendingMic()
         val hint = recoveryHint
         val pending = if (keepVolumeQuestion) volumeQuestion else null
         endTalk()
@@ -1435,12 +1440,15 @@ open class MainActivity : Activity() {
     }
 
     private fun startDictation() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermission(Manifest.permission.RECORD_AUDIO, MIC)
+        if (!hasMicPermission()) {
+            permissionRequest = MIC
+            askForMic(MIC)
             return
         }
-        dictate(voice)
+        dictate(directInput())
     }
+
+    internal open fun directInput(): Speech = voice
 
     internal fun dictate(input: Speech) {
         if ((!foreground && !backgroundAllowed()) || !session.canListen) return
@@ -1532,9 +1540,11 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun requestPermission(permission: String, code: Int) {
-        permissionRequest = code
-        requestPermissions(arrayOf(permission), code)
+    internal open fun hasMicPermission() =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    internal open fun askForMic(code: Int) {
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), code)
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {

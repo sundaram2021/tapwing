@@ -427,7 +427,9 @@ class DeviceChecks : Instrumentation() {
                     results.putString("accessible_resume_and_terminal_stop", "PASS")
                     results.putString("connected_recovery_and_explicit_local", "PASS")
                 } finally { prefs.edit().clear().commit() }
-                checkRepeatedRetry(activity as SpeechFixtureActivity)
+                checkPermissionPause(activity as SpeechFixtureActivity)
+                results.putString("pause_during_permission", "PASS")
+                checkRepeatedRetry(activity)
                 results.putString("single_recovery_listener", "PASS")
                 checkListeningNotification(activity)
                 results.putString("notification_ready_stop","PASS")
@@ -573,6 +575,30 @@ class DeviceChecks : Instrumentation() {
     }
 
     // Render only synthetic views, never the user's active window or shared content.
+    private fun checkPermissionPause(activity: SpeechFixtureActivity) {
+        runOnMainSync {
+            activity.supported = true
+            activity.packInstalled = true
+            for (pause in listOf("before grant", "after grant", "none")) {
+                activity.granted = false
+                activity.requested = null
+                activity.retrySpeech(false)
+                val code = checkNotNull(activity.requested)
+                callActivityOnPause(activity)
+                if (pause == "before grant") activity.pauseHandsFree()
+                activity.granted = true
+                activity.onRequestPermissionsResult(code, arrayOf(android.Manifest.permission.RECORD_AUDIO),
+                    intArrayOf(android.content.pm.PackageManager.PERMISSION_GRANTED))
+                if (pause == "after grant") activity.pauseHandsFree()
+                check(activity.direct.starts == 0)
+                callActivityOnResume(activity)
+                check(activity.direct.starts == if (pause == "none") 1 else 0)
+            }
+            activity.pauseHandsFree()
+            activity.supported = false
+        }
+    }
+
     private fun checkRepeatedRetry(activity: SpeechFixtureActivity) {
         val prefs = activity.getSharedPreferences("voice-setup", Activity.MODE_PRIVATE)
         val root = activity.window.decorView
@@ -650,6 +676,7 @@ class DeviceChecks : Instrumentation() {
                 check(activity.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_DENIED)
                 if (missingPack) {
                     check((activity as SpeechFixtureActivity).probes == 2 && activity.listeners == 0)
+                    check(activity.requested == null && activity.direct.starts == 0)
                     results.putString("direct_speak_without_pack", "PASS")
                 } else results.putString("direct_speak_without_provider", "PASS")
             }
