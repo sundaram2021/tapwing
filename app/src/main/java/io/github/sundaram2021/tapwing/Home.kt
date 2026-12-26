@@ -534,7 +534,7 @@ class Home(private val ctx: Context) {
     }
 
     fun clearSpeechSetup() {
-        if (details.isInitialized() && reviewAction.text == "Speech setup") show("")
+        if (details.isInitialized() && reviewAction.text in listOf("Speech setup", "Retry speech")) show("")
     }
 
     fun reset() {

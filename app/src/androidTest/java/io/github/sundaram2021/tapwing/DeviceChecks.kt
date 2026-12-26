@@ -678,6 +678,23 @@ class DeviceChecks : Instrumentation() {
                     check((activity as SpeechFixtureActivity).probes == 2 && activity.listeners == 0)
                     check(activity.requested == null && activity.direct.starts == 0)
                     results.putString("direct_speak_without_pack", "PASS")
+                    runOnMainSync {
+                        activity.stallProbe = true
+                        activity.retrySpeech(false)
+                    }
+                    android.os.SystemClock.sleep(3500)
+                    focus("Retry speech")
+                    runOnMainSync {
+                        check(activity.window.decorView.items().filterIsInstance<TextView>().any {
+                            it.isShown && it.text.startsWith("Speech check timed out")
+                        })
+                        check(activity.probes == 3 && activity.requested == null && activity.direct.starts == 0)
+                        activity.stallProbe = false
+                    }
+                    key(KeyEvent.KEYCODE_ENTER)
+                    focus("Speech setup")
+                    check(activity.probes == 4 && activity.requested == null && activity.direct.starts == 0)
+                    results.putString("manual_retry_after_timeout", "PASS")
                 } else results.putString("direct_speak_without_provider", "PASS")
             }
             val input = ControlledSpeech()

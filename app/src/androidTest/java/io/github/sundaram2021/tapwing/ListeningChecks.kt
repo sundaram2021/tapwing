@@ -85,9 +85,11 @@ internal class SpeechFixtureActivity : MainActivity() {
     override fun askForMic(code: Int) { requested = code }
     override fun directInput() = direct
     var packInstalled = false
+    var stallProbe = false
     var probes = 0
     override suspend fun languageInstalled(): Boolean {
         probes++
+        if (stallProbe) kotlinx.coroutines.awaitCancellation()
         return packInstalled || supportsCommandLocale(emptyList(), Voice.commandLocale)
     }
     override fun hasLocalSpeech() = supported

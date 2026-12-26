@@ -30,7 +30,7 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
         val commandLocale: Locale
             get() = Locale.getDefault().takeIf { it.language == "en" } ?: Locale.US
 
-        const val MUTED = "Media muted. Unmute for readback."
+        const val MUTED = "Media was muted during readback."
         const val SILENCE = "No speech detected. Try again or type."
         const val LANGUAGE = "Offline English is missing. Open Speech setup."
         const val UNAVAILABLE = "On-device speech unavailable. Open Speech setup."

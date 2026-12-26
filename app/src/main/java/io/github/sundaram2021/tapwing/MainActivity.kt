@@ -1440,8 +1440,12 @@ open class MainActivity : Activity() {
         session.begin()
         if (!hasLocalSpeech()) return languageSetup(retryContinuous = false, unavailable = true)
         speechProbe = tasks.launch {
+            var timedOut = false
             val installed = try {
-                withTimeoutOrNull(3000) { languageInstalled() }
+                withTimeout(3000) { languageInstalled() }
+            } catch (_: TimeoutCancellationException) {
+                timedOut = true
+                null
             } catch (e: CancellationException) {
                 throw e
             } catch (_: RuntimeException) {
@@ -1450,9 +1454,15 @@ open class MainActivity : Activity() {
             ensureActive()
             if (!foreground || !canExecute() || !session.canListen || setup || startingLease || microphoneLease ||
                 permissionRequest != null || !getSystemService(android.os.PowerManager::class.java).isInteractive) return@launch
-            if (installed != true) {
-                return@launch languageSetup(false, unavailable = installed == null)
+            if (installed == null) {
+                val hint = if (timedOut) "Speech check timed out. Choose Retry speech."
+                    else "Couldn’t check offline speech. Choose Retry speech."
+                ui.feedback(Feedback.ERROR, hint)
+                ui.show(hint, button = "Retry speech") { retrySpeech(false) }
+                return@launch
             }
+            if (!installed) return@launch languageSetup(false, unavailable = false)
+            ui.clearSpeechSetup()
             startDictation()
         }
     }
