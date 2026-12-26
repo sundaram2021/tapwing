@@ -121,7 +121,8 @@ open class MainActivity : Activity() {
     private var lastVersion = 0L
     private var enlarged: AlertDialog? = null
     private var lastEvent: DeviceChanges.Event? = null
-    private var volumeQuestion: List<Step>? = null
+    private data class VolumeQuestion(val tail: List<Step>, val spoken: Boolean, val handsFree: Boolean)
+    private var volumeQuestion: VolumeQuestion? = null
     private var spoken = false
     private var hasFeedback = false
     private var preparingChange = false
@@ -749,7 +750,7 @@ open class MainActivity : Activity() {
                 feedback(Feedback.VERIFIED,"Draft ready")
             }
             Step.AskVolume -> {
-                volumeQuestion = tail
+                volumeQuestion = VolumeQuestion(tail,spoken,automatic)
                 ui.entry.text.clear()
                 val current = runCatching {
                     val audio = getSystemService(android.media.AudioManager::class.java)
@@ -796,7 +797,6 @@ open class MainActivity : Activity() {
         }
         val event = lastEvent
         val pending = volumeQuestion
-        val spokenTail = spoken
         if (automatic && !accessReady()) return requireSetup("Setup required")
         session.begin()
         invalidate()
@@ -812,8 +812,14 @@ open class MainActivity : Activity() {
             val answer = TaskPlan.volumeAnswer(request)
             if (answer != null || request.first().isDigit() || request.first() in "+-−." ||
                 request.startsWith("minus ",true) || request.startsWith("negative ",true)) {
-                spoken = spokenTail
-                return runSteps(listOf(answer ?: Step.AskVolume) + pending)
+                if (pending.handsFree && !grantsReady()) return requireSetup("Setup required")
+                spoken = pending.spoken
+                if (answer == null) {
+                    volumeQuestion = pending
+                    feedback(Feedback.QUESTION,"What percentage?")
+                    return
+                }
+                return runSteps(listOf(answer) + pending.tail)
             }
         }
         if (guideControl(request)) return
@@ -1094,7 +1100,7 @@ open class MainActivity : Activity() {
             }.show()
     }
 
-    private fun resumeVoice(startVoice: Boolean = true) {
+    internal fun resumeVoice(startVoice: Boolean = true) {
         voiceRequested = startVoice && prefs.getBoolean("enabled",false)
         if (voiceRequested && session.state.muted) return toast("Unmute to resume.")
         session.begin()
@@ -1114,9 +1120,11 @@ open class MainActivity : Activity() {
         if ((sharingRequired || crossApp) && Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
     }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
 
-    private fun accessReady() = missingAccess().isEmpty() &&
+    private fun grantsReady() = missingAccess().isEmpty() &&
         (!sharingRequired || ScreenService.isSharing && !ScreenService.active.value.paused) &&
-        (!crossApp || microphoneLease && ListeningService.available(this))
+        (!crossApp || ListeningService.available(this))
+
+    private fun accessReady() = grantsReady() && (!crossApp || microphoneLease)
 
     private fun advanceSetup() {
         if (!setup || !foreground || permissionRequest != null || pendingCapture || startingProjection || startingLease) return
@@ -1173,7 +1181,7 @@ open class MainActivity : Activity() {
     private fun backgroundAllowed() = automatic && !paused && crossApp && microphoneLease &&
         ListeningService.available(this)
 
-    private fun requireSetup(reason: String) {
+    internal fun requireSetup(reason: String) {
         pauseHandsFree()
         ui.voiceMode(false)
         ui.feedback(Feedback.ERROR,reason)
@@ -1201,9 +1209,11 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun pauseHandsFree() {
+    private fun pauseHandsFree(keepVolumeQuestion: Boolean = false) {
+        val pending = if (keepVolumeQuestion) volumeQuestion else null
         endTalk()
         invalidate()
+        volumeQuestion = pending
         paused = true
         prefs.edit().putBoolean("paused",true).apply()
         ui.status("Paused","Resume when ready")
@@ -1277,9 +1287,13 @@ open class MainActivity : Activity() {
                 if (!current()) return@Runnable
                 listening = false
                 input.stop()
-                if (automatic) pauseHandsFree()
+                if (automatic) {
+                    if (!accessReady()) return@Runnable requireSetup("Setup required")
+                    pauseHandsFree(keepVolumeQuestion = true)
+                }
                 ui.status()
-                ui.feedback(Feedback.ERROR,"Voice timed out. Type or retry.")
+                if (volumeQuestion != null) ui.feedback(Feedback.QUESTION,"Voice timed out. What percentage?")
+                else ui.feedback(Feedback.ERROR,"Voice timed out. Type or retry.")
             }
             ui.root.postDelayed(timeout,8000)
             input.onReady = {

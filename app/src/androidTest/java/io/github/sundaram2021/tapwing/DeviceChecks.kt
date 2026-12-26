@@ -40,10 +40,12 @@ class DeviceChecks : Instrumentation() {
 
     private var barOnly = false
     private var consentPhase: String? = null
+    private var volumeTimeout = false
 
     override fun onCreate(arguments: Bundle?) {
         barOnly = arguments?.getString("barOnly") == "true"
         consentPhase = arguments?.getString("consentPhase")
+        volumeTimeout = arguments?.getString("volumeTimeout") == "true"
         super.onCreate(arguments)
         argumentsForPreview = arguments?.getString("preview") == "true"
         calendarFixture = arguments?.getString("calendarFixture")
@@ -306,6 +308,12 @@ class DeviceChecks : Instrumentation() {
     override fun onStart() {
         val results = Bundle()
         try {
+            if (volumeTimeout) {
+                checkTasks(results,volumeTimeout = true)
+                results.putString("status","PASS")
+                finish(Activity.RESULT_OK,results)
+                return
+            }
             if (sandboxChanges) {
                 checkDeviceChanges(targetContext, results)
                 results.putString("status", "PASS")

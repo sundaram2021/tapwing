@@ -28,7 +28,7 @@ private fun View.visibleItems(): List<View> = if (!isShown) emptyList() else lis
     if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).visibleItems() } else emptyList()
 
 /** Isolated fixture. Inject recognizer callbacks, never open a real mic; intercept timer intents. */
-fun Instrumentation.checkTasks(results: Bundle) {
+fun Instrumentation.checkTasks(results: Bundle, volumeTimeout: Boolean = false) {
     val note = "Note: open Camera"
     val intent = Intent(targetContext,MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -72,6 +72,64 @@ fun Instrumentation.checkTasks(results: Bundle) {
         val stalled = object : Transcript(), StartupSpeech {
             override var onReady: () -> Unit = {}
             override fun stop() = stopped.countDown()
+        }
+        if (volumeTimeout) {
+            check(android.os.Build.MODEL.contains("sdk"))
+            val prefs = targetContext.getSharedPreferences("voice-setup",0)
+            check(prefs.getBoolean("enabled",false) && prefs.getBoolean("paused",false))
+            check(listOf("cloud","calendar","sharing","cross","voiceWrites").none { prefs.getBoolean(it,false) })
+            check(home.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == 0)
+            val audio = targetContext.getSystemService(android.media.AudioManager::class.java)
+            val stream = android.media.AudioManager.STREAM_MUSIC
+            val original = audio.getStreamVolume(stream)
+            val answer = if (original == 0) "60%" else "0%"
+            try {
+                verify {
+                    home.resumeVoice()
+                    check(items().any { it.contentDescription == "Pause listening" })
+                    type("Change the volume then what day is it?")
+                    home.dictate(stalled)
+                    check(has("Starting voice…"))
+                }
+                check(stopped.await(15,java.util.concurrent.TimeUnit.SECONDS))
+                verify {
+                    stalled.onReady()
+                    stalled.final(answer)
+                    check(has("Voice timed out. What percentage?"))
+                    check(items().any { it.contentDescription == "Resume listening" })
+                    check(audio.getStreamVolume(stream) == original)
+                    type("110")
+                    check(has("What percentage?"))
+                    type(answer)
+                }
+                val date = java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL).format(java.util.Date())
+                val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+                var answered = false
+                while (!answered && android.os.SystemClock.elapsedRealtime() < deadline) {
+                    verify { answered = has(date) }
+                }
+                check(answered && audio.getStreamVolume(stream) != original)
+                results.putString("volume_timeout_tail","PASS")
+                for (action in listOf("Stop","Cancel","Revocation","Tell me the time")) {
+                    verify {
+                        type("Change the volume")
+                        home.dictate(stalled)
+                        when (action) {
+                            "Stop" -> tap("Stop")
+                            "Revocation" -> home.requireSetup("Setup required")
+                            else -> type(action)
+                        }
+                        stalled.final(answer)
+                        type(answer)
+                        check(has("Connect ChatGPT or try a local task")) { action }
+                    }
+                }
+                results.putString("stale_answer_blocked","PASS")
+            } finally {
+                audio.setStreamVolume(stream,original,0)
+                runOnMainSync { home.finish() }
+            }
+            return
         }
         verify {
             home.dictate(stalled)

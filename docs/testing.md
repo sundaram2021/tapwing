@@ -118,6 +118,12 @@ adb shell am instrument -w -e consentPhase revoke io.github.sundaram2021.tapwing
 adb shell am instrument -w -e consentPhase restart io.github.sundaram2021.tapwing.test/io.github.sundaram2021.tapwing.DeviceChecks
 ```
 
+On an isolated Android 15 emulator with an on-device recognizer, microphone permission, paused hands-free and optional access off, test an eight-second startup stall. This injects callbacks, temporarily changes and restores media volume, checks the remaining date step, and simulates revocation via the setup-required transition. No actual microphone input or OS permission revocation is tested.
+
+```sh
+adb shell am instrument -w -e volumeTimeout true io.github.sundaram2021.tapwing.test/io.github.sundaram2021.tapwing.DeviceChecks
+```
+
 ChatGPT is the only cloud provider. Test plain chat consent and a follow-up, then **Clear** and confirm the next cloud question has no previous exchange but retains the setup choice. Verify that each attachment needs separate approval and that canceling the prompt sends nothing.
 
 Use an eligible test account in a system browser. Verify cancellation, a fresh registration, the account-specific model list, a text request, an approved non-sensitive image, renewal, removal of the local connection and revocation. Compare the provider usage dashboard before and after a request. Never put credentials or full request bodies in bug reports.
