@@ -74,6 +74,7 @@ open class MainActivity : Activity() {
     private var voiceRequested = false
     private var crossApp = false
     private var microphoneLease = false
+    private var readiness: android.os.ResultReceiver? = null
     private var leaseGeneration = 0L
     private var sharingRequired = false
     private var calendarRequired = false
@@ -826,7 +827,6 @@ open class MainActivity : Activity() {
         TaskPlan.parse(request)?.let { return runSteps(it) }
         localReply(request)?.let {
             ui.show(it,true)
-            point(ui.response,"On this phone")
             return
         }
         if (!foreground) {
@@ -1010,9 +1010,7 @@ open class MainActivity : Activity() {
             startActivity(intent)
             scheduleListen()
             ui.entry.text.clear()
-            val result = previous.takeIf { it.isNotEmpty() }?.plus("\n").orEmpty() +
-                "Opened in Android. Check the destination app to confirm any changes."
-            ui.show(result)
+            ui.showHandoff(previous)
             if (remaining.isNotEmpty()) {
                 afterHandoff = remaining
                 handoffDeadline = android.os.SystemClock.elapsedRealtime() + 30_000
@@ -1050,7 +1048,7 @@ open class MainActivity : Activity() {
             text.equals("what time is it",true) -> android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date())
             text.equals("what day is it",true) -> java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL).format(java.util.Date())
             text.equals("help",true) || text.equals("what can you do",true) ->
-                "Try ‘volume 30%’, ‘move Lunch to tomorrow’ for a local event, ‘open Camera’ or ‘timer five minutes’."
+                "Try “open Camera”, “volume 30%” or “timer five minutes”."
             else -> null
         }
     }
@@ -1147,6 +1145,8 @@ open class MainActivity : Activity() {
                     if (leaseGeneration != id) return
                     startingLease = false
                     if (resultCode == ListeningService.STARTED) {
+                        @Suppress("DEPRECATION")
+                        readiness = data?.getParcelable(ListeningService.CALLBACK)
                         microphoneLease = true
                         advanceSetup()
                     } else stop()
@@ -1194,7 +1194,7 @@ open class MainActivity : Activity() {
         val retryContinuous = automatic
         pauseHandsFree()
         ui.voiceMode(false)
-        ui.feedback(Feedback.ERROR,"Offline speech unavailable. Type or install a language.")
+        ui.feedback(Feedback.ERROR,Voice.LANGUAGE)
         ui.show("Install ${java.util.Locale.getDefault().displayName} in Android’s offline speech recognition settings. Then retry setup.",
             button = "Speech setup") {
             setupDialog = AlertDialog.Builder(this).setTitle("Offline speech")
@@ -1227,6 +1227,7 @@ open class MainActivity : Activity() {
         ui.root.removeCallbacks(setupTimeout)
         interruptAudio()
         ++leaseGeneration
+        readiness = null
         if (microphoneLease || startingLease) stopService(Intent(this,ListeningService::class.java))
         microphoneLease = false
         startingLease = false
@@ -1235,6 +1236,7 @@ open class MainActivity : Activity() {
 
     private fun interruptAudio() {
         ui.root.removeCallbacks(listenAgain)
+        if (listening) readiness?.send(ListeningService.WAITING,null)
         listening = false
         speaking = false
         voiceIfReady()?.stop()
@@ -1273,10 +1275,13 @@ open class MainActivity : Activity() {
             volumeQuestion = question
         }
         listening = true
+        readiness?.send(ListeningService.STARTING,null)
         val ticket = revision.next()
         fun current() = listening && (foreground || backgroundAllowed()) && revision.valid(ticket)
         fun ready() {
             if (!current()) return
+            if (automatic && !accessReady()) return requireSetup("Setup required")
+            readiness?.send(ListeningService.READY,null)
             if (volumeQuestion != null) ui.feedback(Feedback.QUESTION,"What percentage?")
             else ui.feedback(Feedback.LISTENING,if (readyMessage) "Ready — what should I do?" else "Listening…")
             readyMessage = false
@@ -1304,6 +1309,7 @@ open class MainActivity : Activity() {
         input.listen({}, { final ->
             if (current()) {
                 listening = false
+                readiness?.send(ListeningService.WAITING,null)
                 ui.status()
                 if (automatic && !accessReady()) {
                     requireSetup("Setup required")
@@ -1317,15 +1323,18 @@ open class MainActivity : Activity() {
         }, { message ->
             if (current()) {
                 listening = false
+                readiness?.send(ListeningService.WAITING,null)
                 if (automatic && message == Voice.SILENCE && ++silenceCount <= 12) {
                     ui.status("Hands-free","Waiting for speech",true)
                     scheduleListen(minOf(3000L,silenceCount * 400L))
-                } else if (message != Voice.SILENCE) {
+                } else if (message == Voice.LANGUAGE) {
                     languageSetup()
+                } else if (message == Voice.PERMISSION) {
+                    requireSetup(message)
                 } else {
                     if (automatic) pauseHandsFree()
                     ui.show(message)
-                    ui.feedback(Feedback.ERROR,"Type or try again")
+                    ui.feedback(Feedback.ERROR,message)
                 }
             }
         })

@@ -107,7 +107,7 @@ class DeviceChanges(private val context: Context) {
                 currentCoroutineContext().ensureActive()
                 resolver.applyBatch(CalendarContract.AUTHORITY, arrayListOf(guard, alone, update))
                 if (find(title, today.plusDays(1), zone) == event.copy(slot = next)) {
-                    ChangeResult("Verified in ${event.name}: ${event.title} moved to ${time(next.start)}.", verified = true)
+                    ChangeResult("Verified move to ${time(next.start)}\n${event.title} · ${event.name}", verified = true)
                 } else ChangeResult("Couldn’t verify the new time. Check Calendar before trying again.")
             }
         }

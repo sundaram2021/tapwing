@@ -143,7 +143,7 @@ class Home(private val ctx: Context) {
     private val bar = stack()
     private val line = text("", 14, SKY, true).apply {
         gravity = Gravity.CENTER
-        maxLines = 1
+        maxLines = 3
         ellipsize = android.text.TextUtils.TruncateAt.END
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         visibility = View.GONE
@@ -315,7 +315,7 @@ class Home(private val ctx: Context) {
         val share = icon(R.drawable.ic_export,"Share response",ACCENT,LIGHT)
         val response = text("",14,WHITE).apply {
             gravity = Gravity.CENTER
-            maxLines = 1
+            maxLines = 3
             ellipsize = android.text.TextUtils.TruncateAt.END
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             visibility = View.GONE
@@ -510,8 +510,11 @@ class Home(private val ctx: Context) {
         stop.visibility = if (active) View.VISIBLE else View.GONE
         bar.visibility = if (state.minimized) View.GONE else View.VISIBLE
         voicePause.visibility = if (voiceActive && !state.minimized) View.VISIBLE else View.GONE
+        voicePause.isEnabled = !state.muted
+        voicePause.alpha = if (state.muted) 0.5f else 1f
         val message = when {
             phase == Feedback.QUESTION -> prompt.ifBlank { "Your input" }
+            voicePaused && state.muted && phase == Feedback.IDLE && !busy -> "Open tools and Unmute to resume"
             voicePaused && phase == Feedback.IDLE && !busy -> "Paused"
             phase == Feedback.LISTENING -> if (voiceActive && prompt == "Ready — what should I do?") prompt else "Listening"
             phase == Feedback.ERROR || phase == Feedback.GUIDE || phase == Feedback.VERIFIED ->
@@ -551,6 +554,12 @@ class Home(private val ctx: Context) {
     }
 
     private var hasResult = false
+
+    fun showHandoff(previous: String) {
+        val guidance = "Check the result in the other app."
+        show(if (previous.isEmpty()) guidance else "$previous\n$guidance")
+        if (previous.isNotEmpty()) status(guidance)
+    }
 
     fun show(message: String, speakable: Boolean = false, button: String? = null, approval: Boolean = false, onClick: () -> Unit = {}) = with(details.value) {
         hasResult = true

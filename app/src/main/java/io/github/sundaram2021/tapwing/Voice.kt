@@ -22,6 +22,9 @@ interface StartupSpeech : Speech {
 class Voice(private val context: Context) : StartupSpeech {
     companion object {
         const val SILENCE = "No speech detected. Try again or type."
+        const val LANGUAGE = "Offline speech unavailable. Type or install a language."
+        const val UNAVAILABLE = "Speech service unavailable. Type or retry."
+        const val PERMISSION = "Microphone access required"
     }
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
@@ -33,9 +36,8 @@ class Voice(private val context: Context) : StartupSpeech {
     override fun listen(partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit) {
         stop()
         val ticket = generation
-        val unavailable = "On-device dictation needs Android 12+ and a downloaded language. You can still type."
         if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            failed(unavailable)
+            failed(UNAVAILABLE)
             return
         }
         try {
@@ -59,7 +61,11 @@ class Voice(private val context: Context) : StartupSpeech {
                     failed(when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                             SILENCE
-                        else -> unavailable
+                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> LANGUAGE
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> PERMISSION
+                        SpeechRecognizer.ERROR_AUDIO -> "Microphone error. Type or retry."
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech service busy. Type or retry."
+                        else -> UNAVAILABLE
                     })
                 }
                 override fun onReadyForSpeech(params: Bundle?) {
@@ -76,7 +82,7 @@ class Voice(private val context: Context) : StartupSpeech {
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
-        } catch (_: RuntimeException) { stop(); failed(unavailable) }
+        } catch (_: RuntimeException) { stop(); failed(UNAVAILABLE) }
     }
 
     override fun read(text: String, done: () -> Unit, failed: () -> Unit) {

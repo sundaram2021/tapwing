@@ -41,11 +41,13 @@ class DeviceChecks : Instrumentation() {
     private var barOnly = false
     private var consentPhase: String? = null
     private var volumeTimeout = false
+    private var notificationOnly = false
 
     override fun onCreate(arguments: Bundle?) {
         barOnly = arguments?.getString("barOnly") == "true"
         consentPhase = arguments?.getString("consentPhase")
         volumeTimeout = arguments?.getString("volumeTimeout") == "true"
+        notificationOnly = arguments?.getString("notificationOnly") == "true"
         super.onCreate(arguments)
         argumentsForPreview = arguments?.getString("preview") == "true"
         calendarFixture = arguments?.getString("calendarFixture")
@@ -288,7 +290,10 @@ class DeviceChecks : Instrumentation() {
                 clickDialog("ChatGPT: send plain questions and recent context to OpenAI using your plan.")
                 clickDialog("Continue")
                 check(!prefs.getBoolean("cloud",true))
-                main { check(root.items().any { it.isShown && it.contentDescription == "Resume listening" }) }
+                main {
+                    check(root.items().any { it.isShown && !it.isEnabled && it.contentDescription == "Resume listening" })
+                    check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text == "Open tools and Unmute to resume" })
+                }
                 blocked()
                 main { activity.toggleMute() }
                 blocked()
@@ -324,6 +329,13 @@ class DeviceChecks : Instrumentation() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             val activity = startActivitySync(intent)
             waitForIdleSync()
+            if (notificationOnly) {
+                check(Frames.link(targetContext) == Link.OFFLINE)
+                checkListeningNotification(activity)
+                results.putString("notification_ready_stop","PASS")
+                finish(Activity.RESULT_OK,results)
+                return
+            }
             consentPhase?.let {
                 check(android.os.Build.VERSION.SDK_INT >= 29)
                 checkRevocation(activity as MainActivity,it,results)
@@ -490,6 +502,25 @@ class DeviceChecks : Instrumentation() {
         home.root.items().single { it.contentDescription == "Close tools" }.performClick()
         fun status(label: String) = home.root.items().filterIsInstance<TextView>()
             .any { it.visibility == View.VISIBLE && it.text.toString() == label }
+        home.showHandoff("")
+        home.entry.setText("create poster")
+        capture(home, "handoff", 296)
+        check(home.response.visibility == View.VISIBLE && home.response.lineCount == 1)
+        check(home.response.layout.getEllipsisCount(0) == 0)
+        check(home.send.visibility == View.VISIBLE && home.stop.visibility == View.VISIBLE)
+        fun checkReply(message: String, name: String, verified: Boolean) {
+            home.show(message)
+            if (verified) home.feedback(Feedback.VERIFIED, message)
+            capture(home, name, 296)
+            val reply = home.root.items().filterIsInstance<TextView>()
+                .single { it.visibility == View.VISIBLE && it.text.toString() == message && it.parent == home.response.parent }
+            check(reply.lineCount in 1..3 && reply.layout.getEllipsisCount(reply.lineCount - 1) == 0)
+            check(reply.layout.getLineEnd(reply.lineCount - 1) == message.length)
+            check(home.root.height <= 120 * density)
+        }
+        checkReply("Try “open Camera”, “volume 30%” or “timer five minutes”.", "help", false)
+        checkReply("Verified move to Sun 27 Dec 10:30\nSynthetic Privacy Check · TapwingSynthetic", "move", true)
+        home.reset()
         home.voiceMode(true)
         home.feedback(Feedback.LISTENING, "Ready — what should I do?")
         capture(home, "ready", 296)
@@ -507,7 +538,9 @@ class DeviceChecks : Instrumentation() {
         check(status("Paused") && home.voicePause.contentDescription == "Resume listening")
         home.renderSession(idle.copy(muted = true))
         check(home.mic.visibility == View.GONE)
+        check(!home.voicePause.isEnabled && status("Open tools and Unmute to resume"))
         home.renderSession(idle)
+        check(home.voicePause.isEnabled && status("Paused"))
         check(home.mic.visibility == View.VISIBLE && home.voicePause.visibility == View.VISIBLE)
         home.feedback(Feedback.LISTENING,"Listening")
         check(status("Listening") && home.mic.visibility == View.GONE)

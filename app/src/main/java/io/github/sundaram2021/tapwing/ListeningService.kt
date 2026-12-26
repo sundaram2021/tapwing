@@ -42,18 +42,35 @@ class ListeningService : Service() {
                 PendingIntent.FLAG_IMMUTABLE)
             val open = PendingIntent.getActivity(this,0,Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE)
-            val notification = Notification.Builder(this,CHANNEL)
+            val builder = Notification.Builder(this,CHANNEL)
                 .setSmallIcon(R.drawable.ic_voice).setOngoing(true).setContentIntent(open)
-                .setContentTitle("Tapwing • Hands-free active")
-                .setContentText("Microphone enabled between tasks. Tap to return.")
+                .setOnlyAlertOnce(true)
                 .setDeleteIntent(stop)
                 .addAction(Notification.Action.Builder(null,"Stop",stop).build())
                 .apply {
                     if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-                }.build()
-            if (Build.VERSION.SDK_INT >= 30) startForeground(43,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-            else startForeground(43,notification)
-            receiver.send(STARTED,null)
+                }
+            fun notification(state: Int): Notification {
+                val (title, detail) = when (state) {
+                    READY -> "Hands-free session" to "May use the microphone between tasks. Tap for status."
+                    WAITING -> "Between voice requests" to "Microphone may restart. Tap to return."
+                    else -> "Starting voice" to "Waiting for speech recognition. Tap to return."
+                }
+                return builder.setContentTitle("Tapwing • $title").setContentText(detail).build()
+            }
+            var state = STARTING
+            val initial = notification(state)
+            if (Build.VERSION.SDK_INT >= 30) startForeground(43,initial,ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            else startForeground(43,initial)
+            val readiness = object : ResultReceiver(handler) {
+                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                    if (owner !== receiver || resultCode == state) return
+                    if (!available(this@ListeningService)) return finish()
+                    state = resultCode
+                    try { manager.notify(43,notification(state)) } catch (_: RuntimeException) { finish() }
+                }
+            }
+            receiver.send(STARTED,Bundle().apply { putParcelable(CALLBACK,readiness) })
             handler.post(monitor)
         } catch (_: RuntimeException) {
             finish()
@@ -80,6 +97,9 @@ class ListeningService : Service() {
         const val CALLBACK = "callback"
         const val STARTED = 1
         const val ENDED = 2
+        const val READY = 3
+        const val STARTING = 4
+        const val WAITING = 5
         private const val CHANNEL = "listening"
         private const val STOP = "stop"
         fun available(context: Context): Boolean {
