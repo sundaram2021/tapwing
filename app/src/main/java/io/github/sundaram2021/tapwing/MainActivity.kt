@@ -857,14 +857,15 @@ open class MainActivity : Activity() {
             }
             if (!revision.valid(ticket)) return@work
             val plan = if (plain) Proposals.plan(result) else null
-            val suggested = if (plain) plan?.first() ?: Proposals.parse(result) else null
+            val suggested = if (plain) plan?.joinToString(" → ") { it.label() }
+                ?: Proposals.parse(result)?.label() else null
             if (plain && suggested == null && !result.startsWith("ACTION ") && !result.startsWith("PLAN")) {
                 memory.remember(request,result)
             }
             val guide = if (image != null) Guide.parse(result) else null
             when {
                 suggested != null -> {
-                    ui.show("Suggested: ${suggested.label()}. Say or type the command to run it.")
+                    ui.show("Suggested: $suggested. Say or type the command to run it.")
                     feedback(Feedback.QUESTION,"Say or type the command to run it.")
                 }
                 guide != null -> {
