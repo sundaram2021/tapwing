@@ -35,18 +35,21 @@ open class MainActivity : Activity() {
     private var photoSource: Uri? = null
 
     private fun point(target: android.view.View, hint: String, applied: Boolean = false) {
-        if (foreground && !session.state.minimized) pointer.value.point(target,hint,applied)
+        if (foreground && !session.state.minimized && ui.reveal(target)) {
+            pointer.value.point(target,hint,kind = if (applied) Feedback.VERIFIED else Feedback.GUIDE)
+        }
     }
 
     private fun clearPointer() {
         if (pointer.isInitialized()) pointer.value.clear()
     }
 
-    private fun openPoster(subject: String) {
+    private fun openPoster(subject: String, edits: List<String> = emptyList()) {
         if (!foreground) return
         val editor = Intent(this, PosterActivity::class.java)
             .putExtra("selection",sharedText)
             .putExtra("subject",subject)
+            .putStringArrayListExtra("edits",ArrayList(edits))
             .putExtra("muted",session.state.muted)
         if (!reviewingCapture) editor.putExtra("photo",photoSource)
         cancelSession()
@@ -64,10 +67,35 @@ open class MainActivity : Activity() {
     private val voiceHolder = lazy { Voice(this) }
     private val voice by voiceHolder
     private fun voiceIfReady() = if (voiceHolder.isInitialized()) voice else null
-    private var talk: TalkSession? = null
-    private val talkTimeout = Runnable { if (talk != null) stop() }
+    private val prefs by lazy { getSharedPreferences("voice-setup",MODE_PRIVATE) }
+    private var automatic = false
+    private var paused = false
+    private var setup = false
+    private var voiceRequested = false
+    private var crossApp = false
+    private var microphoneLease = false
+    private var readiness: android.os.ResultReceiver? = null
+    private var leaseGeneration = 0L
+    private var sharingRequired = false
+    private var calendarRequired = false
+    private var speaking = false
+    private var silenceCount = 0
+    private var afterHandoff: List<Step>? = null
+    private var handoffDeadline = 0L
+    private var setupDialog: AlertDialog? = null
+    private var handedOff = false
+    private var readyMessage = false
+    private var startingProjection = false
+    private var startingLease = false
+    private val setupTimeout = Runnable { if (setup) requireSetup("Setup timed out") }
+    private val listenAgain = Runnable {
+        if (!automatic || paused || voiceBusy() || !session.canListen || ui.entry.hasFocus()) return@Runnable
+        if (!foreground && !backgroundAllowed()) return@Runnable
+        if (!accessReady()) return@Runnable requireSetup("Setup required")
+        if (foreground && !hasWindowFocus()) return@Runnable
+        dictate(voice)
+    }
     private var canReplace = false
-    private var pendingTalk = false
     private var foreground = false
     // Keep coroutine dispatchers and networking off the first frame.
     private val scope = lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
@@ -93,7 +121,11 @@ open class MainActivity : Activity() {
     private var reviewingCapture = false
     private var lastVersion = 0L
     private var enlarged: AlertDialog? = null
-    private var pendingMove: DeviceChange.Move? = null
+    private var lastEvent: DeviceChanges.Event? = null
+    private data class VolumeQuestion(val tail: List<Step>, val spoken: Boolean, val handsFree: Boolean)
+    private var volumeQuestion: VolumeQuestion? = null
+    private var spoken = false
+    private var hasFeedback = false
     private var preparingChange = false
 
     override fun onCreate(state: Bundle?) {
@@ -144,8 +176,16 @@ open class MainActivity : Activity() {
             }).setPositiveButton("Close",null).setOnDismissListener { enlarged = null }.show()
         } }
         ui.handsFree.setOnClickListener { askHandsFree() }
-        ui.entry.setOnClickListener { pauseVoice() }
-        ui.mic.setOnClickListener { if (voiceBusy()) stop() else microphone() }
+        ui.voicePause.setOnClickListener {
+            if (paused) resumeVoice() else pauseHandsFree()
+        }
+        ui.entry.setOnFocusChangeListener { _, focused -> if (focused) interruptAudio() }
+        ui.mic.setOnClickListener {
+            if (speaking && volumeQuestion != null) {
+                interruptAudio()
+                microphone()
+            } else if (voiceBusy()) stop() else microphone()
+        }
         ui.send.setOnClickListener { submit(ui.entry.text.toString()) }
         ui.entry.setOnEditorActionListener { _, id, _ ->
             if (id != EditorInfo.IME_ACTION_SEND) false else {
@@ -157,19 +197,24 @@ open class MainActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                if (!awaitingReview && !preparingChange && pendingMove == null) return
-                endTalk()
+                if (!awaitingReview && !answering && !preparingChange) return
                 invalidate()
                 ui.status()
-                ui.show("Request changed. Tap Send to review the new request.")
+                ui.show("Request changed.")
             }
         })
         ui.onClear = { clear() }
         ui.onShare = ::shareReply
         ui.onRead = { endTalk(); voice.read(ui.response.text.toString(), {}) { toast("No offline voice is available.") } }
-        ui.example = { submit(it) }
+        ui.example = { ui.entry.setText(it); ui.entry.requestFocus() }
 
-        receive(intent)
+        val retained = lastNonConfigurationInstance as? Note
+        if (state == null) receive(intent)
+        else if (retained != null) {
+            sharedText = retained.text
+            canReplace = retained.writable
+            review()
+        }
         if (ScreenService.isSharing) observeCapture()
         val generation = accountGeneration
         ui.root.post {
@@ -177,7 +222,10 @@ open class MainActivity : Activity() {
                 val connected = withContext(Dispatchers.IO) {
                     runCatching { vault.read().has("sub") }.getOrDefault(false)
                 }
-                if (accountGeneration == generation) session.update(signedIn = connected)
+                if (accountGeneration == generation) {
+                    session.update(signedIn = connected)
+                    if (foreground && !busy() && (connected || prefs.getBoolean("enabled",false))) onboard()
+                }
             }
         }
     }
@@ -195,6 +243,11 @@ open class MainActivity : Activity() {
                     if (compact.isInitialized()) compact.value.refresh(session.state)
                     when {
                         !view.sharing || view.paused -> {
+                            if (sharingRequired && (automatic || setup)) {
+                                discardReview()
+                                requireSetup("Screen sharing ended or paused")
+                                return@collect
+                            }
                             pauseVoice()
                             invalidate()
                             discardReview()
@@ -202,7 +255,13 @@ open class MainActivity : Activity() {
                             ui.show(if (view.paused) "Viewing paused. Resume before the minute ends." else "Viewing stopped.")
                             if (!view.sharing && isInPictureInPictureMode && !isFinishing) finish()
                         }
-                        else -> ui.status("Viewing locally", "Minimize to follow another app")
+                        else -> {
+                            ui.status("Viewing locally", "Minimize to follow another app")
+                            if (setup && startingProjection) {
+                                startingProjection = false
+                                advanceSetup()
+                            }
+                        }
                     }
                 } else if (view.sharing && view.version != lastVersion) {
                     if (awaitingReview) {
@@ -210,6 +269,7 @@ open class MainActivity : Activity() {
                         ui.show("Screen changed. Ask again to review the action.")
                     }
                     if (reviewingCapture) {
+                        clearPointer()
                         enlarged?.dismiss()
                         if (ui.preview.marker != null) ui.show("Screen changed. Review a fresh frame for guidance.")
                     }
@@ -289,7 +349,8 @@ open class MainActivity : Activity() {
             if (revision.valid(ticket)) {
                 models = catalog
                 selectModel(catalog.first())
-                ui.show("ChatGPT connected. Choose a model above, then ask a question.")
+                ui.show("ChatGPT connected.")
+                ui.root.post { if (foreground) onboard() }
             }
         }
     }
@@ -305,10 +366,10 @@ open class MainActivity : Activity() {
         }.setPositiveButton("Refresh") { _,_ -> signIn(false) }.setNegativeButton("Close",null).show()
     }
 
-    private fun selectModel(item: Model) {
+    internal fun selectModel(item: Model) {
         if (item != selected) memory.clear()
         selected = item
-        cloudConsent = false
+        cloudConsent = prefs.getBoolean("cloud",false)
         ui.account("ChatGPT", "${item.name}  ▾")
     }
 
@@ -316,14 +377,16 @@ open class MainActivity : Activity() {
         val items = listOfNotNull(
             "Commands and examples", "Privacy and data", "Forget ChatGPT connection", "Add Quick Settings tile", "Clear current task",
             if (session.state.muted) "Unmute" else "Mute",
+            "Set up optional access",
             if (selected != null) "Use offline commands only" else null
         )
         AlertDialog.Builder(this).setTitle("Tapwing").setItems(items.toTypedArray()) { _, i ->
             when (i) {
                 0 -> info("Try a command", "Open Camera\nOpen Calculator\nWi-Fi settings\nOpen Bluetooth\nTimer 5 minutes\nAlarm 7:30 am\nMaps coffee nearby\nSearch for sunset times\nSet media volume to 30%\nCalendar Lunch with Sam\nMove Lunch with Sam to tomorrow\nDial 5551234\nText 5551234 See you soon\n\nVoice uses the offline language installed on your phone. Commands are in English. For other questions, choose ChatGPT.")
-                1 -> info("Your data", "Tapwing has no account server, analytics or saved task history. Offline voice uses your device. Screen sharing keeps the latest local frame and your reviewed still in memory. Pause and Stop discard both. Calendar moves are checked locally and require confirmation.\n\nChatGPT requests go to OpenAI. External apps and your keyboard have their own privacy rules. Forgetting a connection clears local credentials. Revoke provider access separately in ChatGPT settings.")
+                1 -> info("Your data", "Tapwing has no account server, analytics or saved task history. Offline voice uses your device. Screen sharing keeps the latest local frame and your reviewed still in memory. Pause and Stop discard both. Authorized local changes run immediately.\n\nChatGPT requests go to OpenAI. External apps and your keyboard have their own privacy rules. Forgetting a connection clears local credentials. Revoke provider access separately in ChatGPT settings.")
                 2 -> confirm("Forget ChatGPT?", "Remove this phone’s encrypted sign-in details and return to local commands. To revoke access, also disconnect in ChatGPT settings.", "Forget") {
                     clear()
+                    prefs.edit().clear().apply()
                     cloudConsent = false
                     selected = null
                     models = emptyList()
@@ -338,7 +401,9 @@ open class MainActivity : Activity() {
                 3 -> addTile()
                 4 -> clear()
                 5 -> toggleMute()
-                6 -> {
+                6 -> configureAccess(prefs.getBoolean("enabled",false),prefs.getBoolean("cross",false),
+                    startVoice = !prefs.getBoolean("paused",false))
+                7 -> {
                     clear()
                     selected = null
                     ui.account("On device", null)
@@ -391,6 +456,7 @@ open class MainActivity : Activity() {
             ui.show(value,true)
             return
         }
+        awaitingReview = true
         ui.show(value,true,"Replace selection", approval = true) {
             confirm("Replace the selected text?",value,"Replace") {
                 if (canReplace && sharedText == original && ui.response.text.toString() == value) {
@@ -406,6 +472,7 @@ open class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("OK",null).show()
     }
     private fun confirm(title: String, message: String, yes: String, go: () -> Unit) {
+        clearPointer()
         AlertDialog.Builder(this).setTitle(title).setMessage(message)
             .setNegativeButton("Cancel",null).setPositiveButton(yes) { _,_ -> go() }.show()
     }
@@ -418,23 +485,31 @@ open class MainActivity : Activity() {
             pendingMic = false
             if (session.canListen) microphone()
         }
-        if (pendingTalk) {
-            pendingTalk = false
-            startTalk()
-        }
+        if (setup) advanceSetup()
+        else if (handedOff) {
+            handedOff = false
+            val remaining = afterHandoff
+            afterHandoff = null
+            if (remaining != null && android.os.SystemClock.elapsedRealtime() < handoffDeadline && canExecute()) {
+                runSteps(remaining)
+            } else scheduleListen()
+        } else scheduleListen()
     }
 
     override fun onPause() {
         clearPointer()
         foreground = false
-        endTalk()
-        voiceIfReady()?.stop()
-        super.onPause()
-        if (listening) {
-            listening = false
-            ui.status()
+        if (!backgroundAllowed()) {
+            interruptAudio()
+            if (preparingChange) invalidate()
         }
+        super.onPause()
     }
+
+    // Keep passive input only in RAM. Never recreate a pending action, permission or approval.
+    private data class Note(val text: String, val writable: Boolean)
+
+    override fun onRetainNonConfigurationInstance(): Any? = sharedText?.let { Note(it, canReplace) }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("muted", session.state.muted)
@@ -456,8 +531,7 @@ open class MainActivity : Activity() {
         private const val NOTIFY = 22
         private const val CAPTURE = 23
         private const val IMAGE = 24
-        private const val TALK = 25
-        private const val CALENDAR = 26
+        private const val SETUP = 25
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -495,12 +569,16 @@ open class MainActivity : Activity() {
         setIntent(Intent(this, MainActivity::class.java))
     }
 
-    private fun voiceBusy() = talk != null || task?.isActive == true || listening
+    private fun voiceBusy() = task?.isActive == true || listening || speaking
     private fun busy() = voiceBusy() || ScreenService.isSharing
     private fun invalidate() {
         clearPointer()
+        hasFeedback = false
         revision.next()
-        pendingMove = null
+        afterHandoff = null
+        if (foreground) handedOff = false
+        lastEvent = null
+        volumeQuestion = null
         preparingChange = false
         browserReturn = null
         if (awaitingReview) ui.show("Previous action canceled.")
@@ -508,24 +586,17 @@ open class MainActivity : Activity() {
         answering = false
         task?.cancel()
         task = null
-        listening = false
-        voiceIfReady()?.stop()
+        interruptAudio()
     }
-    private fun toggleMute() {
+    internal fun toggleMute() {
         session.update(muted = !session.state.muted)
         if (session.state.muted) pauseVoice()
     }
 
     private fun pauseVoice() {
-        pendingTalk = false
         pendingMic = false
-        if (permissionRequest == TALK || permissionRequest == MIC) permissionRequest = null
-        endTalk(keepAnswer = true)
-        voiceIfReady()?.stop()
-        if (listening) {
-            listening = false
-            ui.status()
-        }
+        if (permissionRequest == MIC) permissionRequest = null
+        if (automatic) pauseHandsFree() else interruptAudio()
     }
 
     private fun minimize() {
@@ -559,26 +630,29 @@ open class MainActivity : Activity() {
     }
 
     private fun cancelSession() {
-        pendingTalk = false
         pendingMic = false
         pendingCapture = false
         permissionRequest = null
         endTalk()
+        paused = false
+        ui.voiceMode(false)
         invalidate()
         discardReview()
         ScreenService.stop(this)
     }
 
     private fun stop() {
+        if (automatic || setup || paused) prefs.edit().putBoolean("paused",true).apply()
         cancelSession()
         session.stop()
         ui.status()
+        spoken = false
         ui.show("Stopped")
     }
     private fun clear() {
         cancelSession()
+        spoken = false
         memory.clear()
-        cloudConsent = false
         session.begin()
         canReplace = false
         photoSource = null
@@ -627,82 +701,194 @@ open class MainActivity : Activity() {
             } finally {
                 if (revision.valid(id)) {
                     answering = false
-                    if (talk == null) ui.status()
-                    else if (talk?.waiting == true) endTalk()
+                    if (!hasFeedback) ui.status()
+                    scheduleListen()
                 }
             }
         }
     }
 
-    private fun submit(raw: String) {
-        endTalk()
+    private fun feedback(kind: Feedback, message: String, speech: String? = null) {
+        hasFeedback = true
+        ui.feedback(kind, message)
+        if (spoken && session.canListen && (foreground || backgroundAllowed())) {
+            speaking = true
+            fun done() {
+                speaking = false
+                scheduleListen()
+            }
+            voice.read(speech ?: message, ::done, ::done)
+        }
+    }
+
+    private fun runSteps(steps: List<Step>, previous: String = "") {
+        val facts = steps.takeWhile { it == Step.Time || it == Step.Date }
+        val answer = facts.joinToString(" · ") {
+            val now = java.util.Date()
+            if (it == Step.Time) android.text.format.DateFormat.getTimeFormat(this).format(now)
+            else java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL).format(now)
+        }
+        val remaining = steps.drop(facts.size)
+        if (facts.isNotEmpty()) {
+            if (remaining.isNotEmpty()) return continueSteps(answer,remaining)
+            ui.show(answer,true)
+            point(ui.response,"On this phone",true)
+            feedback(Feedback.VERIFIED,answer)
+            return
+        }
+        val tail = steps.drop(1)
+        when (val step = steps.first()) {
+            is Step.Lookup -> lookupEvent(step.title)
+            is Step.Handoff -> if (canExecute()) launch(step.command,tail,previous)
+            is Step.Change -> prepareChange(step.change,tail)
+            is Step.Design -> openPoster(step.subject,step.edits)
+            is Step.Rewrite -> {
+                val source = sharedText ?: return ui.show("Share or select text first. Nothing changed.")
+                val output = step.edits.fold(source) { value, edit -> edit.apply(value) }
+                if (output.length > TextEdit.LIMIT) return ui.show("The edited text is too long. Try a shorter selection.")
+                presentText(output)
+                point(ui.response,"Draft edited",true)
+                feedback(Feedback.VERIFIED,"Draft ready")
+            }
+            Step.AskVolume -> {
+                volumeQuestion = VolumeQuestion(tail,spoken,automatic)
+                ui.entry.text.clear()
+                val current = runCatching {
+                    val audio = getSystemService(android.media.AudioManager::class.java)
+                    val stream = android.media.AudioManager.STREAM_MUSIC
+                    "Media volume: ${audio.getStreamVolume(stream)}/${audio.getStreamMaxVolume(stream)}. "
+                }.getOrDefault("")
+                ui.show(current + "What media volume? Say or type a percentage from 0 to 100.")
+                feedback(Feedback.QUESTION,"What percentage?")
+                point(ui.entry,"0 to 100 percent")
+            }
+            Step.Time, Step.Date -> error("Facts already handled")
+        }
+    }
+
+    private fun continueSteps(result: String, remaining: List<Step>) {
+        ui.show(result)
+        if (!canExecute()) return
+        val id = revision.next()
+        ui.root.post {
+            if (revision.consume(id) && canExecute()) runSteps(remaining,result)
+        }
+    }
+
+    private fun canExecute() = (foreground || backgroundAllowed()) && !isFinishing && !isDestroyed &&
+        !session.state.minimized && !session.state.stopped &&
+        !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+
+
+    private fun dismissEditor() {
+        ui.root.requestFocus()
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.entry.windowToken,0)
+    }
+
+    private fun submit(raw: String, fromVoice: Boolean = false) {
+        if (setup || permissionRequest != null || pendingCapture) return
         val request = raw.trim()
         if (request.isBlank()) return toast("Type a command or tap the microphone.")
-        if (request.equals("stop",true)) return stop()
+        if (!fromVoice) ui.entry.text.clear()
+        dismissEditor()
+        when (request.trimEnd('.', '!').lowercase()) {
+            "stop", "cancel", "stop listening" -> return stop()
+            "pause", "pause listening" -> return pauseHandsFree()
+            "clear", "clear current task" -> return clear()
+        }
+        val event = lastEvent
+        val pending = volumeQuestion
+        if (automatic && !accessReady()) return requireSetup("Setup required")
         session.begin()
-        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.entry.windowToken,0)
         invalidate()
+        spoken = fromVoice
+        silenceCount = 0
+        scheduleListen()
         ui.status()
+        if (TaskPlan.refersToEvent(request)) {
+            if (event == null) return ui.show("Which event? Ask “When is Lunch on my calendar?” first.")
+            return prepareChange(DeviceChange.Move(event.title),expected = event)
+        }
+        if (pending != null) {
+            val answer = TaskPlan.volumeAnswer(request)
+            if (answer != null || request.first().isDigit() || request.first() in "+-−." ||
+                request.startsWith("minus ",true) || request.startsWith("negative ",true)) {
+                if (pending.handsFree && !grantsReady()) return requireSetup("Setup required")
+                spoken = pending.spoken
+                if (answer == null) {
+                    volumeQuestion = pending
+                    feedback(Feedback.QUESTION,"What percentage?")
+                    return
+                }
+                return runSteps(listOf(answer) + pending.tail)
+            }
+        }
+        if (guideControl(request)) return
+        TaskPlan.parse(request)?.let { return runSteps(it) }
         localReply(request)?.let {
             ui.show(it,true)
             return
         }
-        if (guideControl(request)) return
-        Poster.requestedTitle(request)?.let { return openPoster(it) }
-        DeviceChange.parse(request)?.let { return prepareChange(it) }
-        val local = Commands.parse(request)
-        if (local != null) {
-            propose(local,revision.next())
+        if (!foreground) {
+            feedback(Feedback.QUESTION,"Return to Tapwing for that request.")
             return
         }
-        if (ScreenService.isSharing && attachment == null) return previewFrame()
+        if (ScreenService.isSharing && attachment == null && request.equals("review screen",true)) return previewFrame()
         val model = selected
         if (model == null) {
-            ui.show("Connect ChatGPT for that question, or try “open Camera”, “timer 5 minutes” or “Wi-Fi settings”.",
+            ui.show("Connect ChatGPT for that request, or try “tell me the time then set a timer for five minutes”.",
                 button = "Connect ChatGPT") { connect() }
+            point(ui.reviewAction,"Connect for more requests")
+            feedback(Feedback.QUESTION,"Connect ChatGPT or try a local task")
             return
         }
+        if (!cloudConsent || !prefs.getBoolean("cloud",false)) return requireSetup("Enable ChatGPT in setup")
         if (Frames.link(this) == Link.OFFLINE) {
             ui.show("You’re offline. Local commands are ready. Nothing has been queued.")
             return
         }
         val frame = attachment
         val shared = sharedText
-        if (!cloudConsent || frame != null || shared != null) {
-            val detail = when {
-                frame != null -> "Your question and the displayed frame"
-                shared != null -> "Your question and up to 4,000 characters of the shared text"
-                else -> "Questions in this task and part of the previous plain chat exchange"
-            }
+        if (frame != null || shared != null) {
+            if (fromVoice && automatic) return requireSetup("Use manual input to share attachments")
             val approval = revision.next()
-            confirm("Send to ChatGPT?", "$detail will go directly to OpenAI using ${model.name}. This uses your plan or credits you’ve enabled. Provider data controls apply. Tapwing has no server. Check for private details before sending.", "Send") {
+            confirm("Send this item to ChatGPT?", "Your question and the displayed item go to OpenAI using your plan.", "Send") {
                 if (selected == model && attachment === frame && sharedText == shared && revision.consume(approval)) {
-                    cloudConsent = frame == null && shared == null
                     answer(model,request,frame,shared)
                 }
             }
         } else answer(model,request,null,null)
     }
 
-    private fun answer(model: Model, request: String, image: Bitmap?, shared: String?, session: TalkSession? = null) {
+    private fun answer(model: Model, request: String, image: Bitmap?, shared: String?) {
         val plain = image == null && shared == null
         val previous = if (plain) memory.previous else null
         ui.show("Waiting for ${model.name}…")
         work("Thinking…","Tap Stop to interrupt") { ticket ->
             answering = true
+            ui.feedback(Feedback.THINKING,"Thinking…")
             val startVersion = lastVersion
             val encoded = withContext(Dispatchers.Default) { image?.let { Frames.encode(it, Frames.budget(this@MainActivity)) } }
             val result = withContext(Dispatchers.IO) {
+                ensureActive()
+                if (!prefs.getBoolean("cloud",false)) throw SecurityException()
                 chat.ask(model,request,encoded,shared,previous) { delta ->
                     tasks.launch { if (revision.valid(ticket) && task?.isActive == true) ui.show(delta) }
                 }
             }
             if (!revision.valid(ticket)) return@work
-            val suggested = if (plain) Proposals.parse(result) else null
-            if (plain && suggested == null && !result.startsWith("ACTION ")) memory.remember(request,result)
+            val plan = if (plain) Proposals.plan(result) else null
+            val suggested = if (plain) plan?.joinToString(" → ") { it.label() }
+                ?: Proposals.parse(result)?.label() else null
+            if (plain && suggested == null && !result.startsWith("ACTION ") && !result.startsWith("PLAN")) {
+                memory.remember(request,result)
+            }
             val guide = if (image != null) Guide.parse(result) else null
             when {
-                suggested != null -> propose(suggested,ticket)
+                suggested != null -> {
+                    ui.show("Suggested: $suggested. Say or type the command to run it.")
+                    feedback(Feedback.QUESTION,"Say or type the command to run it.")
+                }
                 guide != null -> {
                     if (reviewingCapture && startVersion != ScreenService.active.value.version) {
                         ui.show("Screen changed. Review a fresh frame for guidance.")
@@ -711,35 +897,53 @@ open class MainActivity : Activity() {
                         ui.preview.marker = guide
                     }
                 }
-                session != null -> ui.show(result)
-                else -> presentText(result)
-            }
-            if (session != null && session === talk) {
-                if (suggested != null) {
-                    session.reply("${suggested.label()}. Tap Review to continue.", timer = suggested is Command.Timer)
-                } else session.reply(result, exchange = memory.previous)
+                else -> {
+                    presentText(result)
+                    point(ui.response,"ChatGPT")
+                    feedback(Feedback.GUIDE,"Reply ready")
+                }
             }
         }
     }
 
     private val calendarPermissions = arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
-    private fun calendarAllowed() = calendarPermissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+    private fun calendarAllowed() = prefs.getBoolean("calendar",false) &&
+        calendarPermissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
-    private fun prepareChange(change: DeviceChange) {
-        if (change is DeviceChange.Move && !calendarAllowed()) {
-            pendingMove = change
-            confirm("Allow Calendar access?", "Android grants access to all calendars. Tapwing checks today for one local, nonrepeating event named “${change.title}” without guests. Nothing moves until you confirm the calendar and times.", "Continue") {
-                if (pendingMove === change && permissionRequest == null) {
-                    permissionRequest = CALENDAR
-                    requestPermissions(calendarPermissions, CALENDAR)
-                }
+    private fun lookupEvent(title: String) {
+        if (!calendarAllowed()) return requireSetup("Calendar access needed")
+        work("Checking Calendar…","On this phone") { id ->
+            preparingChange = true
+            val event = try {
+                withContext(Dispatchers.IO) { DeviceChanges(applicationContext).today(title) }
+            } finally {
+                if (revision.valid(id)) preparingChange = false
             }
-            return
+            if (!revision.valid(id)) return@work
+            if (event == null) {
+                ui.show("Need one matching timed event today on a local calendar.")
+            } else {
+                lastEvent = event
+                val clock = android.text.format.DateFormat.getTimeFormat(this)
+                val time = clock.format(java.util.Date(event.slot.start)) + " – " + clock.format(java.util.Date(event.slot.end))
+                ui.show("${event.title} · ${event.name}\nToday · $time")
+                point(ui.response,"Calendar",true)
+                feedback(Feedback.VERIFIED,"Found one event","Today, $time")
+            }
         }
+    }
+
+    private fun moveAllowed() = TaskPlan.canMoveEvent(calendarAllowed(),
+        !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked,
+        spoken,prefs.getBoolean("voiceWrites",false))
+
+    private fun prepareChange(change: DeviceChange, remaining: List<Step> = emptyList(), expected: DeviceChanges.Event? = null) {
+        if (change is DeviceChange.Move && !moveAllowed()) return requireSetup(
+            if (spoken && calendarAllowed()) "Type the move or enable voice writes" else "Calendar access needed")
         work("Checking on device…", "Nothing changed yet") { id ->
             preparingChange = true
             val review = try {
-                withContext(Dispatchers.IO) { DeviceChanges(applicationContext).prepare(change) }
+                withContext(Dispatchers.IO) { DeviceChanges(applicationContext).prepare(change,expected) }
             } finally {
                 if (revision.valid(id)) preparingChange = false
             }
@@ -750,133 +954,78 @@ open class MainActivity : Activity() {
                     else "Media volume is fixed on this device.")
                 return@work
             }
-            val expires = android.os.SystemClock.elapsedRealtime() + 30_000
-            awaitingReview = true
-            ui.show(review.detail, button = review.button, approval = true) {
-                if (foreground && revision.consume(id)) {
+            if (change is DeviceChange.Move && !moveAllowed()) return@work requireSetup("Setup required")
+            if (!canExecute()) return@work
+            ui.feedback(Feedback.ACTING,review.button)
+            if (foreground && ui.reveal(ui.response)) pointer.value.point(ui.response,review.button,kind = Feedback.ACTING)
+            val result = withContext(Dispatchers.IO) {
+                try { review.apply() }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { ChangeResult("Couldn’t verify the change. Check the device before trying again.") }
+            }
+            if (!revision.valid(id)) return@work
+            if (result.verified && remaining.isNotEmpty()) {
+                continueSteps(result.message,remaining)
+            } else {
+                ui.show(result.message)
+                if (result.verified) {
+                    point(ui.response,"Verified",true)
+                    feedback(Feedback.VERIFIED,result.message)
+                } else {
                     clearPointer()
-                    awaitingReview = false
-                    if (android.os.SystemClock.elapsedRealtime() >= expires ||
-                        getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) {
-                        ui.show("Review expired. Ask again to check the current state.")
-                    } else {
-                        ui.show("Applying on device…")
-                        work("Checking result…", "On this phone") { ticket ->
-                            point(ui.response,review.button,true)
-                            val result = withContext(Dispatchers.IO) {
-                                try { review.apply() }
-                                catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { ChangeResult("Couldn’t verify the change. Check the device before trying again.") }
-                            }
-                            if (revision.valid(ticket)) {
-                                ui.show(result.message)
-                                if (!result.verified) clearPointer()
-                            }
-                        }
-                    }
+                    feedback(Feedback.ERROR,result.message)
                 }
             }
-            point(ui.reviewAction,"Review before applying")
         }
     }
 
-    private fun propose(command: Command, id: Long) {
-        awaitingReview = true
-        ui.show(command.label(),button = "Review in Android", approval = true) {
-            if (revision.consume(id)) {
-                awaitingReview = false
-                endTalk()
-                launch(command)
-            }
-        }
-        point(ui.reviewAction,"Review before opening")
-    }
-
-    private fun launch(command: Command) {
+    private fun launch(command: Command, remaining: List<Step>, previous: String) {
         // Only resolving a launcher label scans installed apps. Other intents need no worker.
+        if (!foreground) {
+            feedback(Feedback.QUESTION,"Return to Tapwing and repeat the app command.")
+            return
+        }
+        ui.feedback(Feedback.ACTING,command.label())
         if (command !is Command.Open) {
             invalidate()
-            dispatch(actions.intent(command))
+            dispatch(actions.intent(command),remaining,previous)
             return
         }
         work("Opening…","On this phone") { ticket ->
             val intent = withContext(Dispatchers.Default) { actions.intent(command) }
-            if (revision.valid(ticket)) dispatch(intent)
+            if (revision.valid(ticket)) dispatch(intent,remaining,previous)
         }
     }
 
-    private fun dispatch(intent: Intent?) {
+    private fun dispatch(intent: Intent?, remaining: List<Step>, previous: String) {
+        ui.status()
         if (intent == null) {
             ui.show("No unique match. Use the exact app name shown on your home screen.")
             return
         }
         try {
-            point(ui.response,"Opening in Android",true)
+            if (!foreground || !canExecute()) return ui.show("Return to Tapwing and try again.")
+            clearPointer()
+            handedOff = true
             startActivity(intent)
-            ui.show("Opened in Android. Check the destination app to confirm any changes.")
+            scheduleListen()
             ui.entry.text.clear()
+            ui.showHandoff(previous)
+            if (remaining.isNotEmpty()) {
+                afterHandoff = remaining
+                handoffDeadline = android.os.SystemClock.elapsedRealtime() + 30_000
+            }
         } catch (_: android.content.ActivityNotFoundException) {
+            handedOff = false
             clearPointer()
             ui.show("No installed app can handle that action.")
+            scheduleListen()
         } catch (_: SecurityException) {
+            handedOff = false
             clearPointer()
             ui.show("Android blocked that action.")
+            scheduleListen()
         }
-    }
-
-    private fun askHandsFree() {
-        if (session.state.muted) return toast("Unmute to use voice.")
-        session.begin()
-        if (busy()) return stop()
-        if (attachment != null || sharedText != null) {
-            info("Clear the attachment first", "Hands-free uses speech only. Use the single microphone button to ask about this item.")
-            return
-        }
-        if (Build.VERSION.SDK_INT < 31) {
-            info("On-device voice unavailable", "Hands-free needs Android 12 or later with a downloaded language.")
-            return
-        }
-        val source = selected?.let {
-            "Questions that need ${it.name} go directly to OpenAI using your plan. For follow-ups, Tapwing also sends part of the previous question and answer. "
-        } ?: "Only local commands are enabled. Try “timer five minutes” and then “make that ten minutes”. "
-        confirm("Start hands-free?", source + "Tapwing listens after each spoken reply for up to two minutes while this screen is open. Say “stop” while listening or tap Stop anytime. Actions need a tap to confirm.", "Start") {
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                requestPermission(Manifest.permission.RECORD_AUDIO, TALK)
-            } else startTalk()
-        }
-    }
-
-    private fun startTalk() {
-        if (!session.canListen) return
-        if (!foreground || attachment != null || sharedText != null || busy() || isFinishing || isDestroyed) return
-        invalidate()
-        ui.handsFree.setText(R.string.end_hands_free)
-        val loop = TalkSession(voice, { title, hint -> ui.status(title,hint,true) }, ::spokenTurn) { reason ->
-            val hadProposal = awaitingReview
-            endTalk()
-            if (hadProposal && reason != "Hands-free ended.") toast(reason)
-            else {
-                invalidate()
-                ui.show(reason)
-            }
-        }
-        talk = loop
-        ui.root.postDelayed(talkTimeout,120_000)
-        loop.start()
-    }
-
-    private fun endTalk(keepAnswer: Boolean = false) {
-        val session = talk ?: return
-        talk = null
-        session.stop()
-        ui.root.removeCallbacks(talkTimeout)
-        ui.handsFree.setText(R.string.hands_free)
-        if (answering && keepAnswer) return
-        if (answering) {
-            invalidate()
-            ui.show("Voice request stopped.")
-        }
-        ui.status()
     }
 
     private fun guideControl(request: String): Boolean {
@@ -888,6 +1037,7 @@ open class MainActivity : Activity() {
             else -> return false
         }
         ui.show(hint,true)
+        feedback(Feedback.GUIDE,hint)
         point(target,hint)
         return true
     }
@@ -898,38 +1048,211 @@ open class MainActivity : Activity() {
             text.equals("what time is it",true) -> android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date())
             text.equals("what day is it",true) -> java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL).format(java.util.Date())
             text.equals("help",true) || text.equals("what can you do",true) ->
-                "Try ‘volume 30%’, ‘move Lunch to tomorrow’ for a local event, ‘open Camera’ or ‘timer five minutes’."
+                "Try “open Camera”, “volume 30%” or “timer five minutes”."
             else -> null
         }
     }
 
-    private fun spokenTurn(text: String) {
-        val session = talk ?: return
-        val local = session.command(text)
+    private fun onboard() {
+        if (this is SelectionActivity || automatic || setup || paused || session.state.stopped ||
+            sharedText != null || attachment != null || setupDialog?.isShowing == true) return
+        if (!prefs.contains("enabled")) askHandsFree()
+        else if (prefs.getBoolean("enabled",false) && !prefs.getBoolean("paused",false)) resumeVoice()
+    }
+
+    private fun askHandsFree() {
+        if (!foreground || setupDialog?.isShowing == true) return
+        endTalk()
         invalidate()
-        ui.entry.setText(text)
-        if (guideControl(text)) return endTalk()
-        Poster.requestedTitle(text)?.let { return openPoster(it) }
-        DeviceChange.parse(text)?.let {
-            endTalk()
-            return prepareChange(it)
+        setupDialog = ui.offerHandsFree({
+            setupDialog = ui.offerBackgroundListening({ configureAccess(true,true) }, { configureAccess(true,false) })
+        }, {
+            prefs.edit().putBoolean("enabled",false).putBoolean("cross",false).apply()
+            paused = false
+            ui.voiceMode(false)
+            ui.status()
+            configureAccess(false,false)
+        })
+    }
+
+    internal fun configureAccess(withVoice: Boolean, background: Boolean, startVoice: Boolean = withVoice) {
+        val choices = booleanArrayOf(prefs.getBoolean("calendar",false),
+            prefs.getBoolean("sharing",false),prefs.getBoolean("cloud",false),prefs.getBoolean("voiceWrites",false))
+        setupDialog = AlertDialog.Builder(this).setTitle("Optional access")
+            .setMultiChoiceItems(arrayOf(
+                "Calendar: read local events and move exact matches by typing. Android grants access to all calendars.",
+                "Screen sharing: local preview for one minute. Android asks once per session.",
+                "ChatGPT: send plain questions and recent context to OpenAI using your plan.",
+                "Voice Calendar writes (requires Calendar): anyone nearby can move events immediately. Android does not verify the speaker."
+            ),choices) { _, index, checked -> choices[index] = checked }
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Continue") { _,_ ->
+                prefs.edit().putBoolean("enabled",withVoice).putBoolean("cross",background)
+                    .putBoolean("calendar",choices[0]).putBoolean("sharing",choices[1])
+                    .putBoolean("cloud",choices[2]).putBoolean("voiceWrites",choices[0] && choices[3]).apply()
+                invalidate()
+                cloudConsent = choices[2]
+                if (!cloudConsent) memory.clear()
+                if (!choices[1] && ScreenService.isSharing) ScreenService.stop(this)
+                resumeVoice(startVoice && !session.state.muted)
+            }.show()
+    }
+
+    internal fun resumeVoice(startVoice: Boolean = true) {
+        voiceRequested = startVoice && prefs.getBoolean("enabled",false)
+        if (voiceRequested && session.state.muted) return toast("Unmute to resume.")
+        session.begin()
+        dismissEditor()
+        paused = false
+        setup = true
+        crossApp = voiceRequested && prefs.getBoolean("cross",false)
+        calendarRequired = prefs.getBoolean("calendar",false)
+        sharingRequired = prefs.getBoolean("sharing",false)
+        cloudConsent = prefs.getBoolean("cloud",false)
+        advanceSetup()
+    }
+
+    private fun missingAccess() = buildList {
+        if (voiceRequested) add(Manifest.permission.RECORD_AUDIO)
+        if (calendarRequired) addAll(calendarPermissions)
+        if ((sharingRequired || crossApp) && Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+    }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+
+    private fun grantsReady() = missingAccess().isEmpty() &&
+        (!sharingRequired || ScreenService.isSharing && !ScreenService.active.value.paused) &&
+        (!crossApp || ListeningService.available(this))
+
+    private fun accessReady() = grantsReady() && (!crossApp || microphoneLease)
+
+    private fun advanceSetup() {
+        if (!setup || !foreground || permissionRequest != null || pendingCapture || startingProjection || startingLease) return
+        if (voiceRequested && (Build.VERSION.SDK_INT < 31 || !android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this))) {
+            return requireSetup("On-device speech unavailable. Type instead.")
         }
-        if (local != null) {
-            propose(local,revision.next())
-            val instruction = if (local is Command.Timer) "Tap Review or say a new duration." else "Tap Review to continue."
-            session.reply("${local.label()}. $instruction", timer = local is Command.Timer)
+        val missing = missingAccess()
+        if (missing.isNotEmpty()) {
+            permissionRequest = SETUP
+            requestPermissions(missing.toTypedArray(),SETUP)
             return
         }
-        val model = selected
-        val message = localReply(text) ?: when {
-            model == null -> "Try a local command or choose ChatGPT for other questions."
-            Frames.link(this) == Link.OFFLINE -> "You're offline. Local commands are available."
-            else -> null
+        if (sharingRequired && !ScreenService.isSharing) return beginCapture()
+        if (crossApp && !microphoneLease) {
+            if (!ListeningService.available(this)) return requireSetup("Enable notifications for Stop")
+            startingLease = true
+            val id = ++leaseGeneration
+            val callback = object : android.os.ResultReceiver(android.os.Handler(mainLooper)) {
+                override fun onReceiveResult(resultCode: Int, data: Bundle?) {
+                    if (leaseGeneration != id) return
+                    startingLease = false
+                    if (resultCode == ListeningService.STARTED) {
+                        @Suppress("DEPRECATION")
+                        readiness = data?.getParcelable(ListeningService.CALLBACK)
+                        microphoneLease = true
+                        advanceSetup()
+                    } else stop()
+                }
+            }
+            ui.root.postDelayed(setupTimeout,10000)
+            try {
+                startForegroundService(Intent(this,ListeningService::class.java)
+                    .putExtra(ListeningService.CALLBACK,callback))
+            } catch (_: RuntimeException) {
+                requireSetup("Background listening unavailable")
+            }
+            return
         }
-        if (message != null) {
-            ui.show(message)
-            session.reply(message)
-        } else if (model != null) answer(model,text,null,null,session)
+        if (!accessReady()) return requireSetup("Setup required")
+        ui.root.removeCallbacks(setupTimeout)
+        paused = !voiceRequested && prefs.getBoolean("enabled",false)
+        prefs.edit().putBoolean("paused",paused).apply()
+        setup = false
+        if (!voiceRequested) {
+            ui.voiceMode(active = paused,paused = paused)
+            if (paused) ui.status("Paused") else ui.feedback(Feedback.GUIDE,"Ready — what should I do?")
+            return
+        }
+        automatic = true
+        silenceCount = 0
+        readyMessage = true
+        ui.voiceMode(true)
+        scheduleListen()
+    }
+
+    private fun backgroundAllowed() = automatic && !paused && crossApp && microphoneLease &&
+        ListeningService.available(this)
+
+    internal fun requireSetup(reason: String) {
+        pauseHandsFree()
+        ui.voiceMode(false)
+        ui.feedback(Feedback.ERROR,reason)
+        if (foreground) ui.show(reason,button = "Setup") {
+            if (prefs.getBoolean("enabled",false)) askHandsFree() else configureAccess(false,false)
+        }
+    }
+
+    private fun languageSetup() {
+        val retryContinuous = automatic
+        pauseHandsFree()
+        ui.voiceMode(false)
+        ui.feedback(Feedback.ERROR,Voice.LANGUAGE)
+        ui.show("Install ${java.util.Locale.getDefault().displayName} in Android’s offline speech recognition settings. Then retry setup.",
+            button = "Speech setup") {
+            setupDialog = AlertDialog.Builder(this).setTitle("Offline speech")
+                .setMessage("Open Android settings and search for Offline speech recognition. Download ${java.util.Locale.getDefault().displayName}, then return and retry. You can also type.")
+                .setNegativeButton("Type instead",null)
+                .setNeutralButton("Settings") { _,_ ->
+                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
+                }
+                .setPositiveButton("Retry") { _,_ ->
+                    if (retryContinuous) resumeVoice() else microphone()
+                }.show()
+        }
+    }
+
+    private fun pauseHandsFree(keepVolumeQuestion: Boolean = false) {
+        val pending = if (keepVolumeQuestion) volumeQuestion else null
+        endTalk()
+        invalidate()
+        volumeQuestion = pending
+        paused = true
+        prefs.edit().putBoolean("paused",true).apply()
+        ui.status("Paused","Resume when ready")
+        ui.voiceMode(true,true)
+    }
+
+    private fun endTalk() {
+        automatic = false
+        setup = false
+        startingProjection = false
+        ui.root.removeCallbacks(setupTimeout)
+        interruptAudio()
+        ++leaseGeneration
+        readiness = null
+        if (microphoneLease || startingLease) stopService(Intent(this,ListeningService::class.java))
+        microphoneLease = false
+        startingLease = false
+        ui.voiceMode(false)
+    }
+
+    private fun interruptAudio() {
+        ui.root.removeCallbacks(listenAgain)
+        if (listening) readiness?.send(ListeningService.WAITING,null)
+        listening = false
+        speaking = false
+        voiceIfReady()?.stop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!automatic) return
+        if (hasFocus || backgroundAllowed()) scheduleListen()
+        else if (!backgroundAllowed()) interruptAudio()
+    }
+
+    private fun scheduleListen(delay: Long = 350) {
+        if (!automatic || paused) return
+        ui.root.removeCallbacks(listenAgain)
+        ui.root.postDelayed(listenAgain,delay)
     }
 
     private fun microphone() {
@@ -939,15 +1262,82 @@ open class MainActivity : Activity() {
             requestPermission(Manifest.permission.RECORD_AUDIO, MIC)
             return
         }
-        invalidate()
+        dictate(voice)
+    }
+
+    internal fun dictate(input: Speech) {
+        if ((!foreground && !backgroundAllowed()) || !session.canListen) return
+        if (!automatic) {
+            val question = volumeQuestion
+            val event = lastEvent
+            invalidate()
+            lastEvent = event
+            volumeQuestion = question
+        }
         listening = true
-        ui.status("Listening…","Tap Stop to cancel", true)
-        voice.listen({ ui.entry.setText(it) }, { final ->
-            listening = false
-            ui.status()
-            ui.entry.setText(final)
-            submit(final)
-        }, { message -> listening = false; ui.status(); ui.show(message) })
+        readiness?.send(ListeningService.STARTING,null)
+        val ticket = revision.next()
+        fun current() = listening && (foreground || backgroundAllowed()) && revision.valid(ticket)
+        fun ready() {
+            if (!current()) return
+            if (automatic && !accessReady()) return requireSetup("Setup required")
+            readiness?.send(ListeningService.READY,null)
+            if (volumeQuestion != null) ui.feedback(Feedback.QUESTION,"What percentage?")
+            else ui.feedback(Feedback.LISTENING,if (readyMessage) "Ready — what should I do?" else "Listening…")
+            readyMessage = false
+        }
+        if (input is StartupSpeech) {
+            ui.status("Starting voice…","",true)
+            val timeout = Runnable {
+                if (!current()) return@Runnable
+                listening = false
+                input.stop()
+                if (automatic) {
+                    if (!accessReady()) return@Runnable requireSetup("Setup required")
+                    pauseHandsFree(keepVolumeQuestion = true)
+                }
+                ui.status()
+                if (volumeQuestion != null) ui.feedback(Feedback.QUESTION,"Voice timed out. What percentage?")
+                else ui.feedback(Feedback.ERROR,"Voice timed out. Type or retry.")
+            }
+            ui.root.postDelayed(timeout,8000)
+            input.onReady = {
+                ui.root.removeCallbacks(timeout)
+                ready()
+            }
+        } else ready()
+        input.listen({}, { final ->
+            if (current()) {
+                listening = false
+                readiness?.send(ListeningService.WAITING,null)
+                ui.status()
+                if (automatic && !accessReady()) {
+                    requireSetup("Setup required")
+                } else if (final.length > 2000 || final.isBlank()) {
+                    ui.show("That was too long. Try a shorter request. Nothing was submitted.")
+                    scheduleListen()
+                } else {
+                    submit(final,true)
+                }
+            }
+        }, { message ->
+            if (current()) {
+                listening = false
+                readiness?.send(ListeningService.WAITING,null)
+                if (automatic && message == Voice.SILENCE && ++silenceCount <= 12) {
+                    ui.status("Hands-free","Waiting for speech",true)
+                    scheduleListen(minOf(3000L,silenceCount * 400L))
+                } else if (message == Voice.LANGUAGE) {
+                    languageSetup()
+                } else if (message == Voice.PERMISSION) {
+                    requireSetup(message)
+                } else {
+                    if (automatic) pauseHandsFree()
+                    ui.show(message)
+                    ui.feedback(Feedback.ERROR,message)
+                }
+            }
+        })
     }
 
     private fun review() {
@@ -979,6 +1369,7 @@ open class MainActivity : Activity() {
         if (!notifications.areNotificationsEnabled() ||
             notifications.getNotificationChannel(ScreenService.CHANNEL)?.importance == android.app.NotificationManager.IMPORTANCE_NONE) {
             ui.show("Enable screen sharing notifications for the Stop control, or choose an image instead.")
+            if (setup) requireSetup("Enable notifications for Stop")
             return
         }
         pendingCapture = true
@@ -987,6 +1378,7 @@ open class MainActivity : Activity() {
         } catch (_: RuntimeException) {
             pendingCapture = false
             ui.show("Screen sharing is unavailable. Choose an image instead.")
+            if (setup) requireSetup("Screen sharing unavailable")
         }
     }
 
@@ -1014,14 +1406,18 @@ open class MainActivity : Activity() {
             if (!pendingCapture) return
             pendingCapture = false
             if (result == RESULT_OK && data != null) {
-                clear()
+                if (setup) {
+                    startingProjection = true
+                    ui.root.postDelayed(setupTimeout,10000)
+                } else clear()
                 observeCapture()
                 try {
                     startForegroundService(Intent(this,ScreenService::class.java).putExtra("grant",data))
                 } catch (_: RuntimeException) {
+                    if (setup) requireSetup("Screen sharing unavailable")
                     ui.show("Android couldn’t start screen sharing. Choose an image instead.")
                 }
-            }
+            } else if (setup) requireSetup("Screen sharing denied")
         } else if (code == IMAGE && result == RESULT_OK) data?.data?.let(::loadImage)
     }
 
@@ -1034,11 +1430,11 @@ open class MainActivity : Activity() {
         super.onRequestPermissionsResult(code,permissions,grants)
         if (code != permissionRequest) return
         permissionRequest = null
-        if (code == CALENDAR) {
-            val move = pendingMove ?: return
-            pendingMove = null
-            if (calendarAllowed()) prepareChange(move)
-            else ui.show("Calendar permission not granted. No event changed.")
+        if (code == SETUP) {
+            if (!setup) return
+            if (grants.isEmpty() || grants.any { it != PackageManager.PERMISSION_GRANTED }) {
+                requireSetup("Access denied. Change setup or type.")
+            } else advanceSetup()
             return
         }
         if (grants.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
@@ -1048,7 +1444,6 @@ open class MainActivity : Activity() {
                 if (foreground) microphone() else pendingMic = true
             }
             NOTIFY -> beginCapture()
-            TALK -> if (foreground) startTalk() else pendingTalk = true
         }
     }
 }

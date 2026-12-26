@@ -38,7 +38,16 @@ class DeviceChecks : Instrumentation() {
         if (activity is PosterActivity) resumedEditors.offer(activity)
     }
 
+    private var barOnly = false
+    private var consentPhase: String? = null
+    private var volumeTimeout = false
+    private var notificationOnly = false
+
     override fun onCreate(arguments: Bundle?) {
+        barOnly = arguments?.getString("barOnly") == "true"
+        consentPhase = arguments?.getString("consentPhase")
+        volumeTimeout = arguments?.getString("volumeTimeout") == "true"
+        notificationOnly = arguments?.getString("notificationOnly") == "true"
         super.onCreate(arguments)
         argumentsForPreview = arguments?.getString("preview") == "true"
         calendarFixture = arguments?.getString("calendarFixture")
@@ -239,13 +248,77 @@ class DeviceChecks : Instrumentation() {
         verify {
             check(!editor.isFinishing)
             control("Close poster editor").performClick()
+        }
+        verify {
+            home.window.decorView.items().first { it.contentDescription == "Tapwing tools and sign-in" }.performClick()
+            check(home.window.decorView.items().filterIsInstance<TextView>().any {
+                it.isShown && it.text.startsWith("Title: Hill Walk")
+            }) { "Shared note missing after closing recreated editor" }
             home.finish()
         }
+    }
+
+    // Disposable offline emulator, no account. Run restart in a second instrumentation process.
+    @android.annotation.TargetApi(29)
+    private fun checkRevocation(activity: MainActivity, phase: String, results: Bundle) {
+        check(Frames.link(targetContext) == Link.OFFLINE)
+        val prefs = targetContext.getSharedPreferences("voice-setup",Activity.MODE_PRIVATE)
+        check(prefs.getBoolean("enabled",false) && prefs.getBoolean("paused",false))
+        check(listOf("cloud","calendar","sharing","cross","voiceWrites").none { prefs.getBoolean(it,false) })
+        val root = activity.window.decorView
+        fun main(block: () -> Unit) {
+            var error: Throwable? = null
+            runOnMainSync { error = runCatching(block).exceptionOrNull() }
+            error?.let { throw it }
+            waitForIdleSync()
+        }
+        fun blocked() = main {
+            val field = root.items().filterIsInstance<EditText>().single()
+            field.setText("Explain synthetic sample 123")
+            field.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND)
+            check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text == "Enable ChatGPT in setup" })
+        }
+        val fake = io.github.sundaram2021.tapwing.cloud.Model("fixture","Synthetic")
+        if (phase == "revoke") {
+            try {
+                check(prefs.edit().putBoolean("cloud",true).commit())
+                main {
+                    activity.selectModel(fake)
+                    activity.toggleMute()
+                    activity.configureAccess(true,false)
+                }
+                clickDialog("ChatGPT: send plain questions and recent context to OpenAI using your plan.")
+                clickDialog("Continue")
+                check(!prefs.getBoolean("cloud",true))
+                main {
+                    check(root.items().any { it.isShown && !it.isEnabled && it.contentDescription == "Resume listening" })
+                    check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text == "Open tools and Unmute to resume" })
+                }
+                blocked()
+                main { activity.toggleMute() }
+                blocked()
+            } finally {
+                if (prefs.getBoolean("cloud",false)) prefs.edit().putBoolean("cloud",false).commit()
+            }
+        } else {
+            check(phase == "restart" && !prefs.getBoolean("cloud",true))
+            main { activity.selectModel(fake) }
+            blocked()
+        }
+        results.putInt("pid",android.os.Process.myPid())
+        results.putString("consent_$phase","PASS")
+        main { activity.finish() }
     }
 
     override fun onStart() {
         val results = Bundle()
         try {
+            if (volumeTimeout) {
+                checkTasks(results,volumeTimeout = true)
+                results.putString("status","PASS")
+                finish(Activity.RESULT_OK,results)
+                return
+            }
             if (sandboxChanges) {
                 checkDeviceChanges(targetContext, results)
                 results.putString("status", "PASS")
@@ -256,12 +329,36 @@ class DeviceChecks : Instrumentation() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             val activity = startActivitySync(intent)
             waitForIdleSync()
+            if (notificationOnly) {
+                check(Frames.link(targetContext) == Link.OFFLINE)
+                checkListeningNotification(activity)
+                results.putString("notification_ready_stop","PASS")
+                finish(Activity.RESULT_OK,results)
+                return
+            }
+            consentPhase?.let {
+                check(android.os.Build.VERSION.SDK_INT >= 29)
+                checkRevocation(activity as MainActivity,it,results)
+                results.putString("status","PASS")
+                finish(Activity.RESULT_OK,results)
+                return
+            }
+            if (barOnly) {
+                runOnMainSync { checkPanel(activity) }
+                checkInlineGuide(activity)
+                results.putString("bar", "PASS")
+                finish(Activity.RESULT_OK, results)
+                return
+            }
             val root = activity.window.decorView
             val checks = runCatching {
                 val failures = mutableListOf<String>()
                 runOnMainSync {
                     runCatching {
                         fun find(title: String) = root.items().filterIsInstance<TextView>().first { it.text.toString() == title }
+                        check(!find("Sign in with ChatGPT").isShown && !find("Hands-free").isShown)
+                        check(root.items().single { it.contentDescription == "Speak" }.isShown)
+                        root.items().single { it.contentDescription == "Tapwing tools and sign-in" }.performClick()
                         val signIns = root.items().filterIsInstance<TextView>().filter {
                             it.isShown && it.isClickable && (it.text.startsWith("Sign in") || it.text.startsWith("Continue with"))
                         }
@@ -271,34 +368,16 @@ class DeviceChecks : Instrumentation() {
                         check(root.items().none { it is ScreenPreview })
                         check(root.items().filterIsInstance<TextView>().none { it.text.toString() == "Current task" })
                         val editor = root.items().filterIsInstance<EditText>().single()
-                        find("Try “timer 5 minutes” on device").performClick()
-                        check(find("Set a timer for 5 min").isShown)
-                        val approval = find("Review in Android")
-                        check(approval.isShown && find("Review").isShown)
-                        editor.setText("timer 10 minutes")
-                        check(!approval.isShown && root.items().filterIsInstance<TextView>().none { it.isShown && it.text == "Review" })
+                        editor.setText("Tell me the time")
                         root.items().first { it.contentDescription == "Send command" }.performClick()
-                        check(find("Set a timer for 10 min").isShown && find("Review in Android").isShown)
-                        results.putString("fresh_approval", "PASS")
-                        find("Clear").performClick()
-                        editor.setText("alarm 7:20 am")
-                        root.items().first { it.contentDescription == "Send command" }.performClick()
-                        check(find("Set alarm for 07:20").isShown)
-                        root.items().first { it.contentDescription == "Stop" }.performClick()
-                        check(find("Stopped").isShown && !approval.isShown)
-                        check(root.items().filterIsInstance<TextView>().none { it.isShown && it.text == "Review" })
-                        find("Clear").performClick()
                         check(editor.text.isEmpty())
-                        editor.setText("timer 2 minutes")
-                        root.items().first { it.contentDescription == "Send command" }.performClick()
-                        check(find("Review").isShown)
-                        find("Clear").performClick()
                         check(root.items().filterIsInstance<TextView>().none { it.isShown && it.text == "Review" })
                     }.exceptionOrNull()?.let { failures.add(it.stackTraceToString()) }
                 }
                 check(failures.isEmpty()) { failures.first() }
                 if (android.os.Build.VERSION.SDK_INT >= 29 && Frames.link(targetContext) == Link.OFFLINE) {
                     runOnMainSync {
+                        root.items().single { it.contentDescription == "Tapwing tools and sign-in" }.performClick()
                         root.items().filterIsInstance<TextView>().first {
                             it.isShown && it.text == "Sign in with ChatGPT"
                         }.performClick()
@@ -313,12 +392,23 @@ class DeviceChecks : Instrumentation() {
                         check(root.items().filterIsInstance<TextView>().any {
                             it.isShown && it.text.startsWith("You’re offline")
                         })
-                        root.items().filterIsInstance<EditText>().single().setText("timer 3 minutes")
+                        root.items().filterIsInstance<EditText>().single().setText("Tell me the time")
                         root.items().first { it.contentDescription == "Send command" }.performClick()
-                        check(button("Set a timer for 3 min").isShown)
-                        button("Clear").performClick()
+                        check(root.items().filterIsInstance<EditText>().single().text.isEmpty())
                     }
                     results.putString("offline_sign_in_retry", "PASS")
+                }
+                val pm = targetContext.packageManager
+                val calculator = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALCULATOR)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                @Suppress("DEPRECATION")
+                val launcher = pm.queryIntentActivities(calculator, 0).singleOrNull()?.activityInfo
+                val shortcut = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR)
+                if (launcher?.exported == true && shortcut.resolveActivity(pm) == null) {
+                    val command = checkNotNull(Commands.parse("open calculator"))
+                    val launch = checkNotNull(AndroidActions(targetContext).intent(command))
+                    check(launch.component == android.content.ComponentName(launcher.packageName, launcher.name))
+                    results.putString("calculator_launcher", "PASS")
                 }
                 val commands = listOf("open Camera","Wi-Fi settings","timer 3 minutes","alarm 8:05 am","maps New York")
                 repeat(100) { Commands.parse(commands[it % commands.size]) }
@@ -359,6 +449,7 @@ class DeviceChecks : Instrumentation() {
                 checkBrowserReturn(vault)
                 results.putString("local_browser_return", "PASS")
                 runOnMainSync { checkPanel(activity) }
+                checkInlineGuide(activity)
                 results.putString("panel", "PASS")
                 checkPointer(activity)
                 results.putString("short_preview","PASS")
@@ -367,6 +458,7 @@ class DeviceChecks : Instrumentation() {
             }
             runOnMainSync { activity.finish() }
             checks.getOrThrow()
+            checkTasks(results)
             if (android.os.Build.VERSION.SDK_INT >= 29) {
                 posterRoundTrip()
                 results.putString("poster_workflow","PASS")
@@ -403,6 +495,70 @@ class DeviceChecks : Instrumentation() {
         home.renderSession(idle)
         check(home.mic.visibility == View.VISIBLE && home.stop.visibility == View.GONE)
         capture(home, "synthetic", 360)
+        check(home.root.height <= 80 * density && home.send.visibility == View.GONE)
+        check(home.entry.height >= 48 * density && home.mic.width >= 48 * density)
+        home.root.items().single { it.contentDescription == "Tapwing tools and sign-in" }.performClick()
+        capture(home, "tools", 320)
+        home.root.items().single { it.contentDescription == "Close tools" }.performClick()
+        fun status(label: String) = home.root.items().filterIsInstance<TextView>()
+            .any { it.visibility == View.VISIBLE && it.text.toString() == label }
+        home.showHandoff("")
+        home.entry.setText("create poster")
+        capture(home, "handoff", 296)
+        check(home.response.visibility == View.VISIBLE && home.response.lineCount == 1)
+        check(home.response.layout.getEllipsisCount(0) == 0)
+        check(home.send.visibility == View.VISIBLE && home.stop.visibility == View.VISIBLE)
+        fun checkReply(message: String, name: String, verified: Boolean) {
+            home.show(message)
+            if (verified) home.feedback(Feedback.VERIFIED, message)
+            capture(home, name, 296)
+            val reply = home.root.items().filterIsInstance<TextView>()
+                .single { it.visibility == View.VISIBLE && it.text.toString() == message && it.parent == home.response.parent }
+            check(reply.lineCount in 1..3 && reply.layout.getEllipsisCount(reply.lineCount - 1) == 0)
+            check(reply.layout.getLineEnd(reply.lineCount - 1) == message.length)
+            check(home.root.height <= 120 * density)
+        }
+        checkReply("Try “open Camera”, “volume 30%” or “timer five minutes”.", "help", false)
+        checkReply("Verified move to Sun 27 Dec 10:30\nSynthetic Privacy Check · TapwingSynthetic", "move", true)
+        home.reset()
+        home.voiceMode(true)
+        home.feedback(Feedback.LISTENING, "Ready — what should I do?")
+        capture(home, "ready", 296)
+        check(status("Ready — what should I do?"))
+        home.status("Listening…", "Private partial transcript", true)
+        capture(home, "listening", 296)
+        check(!status("Private partial transcript") && home.entry.text.isEmpty())
+        check(home.root.height <= 84 * density && home.voicePause.visibility == View.VISIBLE) {
+            "Bar height ${home.root.height / density}dp; pause visibility ${home.voicePause.visibility}"
+        }
+        check(home.voicePause.width >= 48 * density && home.stop.width >= 48 * density)
+        val stopEdge = home.stop.right
+        home.voiceMode(true, paused = true)
+        capture(home, "paused", 296)
+        check(status("Paused") && home.voicePause.contentDescription == "Resume listening")
+        home.renderSession(idle.copy(muted = true))
+        check(home.mic.visibility == View.GONE)
+        check(!home.voicePause.isEnabled && status("Open tools and Unmute to resume"))
+        home.renderSession(idle)
+        check(home.voicePause.isEnabled && status("Paused"))
+        check(home.mic.visibility == View.VISIBLE && home.voicePause.visibility == View.VISIBLE)
+        home.feedback(Feedback.LISTENING,"Listening")
+        check(status("Listening") && home.mic.visibility == View.GONE)
+        home.feedback(Feedback.QUESTION,"What percentage?")
+        check(status("What percentage?"))
+        home.voiceMode(true)
+        home.show("Private conversation", speakable = true)
+        home.feedback(Feedback.QUESTION, "What percentage?")
+        home.entry.setText("30")
+        capture(home, "question", 296)
+        check(home.stop.right == stopEdge && home.entry.width >= 80 * density)
+        check(home.send.visibility == View.VISIBLE && home.voicePause.visibility == View.VISIBLE)
+        check(status("What percentage?") && home.response.visibility == View.GONE)
+        home.voiceMode(false)
+        home.feedback(Feedback.ERROR, "Setup required")
+        capture(home, "setup", 296)
+        check(status("Setup required") && home.voicePause.visibility == View.GONE)
+        home.reset()
         home.renderSession(idle.copy(signedIn = true))
         check(home.connect.visibility == View.VISIBLE)
         home.account("ChatGPT", "Test model")
@@ -425,10 +581,78 @@ class DeviceChecks : Instrumentation() {
         check(home.root.visibility == View.VISIBLE)
         home.renderSession(idle)
         home.account("On device", null)
-        home.show("Set a timer for 5 min", button = "Review in Android", approval = true)
-        capture(home, "review", 360)
+        home.feedback(Feedback.VERIFIED, "Volume set to 30%")
+        capture(home, "verified", 360)
         home.status("Listening…", "Tap Stop to cancel", true)
-        check(home.stop.visibility == View.VISIBLE && home.send.visibility == View.VISIBLE)
+        check(home.stop.visibility == View.VISIBLE && home.send.visibility == View.GONE)
+    }
+
+    private fun checkInlineGuide(activity: Activity) {
+        lateinit var home: Home
+        val decisions = mutableListOf<String>()
+        runOnMainSync {
+            home = Home(activity)
+            home.renderSession(SessionState())
+            home.offerHandsFree({ decisions.add("voice") }, { decisions.add("cancel") }).cancel()
+            home.offerHandsFree({ decisions.add("voice") }, { decisions.add("cancel") })
+                .getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            home.offerBackgroundListening({ decisions.add("background") }, { decisions.add("foreground") })
+                .getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+        }
+        waitForIdleSync()
+        check(decisions == listOf("cancel", "voice", "foreground"))
+        runOnMainSync {
+            activity.addContentView(home.windowContent, ViewGroup.LayoutParams(-1, -1))
+            home.voiceMode(true)
+            home.entry.setText("30")
+        }
+        fun guide(name: String, hint: String) {
+            runOnMainSync {
+                home.feedback(Feedback.QUESTION, hint)
+            }
+            waitForIdleSync()
+            var failure: Throwable? = null
+            runOnMainSync {
+                failure = runCatching {
+                    val root = home.windowContent
+                    val action = home.entry
+                    val pointer = ActionPointer(root)
+                    fun draw() = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+                        .also { root.draw(Canvas(it)) }
+                    val before = draw()
+                    pointer.point(action, hint, kind = Feedback.GUIDE)
+                    pointer.onPreDraw()
+                    val after = draw()
+                    val rect = android.graphics.Rect()
+                    action.getDrawingRect(rect)
+                    root.offsetDescendantRectToMyCoords(action, rect)
+                    val inset = action.paddingLeft
+                    var marked = false
+                    val row = IntArray(root.width)
+                    val guided = IntArray(root.width)
+                    for (y in 0 until root.height) {
+                        before.getPixels(row, 0, root.width, 0, y, root.width, 1)
+                        after.getPixels(guided, 0, root.width, 0, y, root.width, 1)
+                        for (x in row.indices) if (row[x] != guided[x]) {
+                            check(rect.contains(x, y)) { "Guide outside input: $name" }
+                            check(x < rect.left + inset || x >= rect.right - inset ||
+                                y < rect.top + action.paddingTop || y >= rect.bottom - action.paddingBottom)
+                            marked = true
+                        }
+                    }
+                    check(marked)
+                    if (argumentsForPreview) targetContext.openFileOutput("$name.png", 0).use {
+                        after.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                    pointer.clear()
+                    before.recycle()
+                    after.recycle()
+                }.exceptionOrNull()
+            }
+            failure?.let { throw it }
+        }
+        guide("inline", "What percentage?")
+        runOnMainSync { (home.windowContent.parent as ViewGroup).removeView(home.windowContent) }
     }
 
     private fun checkPointer(activity: Activity) {

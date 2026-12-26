@@ -23,9 +23,9 @@ class ChangeReview(val detail: String, val button: String, val apply: suspend ()
 class DeviceChanges(private val context: Context) {
     private val resolver get() = context.contentResolver
 
-    fun prepare(change: DeviceChange): ChangeReview? = when (change) {
+    fun prepare(change: DeviceChange, expected: Event? = null): ChangeReview? = when (change) {
         is DeviceChange.Volume -> volume(change.percent)
-        is DeviceChange.Move -> move(change.title)
+        is DeviceChange.Move -> move(change.title,expected)
     }
 
     private fun volume(percent: Int): ChangeReview? {
@@ -49,7 +49,7 @@ class DeviceChanges(private val context: Context) {
         }
     }
 
-    private data class Event(val id: Long, val calendar: Long, val name: String, val account: String,
+    data class Event(val id: Long, val calendar: Long, val name: String, val account: String,
                              val title: String, val slot: TimeSlot, val zone: String)
 
     private fun find(title: String, day: LocalDate, zone: ZoneId): Event? {
@@ -68,10 +68,16 @@ class DeviceChanges(private val context: Context) {
         }
     }
 
-    private fun move(title: String): ChangeReview? {
+    fun today(title: String): Event? {
+        val zone = ZoneId.systemDefault()
+        return find(title,LocalDate.now(zone),zone)
+    }
+
+    private fun move(title: String, expected: Event?): ChangeReview? {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val event = find(title, today, zone) ?: return null
+        if (expected != null && expected != event) return null
         val next = event.slot.tomorrow(zone) ?: return null
         val attendees = CalendarContract.Attendees.CONTENT_URI
         val match = "${CalendarContract.Attendees.EVENT_ID}=?"
@@ -101,7 +107,7 @@ class DeviceChanges(private val context: Context) {
                 currentCoroutineContext().ensureActive()
                 resolver.applyBatch(CalendarContract.AUTHORITY, arrayListOf(guard, alone, update))
                 if (find(title, today.plusDays(1), zone) == event.copy(slot = next)) {
-                    ChangeResult("Verified in ${event.name}: ${event.title} moved to ${time(next.start)}.", verified = true)
+                    ChangeResult("Verified move to ${time(next.start)}\n${event.title} · ${event.name}", verified = true)
                 } else ChangeResult("Couldn’t verify the new time. Check Calendar before trying again.")
             }
         }

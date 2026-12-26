@@ -101,8 +101,8 @@ class PosterPanel(private val context: Context) {
     val calendar: View = button("Add to calendar", "Review in Calendar")
     val share: View = button("Take over", "Take over and choose where to share", MINT, ink)
     val save: View = button("Save", "Save JPEG", white, ink)
-    val mic: View = icon("Speak", surface, white, R.drawable.ic_mic)
-    val submit: View = icon("Submit command", white, ink, R.drawable.ic_send)
+    val mic: View = icon("Speak", 0xffabe3ff.toInt(), ink, R.drawable.ic_mic)
+    val submit: View = icon("Submit command", surface, white, R.drawable.ic_send)
     val stop: View = icon("Close poster editor", ink, white, R.drawable.ic_close)
     val status = label("", 14, MINT).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -167,8 +167,12 @@ class PosterPanel(private val context: Context) {
                 background = shape(surface, 30)
                 setPadding(dp(4), dp(4), dp(4), dp(4))
                 add(command, 0, weight = 1f)
-                add(mic, dp(48))
                 add(submit, dp(48))
+                add(mic, dp(48))
+                submit.visibility = View.GONE
+                command.onDraftChanged {
+                    submit.visibility = if (it.isNullOrBlank()) View.GONE else View.VISIBLE
+                }
             })
         })
     }

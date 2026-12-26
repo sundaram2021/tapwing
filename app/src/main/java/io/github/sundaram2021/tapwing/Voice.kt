@@ -14,20 +14,30 @@ import android.speech.tts.UtteranceProgressListener
 import io.github.sundaram2021.tapwing.core.Speech
 import java.util.Locale
 
+interface StartupSpeech : Speech {
+    var onReady: () -> Unit
+}
+
 /** Each turn requires the platform's on-device speech recognizer. */
-class Voice(private val context: Context) : Speech {
+class Voice(private val context: Context) : StartupSpeech {
+    companion object {
+        const val SILENCE = "No speech detected. Try again or type."
+        const val LANGUAGE = "Offline speech unavailable. Type or install a language."
+        const val UNAVAILABLE = "Speech service unavailable. Type or retry."
+        const val PERMISSION = "Microphone access required"
+    }
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var generation = 0L
+    override var onReady: () -> Unit = {}
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
     override fun listen(partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit) {
         stop()
         val ticket = generation
-        val unavailable = "On-device dictation needs Android 12+ and a downloaded language. You can still type."
         if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            failed(unavailable)
+            failed(UNAVAILABLE)
             return
         }
         try {
@@ -43,18 +53,24 @@ class Voice(private val context: Context) : Speech {
                     if (generation != ticket) return
                     stop()
                     val value = result(results)
-                    if (value.isBlank()) failed("No speech detected. Try again or type.") else final(value)
+                    if (value.isBlank()) failed(SILENCE) else final(value)
                 }
                 override fun onError(error: Int) {
                     if (generation != ticket) return
                     stop()
                     failed(when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                            "I didn’t catch that. Tap the mic and try again."
-                        else -> unavailable
+                            SILENCE
+                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> LANGUAGE
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> PERMISSION
+                        SpeechRecognizer.ERROR_AUDIO -> "Microphone error. Type or retry."
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech service busy. Type or retry."
+                        else -> UNAVAILABLE
                     })
                 }
-                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onReadyForSpeech(params: Bundle?) {
+                    if (generation == ticket) onReady()
+                }
                 override fun onBeginningOfSpeech() {}
                 override fun onEndOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
@@ -64,8 +80,9 @@ class Voice(private val context: Context) : Speech {
             mic.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
-        } catch (_: RuntimeException) { stop(); failed(unavailable) }
+        } catch (_: RuntimeException) { stop(); failed(UNAVAILABLE) }
     }
 
     override fun read(text: String, done: () -> Unit, failed: () -> Unit) {
@@ -119,8 +136,8 @@ class Voice(private val context: Context) : Speech {
     }
 
     override fun stop() {
-        tts?.setOnUtteranceProgressListener(null)
         ++generation
+        tts?.setOnUtteranceProgressListener(null)
         recognizer?.cancel()
         recognizer?.destroy()
         recognizer = null
