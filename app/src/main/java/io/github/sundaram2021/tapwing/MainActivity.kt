@@ -641,7 +641,6 @@ open class MainActivity : Activity() {
         cancelSession()
         spoken = false
         memory.clear()
-        cloudConsent = false
         session.begin()
         canReplace = false
         photoSource = null
