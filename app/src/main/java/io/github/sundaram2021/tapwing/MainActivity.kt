@@ -763,7 +763,8 @@ open class MainActivity : Activity() {
         }
         if (pending != null) {
             TaskPlan.volumeAnswer(request)?.let { return runSteps(listOf(it) + pending) }
-            if (request.first().isDigit()) return runSteps(listOf(Step.AskVolume) + pending)
+            if (request.first().isDigit() || request.first() in "+-−." ||
+                request.startsWith("minus ",true) || request.startsWith("negative ",true)) return runSteps(listOf(Step.AskVolume) + pending)
         }
         if (guideControl(request)) return
         TaskPlan.parse(request)?.let { return runSteps(it) }

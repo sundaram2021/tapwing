@@ -97,6 +97,8 @@ fun Instrumentation.checkTasks(results: Bundle) {
         check(has("Stopped") && !has("Next step"))
         type("Change the volume")
         check(items().filterIsInstance<TextView>().any { it.text.contains("What media volume?") })
+        type("-5")
+        check(items().filterIsInstance<TextView>().any { it.text.contains("What media volume?") })
         type("110")
         check(items().filterIsInstance<TextView>().any { it.text.contains("What media volume?") })
         tap("Clear")
