@@ -6,6 +6,8 @@ import android.content.pm.ApplicationInfo
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import io.github.sundaram2021.tapwing.core.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class CalculatorAccess : AccessibilityService() {
     companion object {
@@ -39,10 +41,10 @@ class CalculatorAccess : AccessibilityService() {
         fun valid() = generation == ticket && connected === this && allowed()
         check(valid())
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return task.enter(Pad(pkg), ::valid)
+        return task.enter(Pad(pkg, ::valid), ::valid)
     }
 
-    private inner class Pad(val pkg: String) : Keypad {
+    private inner class Pad(val pkg: String, val valid: () -> Boolean) : Keypad {
         private fun root() = rootInActiveWindow?.takeIf {
             it.packageName == pkg && it.isVisibleToUser && it.window?.let { w -> w.isActive && w.isFocused } == true
         }
@@ -68,7 +70,9 @@ class CalculatorAccess : AccessibilityService() {
 
         private var acquired = false
 
-        override fun display(): Display? {
+        override suspend fun display(): Display? = withContext(Dispatchers.IO) { readDisplay() }
+
+        private fun readDisplay(): Display? {
             val window = root()
             check(!acquired || window != null)
             if (window == null) return null
@@ -78,7 +82,14 @@ class CalculatorAccess : AccessibilityService() {
             return display
         }
 
-        override fun press(expected: Display, key: Char): Boolean {
+        override suspend fun press(expected: Display, key: Char): Boolean = withContext(Dispatchers.IO) {
+            val button = verifiedButton(expected, key) ?: return@withContext false
+            // Cross-process lookups can stall. Process pending Stop/lock changes before dispatch.
+            if (!withContext(Dispatchers.Main) { valid() }) return@withContext false
+            button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+
+        private fun verifiedButton(expected: Display, key: Char): AccessibilityNodeInfo? {
             val id = when (key) {
                 '*' -> "op_mul"
                 '/' -> "op_div"
@@ -87,12 +98,12 @@ class CalculatorAccess : AccessibilityService() {
                 '=' -> "eq"
                 else -> "digit_$key"
             }
-            val root = root() ?: return false
-            val button = root.node(id) ?: return false
+            val root = root() ?: return null
+            val button = root.node(id) ?: return null
             if (snapshot(root) != expected || !button.refresh() || !button.isEnabled ||
                 !button.isClickable || !button.isVisibleToUser || button.isEditable ||
-                button.viewIdResourceName != "$pkg:id/$id" || root()?.windowId != expected.window) return false
-            return button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                button.viewIdResourceName != "$pkg:id/$id" || root()?.windowId != expected.window) return null
+            return button
         }
     }
 }

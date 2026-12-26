@@ -40,8 +40,8 @@ data class Calculation private constructor(val expression: String, val answer: S
 data class Display(val window: Int, val formula: String, val result: String?)
 
 interface Keypad {
-    fun display(): Display?
-    fun press(expected: Display, key: Char): Boolean
+    suspend fun display(): Display?
+    suspend fun press(expected: Display, key: Char): Boolean
 }
 
 /** Never repeat a click, even if Android loses its acknowledgement. */

@@ -79,8 +79,8 @@ data: {"type":"response.completed","response":{"status":"completed","output":[{"
         var changeWindow = false
         var accepted = true
         var result = "126"
-        override fun display() = shown
-        override fun press(expected: Display, key: Char): Boolean {
+        override suspend fun display() = shown
+        override suspend fun press(expected: Display, key: Char): Boolean {
             check(expected == shown)
             keys += key
             shown = Display(if (changeWindow) 4 else 3, keys.trimEnd('='), if (key == '=') result else null)
