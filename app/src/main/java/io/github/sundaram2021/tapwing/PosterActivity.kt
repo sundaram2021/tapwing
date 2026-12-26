@@ -31,6 +31,7 @@ class PosterActivity : Activity() {
     private var transfer: Job? = null
     private var pendingSave: Poster? = null
     private var photo: Bitmap? = null
+    private var photoUri: android.net.Uri? = null
     private var listening = false
     private var active = false
     private var shareGeneration = 0
@@ -43,7 +44,12 @@ class PosterActivity : Activity() {
         ui = PosterPanel(this)
         setContentView(ui.root)
         pointer = ActionPointer(ui.root)
-        draft = Poster.fromSelection(intent.getStringExtra("selection").orEmpty(),intent.getStringExtra("subject").orEmpty())
+        @Suppress("DEPRECATION")
+        draft = state?.getSerializable("poster") as? Poster ?: Poster.fromSelection(
+            intent.getStringExtra("selection").orEmpty(),intent.getStringExtra("subject").orEmpty())
+        @Suppress("DEPRECATION")
+        pendingSave = state?.getSerializable("pendingSave") as? Poster
+        ui.reply.setText(state?.getString("reply"))
         intent.removeExtra("selection")
         intent.removeExtra("subject")
         with(ui) {
@@ -82,14 +88,26 @@ class PosterActivity : Activity() {
         render()
         if (intent.getBooleanExtra("muted",false)) ui.mic.isEnabled = false
         @Suppress("DEPRECATION")
-        val source = intent.getParcelableExtra<android.net.Uri>("photo")
+        val source = if (state == null) intent.getParcelableExtra<android.net.Uri>("photo")
+            else state.getParcelable<android.net.Uri>("photo")
         intent.removeExtra("photo")
-        if (source != null) return readPhoto(source)
+        if (source != null) {
+            photoUri = source
+            return readPhoto(source)
+        }
         status(when {
-            state != null -> "Session interrupted. Recheck fields and select your photo again."
+            state != null -> "Draft restored. Check the details before sharing."
             draft.title.isBlank() -> "Enter a title, then choose a photo or use the gradient."
             else -> "Check the title, date and location. Edits stay on this device."
         })
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putSerializable("poster",draft)
+        outState.putSerializable("pendingSave",pendingSave)
+        outState.putString("reply",ui.reply.text.toString())
+        outState.putParcelable("photo",photoUri)
     }
 
     private fun EditText.clean() = text.toString().trim().replace('\n',' ')
@@ -262,11 +280,15 @@ class PosterActivity : Activity() {
         val uri = data?.data
         if (result != RESULT_OK || uri?.scheme != "content") return status("No file selected.")
         if (code == PHOTO) {
+            transfer?.cancel()
             readPhoto(uri)
         } else if (code == SAVE && save != null) {
-            val background = photo
+            val restoring = transfer
             status("Writing poster…")
             runTransfer {
+                restoring?.join()
+                val background = photo
+                check(photoUri == null || background != null)
                 withContext(Dispatchers.IO) {
                     requireNotNull(contentResolver.openOutputStream(uri,"wt")).use { PosterFiles.encode(save,background,it) }
                 }
@@ -279,6 +301,7 @@ class PosterActivity : Activity() {
         status("Reading photo…")
         runTransfer {
             photo = withContext(Dispatchers.IO) { PosterFiles.read(applicationContext,uri) }
+            photoUri = uri
             render()
             cue(ui.preview,"Photo added",true)
         }

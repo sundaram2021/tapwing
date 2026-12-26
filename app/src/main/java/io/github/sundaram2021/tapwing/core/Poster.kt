@@ -9,7 +9,7 @@ import java.time.format.ResolverStyle
 import java.util.Locale
 
 data class Poster(val title: String, val details: String = "", val location: String = "",
-                  val size: Int = 96, val ink: Ink = Ink.WHITE, val font: Int = 0) {
+                  val size: Int = 96, val ink: Ink = Ink.WHITE, val font: Int = 0) : java.io.Serializable {
     enum class Ink(val rgb: Int) { WHITE(0xffffff), YELLOW(0xffef32), CORAL(0xff897c), MINT(0x69ffcd), BLUE(0x86caff) }
 
     fun start(zone: ZoneId): Long? {
