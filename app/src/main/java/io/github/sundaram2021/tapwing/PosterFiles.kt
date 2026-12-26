@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.*
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.provider.CalendarContract
@@ -18,7 +19,28 @@ import java.time.ZoneId
 object PosterFiles {
     fun read(context: Context, uri: Uri): Bitmap {
         require(uri.scheme == "content")
-        if (Build.VERSION.SDK_INT < 28) return Frames.read(context, uri)
+        if (Build.VERSION.SDK_INT < 28) {
+            val image = Frames.read(context, uri)
+            val orientation = try {
+                context.contentResolver.openInputStream(uri)?.use {
+                    ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION,ExifInterface.ORIENTATION_NORMAL)
+                }
+            } catch (_: java.io.IOException) { return image }
+            val transform = Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> transform.setScale(-1f,1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> transform.setScale(1f,-1f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> transform.setRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_90 -> transform.setRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> transform.setRotate(-90f)
+                ExifInterface.ORIENTATION_TRANSPOSE, ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    transform.setScale(-1f,1f)
+                    transform.postRotate(if (orientation == ExifInterface.ORIENTATION_TRANSPOSE) -90f else 90f)
+                }
+                else -> return image
+            }
+            return Bitmap.createBitmap(image,0,0,image.width,image.height,transform,true)
+        }
         return ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
             val longest = maxOf(info.size.width, info.size.height)
             require(longest in 1..32000)
