@@ -35,7 +35,22 @@ The last column identifies the scope of available tests or a missing capability.
 
 ## Android integration evidence
 
-Android 15 x86_64 emulator, 2 vCPUs, software graphics, 720 × 1480 at 320 dpi, 192 MiB app heap. Airplane mode, disposable fixtures. Both DeviceChecks runs in [testing](testing.md) passed at aca9c7e. The local debug certificate is **not** the signer of the previous distributed APK; only use a matching original-signer build for an upgrade. Never uninstall or clear data to work around a signature mismatch.
+Android 15 x86_64 emulator, 2 vCPUs, software graphics, 720 × 1480 at 320 dpi, 192 MiB app heap. Airplane mode, disposable fixtures. Both DeviceChecks runs in [testing](testing.md) passed at aca9c7e.
+
+### Upgrade evidence by signer
+
+- **Original-signed distribution pair** (certificate SHA-256 prefix `9f34342b`): the original build environment reported Android 15 in-place upgrades **0009cc5 → aca9c7e → f90ecb2**. Both installed hashes matched the intended files, app IDs and first-install times remained unchanged, and the synthetic poster survived relaunch. This verifies upgrade continuity, **not live login retention**. API 26/27 signature checks alone are not upgrade tests.
+- **Locally rebuilt instrumentation pair** (certificate prefix `6b01371f`): isolated test emulator only. This warning does not apply to the original-signed pair above. Do not uninstall, clear data or transfer signing keys to resolve a mismatch.
+
+Original-signed SHA-256 values reported by the upgrade tester:
+
+| Revision | App | Test |
+|---|---|---|
+| aca9c7e | `e52bf956e3fc512f1f4a706ce364916cd004b02edf8162ca69f9714222e42348` | `1656205ff415ea7b9cfed615788e7ba3690dee520d68713942dd94160add936f` |
+| f90ecb2 | `3f712516deee6983c8e85cfb267a17700afa1036a1909c8cb922330854bd7a22` | `1656205ff415ea7b9cfed615788e7ba3690dee520d68713942dd94160add936f` |
+
+### Task and recovery checks
+
 
 | Cases | Measured or asserted on Android, not a desktop pass |
 |---|---|
