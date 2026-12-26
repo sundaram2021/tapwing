@@ -31,6 +31,13 @@ import kotlin.math.roundToInt
 
 /** Run on a clean test emulator. No accounts, recording, external apps, or network access. */
 class DeviceChecks : Instrumentation() {
+    private val resumedEditors = java.util.concurrent.LinkedBlockingQueue<Activity>()
+
+    override fun callActivityOnResume(activity: Activity) {
+        super.callActivityOnResume(activity)
+        if (activity is PosterActivity) resumedEditors.offer(activity)
+    }
+
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         argumentsForPreview = arguments?.getString("preview") == "true"
@@ -131,6 +138,71 @@ class DeviceChecks : Instrumentation() {
         check(editor.returned.await(30,java.util.concurrent.TimeUnit.SECONDS))
         check(editor.replacement == "open Camera")
         runOnMainSync { editor.finish() }
+    }
+
+    @android.annotation.TargetApi(29)
+    private fun posterRoundTrip() {
+        val home = startActivitySync(Intent(targetContext,MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .setAction(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT,"Title: Hill Walk\n2028-03-04 06:30\nLocation: North Park"))
+        waitForIdleSync()
+        fun awaitEditor() = checkNotNull(resumedEditors.poll(30, java.util.concurrent.TimeUnit.SECONDS))
+        runOnMainSync {
+            val views = home.window.decorView.items()
+            views.filterIsInstance<EditText>().single().setText("Turn this chat into a poster")
+            views.first { it.contentDescription == "Send command" }.performClick()
+        }
+        var editor = awaitEditor()
+        waitForIdleSync()
+        fun fields() = editor.window.decorView.items().filterIsInstance<EditText>()
+        fun field(hint: String) = fields().first { it.hint.toString() == hint }
+        fun control(name: String) = editor.window.decorView.items().first { it.contentDescription == name }
+        fun command(text: String) {
+            field("Ask Tapwing").setText(text)
+            control("Submit command").performClick()
+        }
+        fun hasLabel(label: String) = editor.window.decorView.items().filterIsInstance<TextView>()
+            .any { it.text.toString().contains(label) }
+        fun verify(block: () -> Unit) {
+            var failure: Throwable? = null
+            runOnMainSync { failure = runCatching(block).exceptionOrNull() }
+            failure?.let { throw it }
+            waitForIdleSync()
+        }
+        verify {
+            check(field("Poster title").text.toString() == "Hill Walk")
+            check(field("Location").text.toString() == "North Park")
+            command("Make the title bigger")
+            check(hasLabel("Title size · 112"))
+            command("And yellow")
+            check(hasLabel("Title · yellow"))
+            command("Where do I change the font?")
+            check(hasLabel("Tap Aa"))
+            command("Add this to my calendar and draft a reply")
+        }
+        clickDialog("Cancel")
+        verify {
+            check(field("Draft a reply").text.contains("Hill Walk"))
+            field("Draft a reply").setText("My own caption")
+            resumedEditors.clear()
+            editor.recreate()
+        }
+        editor = awaitEditor()
+        waitForIdleSync()
+        verify {
+            check(field("Draft a reply").text.toString() == "My own caption")
+            check(field("Poster title").text.toString() == "Hill Walk")
+            command("Make the title smaller")
+            check(hasLabel("Title size · 96"))
+            control("Take over and choose where to share").performClick()
+        }
+        clickDialog("Cancel")
+        verify {
+            check(!editor.isFinishing)
+            control("Close poster editor").performClick()
+            home.finish()
+        }
     }
 
     override fun onStart() {
@@ -251,12 +323,15 @@ class DeviceChecks : Instrumentation() {
                 runOnMainSync { checkPanel(activity) }
                 results.putString("panel", "PASS")
                 checkPointer(activity)
+                results.putString("short_preview","PASS")
                 results.putString("action_pointer", "PASS")
                 checkPosterFiles(targetContext,results,argumentsForPreview)
             }
             runOnMainSync { activity.finish() }
             checks.getOrThrow()
             if (android.os.Build.VERSION.SDK_INT >= 29) {
+                posterRoundTrip()
+                results.putString("poster_workflow","PASS")
                 roundTrip()
                 results.putString("selection","PASS")
             } else results.putString("selection","SKIPPED - requires API 29")
@@ -342,12 +417,34 @@ class DeviceChecks : Instrumentation() {
             check((color in pixels) == expected) { name }
         }
         fun verify() {
+            val density = activity.resources.displayMetrics.density
+            val width = (300 * density).roundToInt()
+            val height = (132 * density).roundToInt()
+            val sample = Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+            val still = ScreenPreview(activity)
+            still.setImageBitmap(sample)
+            still.layout(0,0,width,height)
+            still.marker = Guide.parse("POINT 500 500 Tap here")
+            val output = Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+            still.draw(Canvas(output))
+            if (argumentsForPreview) {
+                targetContext.openFileOutput("short.png",0).use { output.compress(Bitmap.CompressFormat.PNG,100,it) }
+            }
+            if (activity.resources.configuration.fontScale == 1f) {
+                check((0 until width).count { output.getPixel(it, (8 * density).roundToInt()) == 0xffa4f9df.toInt() } > 20 * density)
+            }
+            check(sample.getPixel(width / 2,height / 2) == 0)
+            still.layout(0,0,width,height + 1)
+            check(still.marker == null)
+            editor.title.setText("Morning Walk")
+            editor.preview.setImageBitmap(PosterFiles.render(Poster("Morning Walk"), null, 540))
             pointer.point(editor.font, "Tap Aa to choose another font.")
             pointer.onPreDraw()
             render("font-guide", 0xffa4f9df.toInt())
             check(taps == 0)
             editor.font.performClick()
             check(taps == 1)
+            editor.preview.setImageBitmap(PosterFiles.render(Poster("Morning Walk",size = 112), null, 540))
             pointer.point(editor.larger, "Title size increased", applied = true)
             pointer.onPreDraw()
             render("edit", 0xff2457e6.toInt())
