@@ -56,7 +56,7 @@ Tap the pinned window for Android's controls. Choose **Stop** to cancel the task
 
 ## Hands-free Calculator preview
 
-1. Use an unlocked Android 12+ phone with offline US English recognition, local TTS and a compatible system Calculator. Clear unfinished work yourself. Tapwing does not clear drafts.
+1. Use an unlocked Android 12+ phone with offline English recognition, local TTS and a compatible system Calculator. Clear unfinished work yourself. Tapwing does not clear drafts.
 2. To test the connected path, sign in first (below) and check a model is selected. Choose **Hands-free** in the wing menu. Enable voice, then separately allow listening in other apps. Select Calculator and, for connected requests, ChatGPT. Enable **Tapwing Calculator** in Android Accessibility and return to Tapwing. Start hands-free again if needed. Grant microphone and notification access. Android may restrict sideloaded accessibility tools.
 3. Wait for **Listening** and say “Calculate eighteen times seven.” For connected testing try “Could you find the product of eighteen and seven?” When a model is selected and cloud access is enabled, Tapwing sends only the request, waits for a completed reply and checks the operands and operator locally before opening Calculator. No screen sharing. Verify the displayed result and spoken answer independently.
 4. Say **Pause** to close the mic. Return to Tapwing and select **Resume** with an independent switch or Android voice control. Tapwing cannot hear Resume with its mic off. Say **Stop** or use the notification Stop to end the session. Notification Stop remains available while recognition rearms. Stop is not undo. If interrupted, check for a partial expression before asking again.

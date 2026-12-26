@@ -136,6 +136,6 @@ Measure p50 and p95 for cold launch, first meaningful visual response, cancel-to
 
 ## Physical Calculator release gate
 
-Record phone, Android and Calculator versions. Follow the README setup with an eligible account, offline US English recognition and local speech output. Repeat cold and warm voice requests. Verify the actual key sequence, displayed answer and audible readback. Record request-to-result and Stop-to-mic-release separately. Do not count typed or simulated runs.
+Record phone, Android and Calculator versions. Follow the README setup with an eligible account, offline English recognition and local speech output. Repeat cold and warm voice requests. Verify the actual key sequence, displayed answer and audible readback. Record request-to-result and Stop-to-mic-release separately. Do not count typed or simulated runs.
 
 Interrupt during cloud work, key entry, speech and rearming. Check notification Stop, lock, permission loss, changing apps and repeated identical requests. No extra keys, clicks outside Calculator or speech after Stop. Check Android's microphone indicator and audio diagnostics. Pause must leave the mic off. Return and activate Resume by switch or independent Android voice control without typing into the foreground app. Do not distribute as stable until these checks and upgrade signing pass.
