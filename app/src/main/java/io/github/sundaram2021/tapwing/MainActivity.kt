@@ -100,7 +100,7 @@ open class MainActivity : Activity() {
     private var pendingLookup: String? = null
     private var lastEvent: DeviceChanges.Event? = null
     private var pendingMove: PendingMove? = null
-    private var timerPending = false
+    private var timerTail: List<Step>? = null
     private var volumeQuestion: List<Step>? = null
     private var spoken = false
     private var hasFeedback = false
@@ -168,10 +168,10 @@ open class MainActivity : Activity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 if (!awaitingReview && !answering && !preparingChange && pendingMove == null && pendingLookup == null) return
-                val timer = timerPending
+                val timer = timerTail
                 endTalk()
                 invalidate()
-                timerPending = timer
+                timerTail = timer
                 ui.status()
                 ui.show("Request changed. Tap Send to review the new request.")
             }
@@ -531,7 +531,7 @@ open class MainActivity : Activity() {
         pendingMove = null
         pendingLookup = null
         lastEvent = null
-        timerPending = false
+        timerTail = null
         volumeQuestion = null
         preparingChange = false
         browserReturn = null
@@ -745,7 +745,7 @@ open class MainActivity : Activity() {
             "clear", "clear current task" -> return clear()
         }
         val event = lastEvent
-        val timer = timerPending
+        val timer = timerTail
         val pending = volumeQuestion
         session.begin()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.entry.windowToken,0)
@@ -756,10 +756,10 @@ open class MainActivity : Activity() {
             if (event == null) return ui.show("Which event? Ask “When is Lunch on my calendar?” first.")
             return prepareChange(DeviceChange.Move(event.title),expected = event)
         }
-        if (timer && request.startsWith("make that ",true)) {
+        if (timer != null && request.startsWith("make that ",true)) {
             val revised = Commands.parse("timer " + request.drop(10).trimEnd('.', '!'))
             if (revised !is Command.Timer) return ui.show("What duration? Ask for a new timer.")
-            return runSteps(listOf(Step.Handoff(revised)))
+            return runSteps(listOf(Step.Handoff(revised)) + timer)
         }
         if (pending != null) {
             TaskPlan.volumeAnswer(request)?.let { return runSteps(listOf(it) + pending) }
@@ -956,7 +956,7 @@ open class MainActivity : Activity() {
 
     private fun propose(command: Command, id: Long, remaining: List<Step> = emptyList()) {
         awaitingReview = true
-        timerPending = command is Command.Timer
+        timerTail = remaining.takeIf { command is Command.Timer }
         val suffix = if (remaining.isEmpty()) "" else "\nThen: " + remaining.joinToString(" → ") { it.summary() }
         ui.show(command.label() + suffix,button = "Review in Android", approval = true) {
             if (foreground && revision.consume(id)) {
@@ -1132,12 +1132,12 @@ open class MainActivity : Activity() {
 
     internal fun dictate(input: Speech) {
         if (!foreground || !session.canListen) return
-        val timer = timerPending
+        val timer = timerTail
         val question = volumeQuestion
         val event = lastEvent
         invalidate()
         lastEvent = event
-        timerPending = timer
+        timerTail = timer
         volumeQuestion = question
         listening = true
         ui.status("Listening…","Tap Stop to cancel", true)
