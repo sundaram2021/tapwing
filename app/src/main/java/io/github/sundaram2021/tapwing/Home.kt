@@ -188,6 +188,7 @@ class Home(private val ctx: Context) {
     val preview get() = details.value.preview
     val reviewAction get() = details.value.action
     val response get() = details.value.response
+    val answer get() = details.value.fullAnswer
     var onClear: () -> Unit = {}
     var onPreview: () -> Unit = {}
     var onText: () -> Unit = {}
@@ -210,7 +211,8 @@ class Home(private val ctx: Context) {
         deck.pad(2,14)
         scroll.addView(deck)
         deck.add(welcome)
-        welcome.add(ribbon, MATCH, 152)
+        val ribbonHeight = (ctx.resources.configuration.screenHeightDp - 528).coerceIn(80,152)
+        welcome.add(ribbon, MATCH, ribbonHeight)
         hero.gravity = Gravity.CENTER
         hero.letterSpacing = -0.025f
         welcome.add(hero,top=4)
@@ -260,7 +262,6 @@ class Home(private val ctx: Context) {
         offline.background = ripple("#00000000",28)
         offline.setCompoundDrawables(null,null,null,null)
         offline.setTextColor(color(MUTED))
-        tray.add(offline,top=4)
         modelSlot.add(model, MATCH, 48)
         result.background = shape(WHITE,24,true)
         result.pad(10, 10)
@@ -287,6 +288,7 @@ class Home(private val ctx: Context) {
         shortcuts.add(phone,0,FIT,1f)
         shortcuts.add(examples,0,FIT,1f)
         tray.add(shortcuts,top=6)
+        tray.add(offline,top=4)
         bar.apply {
             background = shape(INK, 32, true)
             elevation = 5.dp().toFloat()
@@ -340,6 +342,7 @@ class Home(private val ctx: Context) {
             visibility = View.GONE
             pad(16, 2)
         }
+        val fullAnswer = text("",18,INK)
         val extra = text("",14,MUTED)
 
         init {
@@ -350,7 +353,7 @@ class Home(private val ctx: Context) {
             clear.gravity = Gravity.CENTER
             resultHeader.add(clear,60,48)
             result.add(resultHeader)
-            val fullAnswer = text("",18,INK).apply {
+            fullAnswer.apply {
                 setLineSpacing(4.dp().toFloat(),1f)
                 pad(8,12)
                 setTextIsSelectable(true)

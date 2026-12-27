@@ -125,6 +125,9 @@ class PhoneAccess : AccessibilityService() {
 
     private suspend fun inspect(valid: () -> Boolean): Surface? = withContext(Dispatchers.IO) {
         if (!valid()) return@withContext null
+        // A previous click or edit may have changed a label without changing windows.
+        // Re-fetch the tree for each request, including confirmation, without subscribing to text events.
+        val fresh = Build.VERSION.SDK_INT >= 33 && clearCache()
         val root = activeRoot() ?: return@withContext null
         val pkg = root.packageName.toString()
         val pending = java.util.ArrayDeque<Node>()
@@ -136,6 +139,7 @@ class PhoneAccess : AccessibilityService() {
             ensureActive()
             if (++count > 240 || count % 24 == 0 && !valid()) return@withContext null
             val node = pending.removeFirst()
+            if (!fresh && !node.refresh()) return@withContext null
             if (node.windowId != root.windowId || node.packageName?.toString() != pkg) continue
             if (node.isPassword || Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
                 return@withContext null
@@ -157,6 +161,7 @@ class PhoneAccess : AccessibilityService() {
             review.cancelPending()
             confirmationCue = null
         }
+        if (command == PhoneCommand.MoveBar) return bar?.move() ?: REFUSED
         if (command == PhoneCommand.Hide) { reset(); return "Hidden." }
         if (command is PhoneCommand.Navigate) {
             reset()

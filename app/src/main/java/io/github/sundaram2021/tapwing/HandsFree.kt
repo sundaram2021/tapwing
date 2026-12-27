@@ -298,7 +298,7 @@ class HandsFree(
 
     private suspend fun execute(text: String, request: Long, correcting: Boolean) {
         val device = PhoneCommand.parse(text)
-        if (device !is PhoneCommand.Confirm && device !is PhoneCommand.Target)
+        if (device !is PhoneCommand.Confirm && device !is PhoneCommand.Target && device != PhoneCommand.MoveBar)
             phone?.discard(this)
         Calculation.localReply(text)?.let {
             if (it == Calculation.LOCAL_HINT) return guide(it, prompt = true)

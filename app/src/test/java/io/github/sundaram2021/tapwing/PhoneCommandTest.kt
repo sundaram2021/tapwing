@@ -35,6 +35,13 @@ class PhoneCommandTest {
         assertNull(PhoneCommand.parse("PLAN\nopen Camera\nopen Clock"))
     }
 
+    @Test fun theVoiceBarCanBeMovedWithoutReachingIt() {
+        for (utterance in listOf("move bar", "Move the voice bar.", "Please move the bar"))
+            assertEquals(PhoneCommand.MoveBar,PhoneCommand.parse(utterance))
+        assertEquals(PhoneCommand.Type("move bar"),PhoneCommand.parse("type move bar"))
+        assertNull(PhoneCommand.parse("move bar then tap 1"))
+    }
+
     @Test fun aNumberAlwaysNeedsTheDisplayedMap() {
         assertNull(review.find(screen,"1",0))
         review.number(screen,1)

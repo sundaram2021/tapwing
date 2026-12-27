@@ -32,7 +32,15 @@ public final class ControlsActivity extends Activity {
         Button blocked = new Button(this);
         blocked.setText("Delete");
         panel.addView(blocked);
-        setContentView(panel);
+        // Place the final control beyond the first viewport.
+        android.widget.ScrollView viewport = new android.widget.ScrollView(this);
+        viewport.addView(panel);
+        panel.addView(new android.view.View(this), -1, getResources().getDisplayMetrics().heightPixels / 2);
+        Button last = new Button(this);
+        last.setAllCaps(false);
+        last.setText("Appendix");
+        panel.addView(last);
+        setContentView(viewport);
         editor.requestFocus();
     }
 }

@@ -3,27 +3,36 @@ set -euo pipefail
 app=io.github.sundaram2021.tapwing
 # This script changes Android settings only on the disposable Actions emulator.
 [[ "${GITHUB_ACTIONS:-}" == true && "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
-adb shell cmd connectivity airplane-mode enable
-adb shell svc wifi disable
+go_offline() {
+  adb shell cmd connectivity airplane-mode enable
+  adb shell svc data disable
+  adb shell svc wifi disable
+  adb shell cmd wifi set-wifi-enabled disabled || adb shell svc wifi disable
+  sleep 1
+  adb shell dumpsys connectivity | grep -m1 'Active default network' || true
+}
+go_offline
 sha256sum -c SHA256SUMS
 adb install -r app-preview.apk
 for sample in 1 2 3 4 5; do
   adb shell am force-stop "$app.preview"
-  adb shell am start -W -n "$app.preview/$app.MainActivity" | tee launch.log
+  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app.preview/$app.MainActivity" | tee launch.log
   grep -Fq 'Status: ok' launch.log
   grep -Fq 'LaunchState: COLD' launch.log
   sleep 1
   adb shell pidof "$app.preview"
 done
 adb shell dumpsys meminfo "$app.preview" | grep 'TOTAL PSS' || true
+failed=0
+python3 tools/check-preview.py || failed=1
 adb shell am force-stop "$app.preview"
 adb install -r debug/app-debug.apk
 adb install -r androidTest/debug/app-debug-androidTest.apk
-failed=0
 mkdir -p previews
 run_fixture() {
   local marker=$1
   shift
+  go_offline
   adb shell am instrument -w "$@" "$app.test/$app.DeviceChecks" | tee fixture.log
   if ! grep -Fq "$marker=PASS" fixture.log || ! grep -Fq 'INSTRUMENTATION_CODE: -1' fixture.log; then
     echo "::error::Fixture $marker failed"
@@ -38,6 +47,7 @@ voice_grants() {
 }
 adb shell pm clear "$app"
 run_fixture status -e preview true
+grep -Fq "offline_sign_in_retry=PASS" fixture.log || failed=1
 for name in home synthetic tools listening paused verified; do
   adb exec-out run-as "$app" cat "files/$name.png" > "previews/$name.png" || true
 done

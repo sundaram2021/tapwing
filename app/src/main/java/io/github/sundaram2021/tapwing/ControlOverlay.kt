@@ -47,11 +47,7 @@ internal class ControlOverlay(private val service: AccessibilityService) {
         setPadding(dp(12),0,dp(12),0)
         isFocusable = true
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        setOnClickListener {
-            pillParams.gravity = (if (pillParams.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.TOP)
-                Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
-            runCatching { wm.updateViewLayout(pill,pillParams) }
-        }
+        setOnClickListener { move() }
     }
     private val pill: LinearLayout = LinearLayout(service).apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -104,6 +100,18 @@ internal class ControlOverlay(private val service: AccessibilityService) {
         })
         update("Starting voice")
         wm.addView(pill,pillParams)
+    }
+    fun move(): String {
+        val previous = pillParams.gravity
+        val toBottom = previous and Gravity.VERTICAL_GRAVITY_MASK == Gravity.TOP
+        pillParams.gravity = (if (toBottom) Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
+        return try {
+            wm.updateViewLayout(pill,pillParams)
+            if (toBottom) "Bar at the bottom." else "Bar at the top."
+        } catch (_: RuntimeException) {
+            pillParams.gravity = previous
+            "Couldn't move the bar."
+        }
     }
     fun update(value: String) {
         status.text = value

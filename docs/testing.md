@@ -2,9 +2,9 @@
 
 ## 0.4 preview
 
-The Android workflow verifies the preview signature and digest, installs the optimized, non-debuggable build side by side with the debug build, and checks that it launches. Instrumentation uses the **debug** build of the same revision. The separate test APK contains a disposable button and text field. Only the Actions emulator script changes system accessibility settings. Keep that script off personal devices.
+The Android workflow verifies the preview signature and digest, installs the optimized, non-debuggable build side by side with the debug build, and sends a local help request through its visible controls. Instrumentation uses the **debug** build of the same revision. The separate test APK contains a disposable button and text field. Only the Actions emulator script changes system accessibility settings. Keep that script off personal devices.
 
-- The cross-app fixture allows a synthetic app after observing a denied request. It shows numbers, requests a tap, confirms the tap and looks for the new button label. It checks a blocked label and revokes the app between selection and confirmation. It enters a draft, refuses replacement and checks a late command after Stop.
+- The cross-app fixture allows a synthetic app after observing a denied request. It shows numbers, requests a tap, confirms the tap and looks for the new button label. It checks a blocked label and revokes the app between selection and confirmation. It moves the bar, enters a draft, refuses replacement, scrolls to a new control and back, leaves the app and checks a late command after Stop.
 - A separate instrumented timer intercepts Android intents to check that proposals require confirmation and that editing or stopping cancels approval. JVM tests cover expiry, single-use decisions, a different window or app, shifted targets, duplicate labels and unsupported commands.
 - The keyboard fixture exercises first launch without an account or a microphone grant. The notification fixture injects speech callbacks and interruptions. No test records real audio or spends a ChatGPT allowance.
 - The CI screenshots contain only emulator views with synthetic content. No screenshots are collected in normal use.

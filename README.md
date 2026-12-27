@@ -12,7 +12,7 @@ Tapwing helps people with limited hand mobility use an Android phone by voice. O
 2. Choose **Use offline** for local commands or **Sign in with ChatGPT** for AI assistance. Try typing “Tell me the time” before enabling the microphone.
 3. Open **Phone control** and choose a non-sensitive app to practice with. Save your choice. Enable **Tapwing Phone control** in Android Accessibility and return. Android may restrict accessibility for sideloaded apps.
 4. Choose **Hands-free**, allow listening in other apps, and grant microphone and notification access. Keep media volume audible for spoken feedback. Other permissions are optional.
-5. Wait for **Listening**. Say “Open Clock”, then “Show numbers” if you selected Clock. Try “Tap two” followed by “Confirm tap”. Use the number shown on your own screen. Tap the voice bar label to move it between the top and bottom edges.
+5. Wait for **Listening**. Say “Open Clock”, then “Show numbers” if you selected Clock. Try “Tap two” followed by “Confirm tap”. Use the number shown on your own screen. Say “Move bar” or tap its label to move it between the top and bottom edges.
 
 Initial Android permissions require a deliberate choice. A helper or Switch Access can assist with setup. Speech recognition cannot identify who is speaking. Anyone nearby may give commands. Test in a quiet place with a non-sensitive app.
 
@@ -23,6 +23,7 @@ Initial Android permissions require a deliberate choice. A helper or Switch Acce
 | “Go home”, “Go back”, “Recent apps” | Navigate without touching the display. |
 | “Show notifications”, “Quick settings” | Open the system panel. |
 | “Show numbers”, “Read controls”, “Hide numbers” | Mark up to 20 eligible controls or hear the first six labels. Numbers expire after 30 seconds. |
+| “Move bar” | Move the voice bar out of the way without touching the screen. |
 | “Point to Search” | Highlight a unique control without activating it. |
 | “Tap Search” or “Tap two” | Review the target. Say “Confirm tap” within 15 seconds to activate it. |
 | “Type see you soon” | In one focused, empty field, say “Confirm typing” to enter text. Tapwing leaves existing drafts alone. |

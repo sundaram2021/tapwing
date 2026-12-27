@@ -8,6 +8,7 @@ sealed interface PhoneCommand {
     data class Scroll(val forward: Boolean) : PhoneCommand
     data object Numbers : PhoneCommand
     data object Hide : PhoneCommand
+    data object MoveBar : PhoneCommand
     data object Read : PhoneCommand
     data class Confirm(val typing: Boolean) : PhoneCommand
     data class Target(val label: String, val pointOnly: Boolean) : PhoneCommand
@@ -35,6 +36,7 @@ sealed interface PhoneCommand {
                 "quick settings", "open quick settings" -> Navigate.QUICK_SETTINGS
                 "scroll up", "page up" -> Scroll(false)
                 "scroll down", "page down" -> Scroll(true)
+                "move bar", "move the bar", "move voice bar", "move the voice bar" -> MoveBar
                 "show numbers", "number buttons" -> Numbers
                 "hide numbers", "clear pointer", "dismiss numbers" -> Hide
                 "read screen", "read the screen", "read controls" -> Read

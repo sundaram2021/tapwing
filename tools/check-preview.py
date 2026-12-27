@@ -1,0 +1,41 @@
+"""Drive the actual minified APK on a clean, offline CI emulator."""
+import os
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+APP = "io.github.sundaram2021.tapwing.preview"
+
+
+def shell(*args):
+    return subprocess.check_output(["adb", "shell", *map(str, args)], timeout=25).decode().strip()
+
+
+def find(matches):
+    for _ in range(3):
+        shell("uiautomator", "dump", "/sdcard/preview.xml")
+        window = ET.fromstring(shell("cat", "/sdcard/preview.xml"))
+        for node in window.iter("node"):
+            if node.get("package") == APP and matches(node):
+                return node
+        time.sleep(0.5)
+    raise AssertionError("Expected preview control missing")
+
+
+def tap(node):
+    left, top, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+    assert right > left and bottom > top and node.get("enabled") == "true"
+    shell("input", "tap", (left + right) // 2, (top + bottom) // 2)
+
+
+if __name__ == "__main__":
+    if os.getenv("GITHUB_ACTIONS") != "true" or shell("getprop", "ro.kernel.qemu") != "1":
+        raise SystemExit("Run only on the disposable Actions emulator")
+    find(lambda n: n.get("text") == "Sign in with ChatGPT")
+    tap(find(lambda n: n.get("class") == "android.widget.EditText"))
+    time.sleep(1)
+    shell("input", "text", "help")
+    tap(find(lambda n: n.get("content-desc") == "Send command"))
+    find(lambda n: "volume 30%" in n.get("text", ""))
+    print("optimized_offline_command=PASS")

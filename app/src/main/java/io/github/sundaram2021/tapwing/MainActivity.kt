@@ -463,7 +463,7 @@ open class MainActivity : Activity() {
 
     private fun commandHelp() = info("Voice commands",
         "On this phone\n“Open Camera”\n“Timer five minutes”\n“Set volume to 30 percent”\n“Maps coffee nearby”\n“Text 5551234 On my way”\n\n" +
-        "With Phone control and hands-free\n“Go home” · “Go back” · “Recent apps”\n“Show numbers” · “Tap two” · “Confirm tap”\n“Point to Search” · “Read controls”\n“Scroll down” · “Scroll up”\n“Type hello” · “Confirm typing”\n\n" +
+        "With Phone control and hands-free\n“Go home” · “Go back” · “Recent apps”\n“Show numbers” · “Tap two” · “Confirm tap”\n“Point to Search” · “Read controls”\n“Scroll down” · “Scroll up” · “Move bar”\n“Type hello” · “Confirm typing”\n\n" +
         "With a connected model\n“Ask ChatGPT why the sky is blue”\n\nSay “pause” to close the mic or “stop” to end the session.")
 
     private fun startAcrossApps() {
@@ -547,7 +547,7 @@ open class MainActivity : Activity() {
                 invalidate()
                 ui.status()
                 presentText(options[index].apply(original))
-                point(ui.response,"Edited on device",true)
+                point(ui.answer,"Edited on device",true)
             }.setNegativeButton("Cancel",null).show()
     }
 
@@ -857,7 +857,7 @@ open class MainActivity : Activity() {
         if (facts.isNotEmpty()) {
             if (remaining.isNotEmpty()) return continueSteps(answer,remaining)
             ui.show(answer,true)
-            point(ui.response,"On this phone",true)
+            point(ui.answer,"On this phone",true)
             feedback(Feedback.VERIFIED,answer)
             return
         }
@@ -872,7 +872,7 @@ open class MainActivity : Activity() {
                 val output = step.edits.fold(source) { value, edit -> edit.apply(value) }
                 if (output.length > TextEdit.LIMIT) return ui.show("The edited text is too long. Try a shorter selection.")
                 presentText(output)
-                point(ui.response,"Draft edited",true)
+                point(ui.answer,"Draft edited",true)
                 feedback(Feedback.VERIFIED,"Draft ready")
             }
             Step.AskVolume -> {
@@ -1064,7 +1064,7 @@ open class MainActivity : Activity() {
                 }
                 else -> {
                     presentText(result)
-                    point(ui.response,"ChatGPT")
+                    point(ui.answer,"ChatGPT")
                     feedback(Feedback.GUIDE,"Reply ready",result)
                 }
             }
@@ -1135,7 +1135,7 @@ open class MainActivity : Activity() {
                 val clock = android.text.format.DateFormat.getTimeFormat(this)
                 val time = clock.format(java.util.Date(event.slot.start)) + " – " + clock.format(java.util.Date(event.slot.end))
                 ui.show("${event.title} · ${event.name}\nToday · $time")
-                point(ui.response,"Calendar",true)
+                point(ui.answer,"Calendar",true)
                 feedback(Feedback.VERIFIED,"Found one event","Today, $time")
             }
         }
@@ -1165,7 +1165,7 @@ open class MainActivity : Activity() {
             if (change is DeviceChange.Move && !moveAllowed()) return@work requireSetup("Setup required")
             if (!canExecute()) return@work
             ui.feedback(Feedback.ACTING,review.button)
-            if (foreground && ui.reveal(ui.response)) pointer.value.point(ui.response,review.button,kind = Feedback.ACTING)
+            if (foreground && ui.reveal(ui.answer)) pointer.value.point(ui.answer,review.button,kind = Feedback.ACTING)
             val byVoice = spoken
             val result = withContext(Dispatchers.IO) {
                 try { review.apply { moveAllowed(byVoice) } }
@@ -1179,7 +1179,7 @@ open class MainActivity : Activity() {
             } else {
                 ui.show(summary)
                 if (result.verified) {
-                    point(ui.response,"Verified",true)
+                    point(ui.answer,"Verified",true)
                     feedback(Feedback.VERIFIED,summary)
                 } else {
                     clearPointer()
