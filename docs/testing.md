@@ -1,18 +1,16 @@
 # Verification and performance
 
-## 0.5.0 Mini and full builds
+## 0.6.0 floating voice
 
-CI launches the optimized APK on API 35. With animation enabled it submits “open Tapwing Test Library” and checks for both the pinned Mini window and a resumed test activity in a second package. The emulator remains offline. The library activity exists only in the test APK.
+CI verifies the signatures and hashes of two optimized APKs and launches them on API 35. The Float smoke test opens a separate application from the main screen and checks the picture-in-picture fallback. A separate Control fixture uses debug instrumentation with the real Accessibility service, operating system windows and an offline test package.
 
-The view tests exercise a partially typed Unicode query, a completed Google URL, a premature click, duplicate delivery and Stop. A simulated speech request in the instant mode uses an intercepted HTTPS intent. Test the following on the phone as well.
+The Control fixture checks the cursor before dispatching taps, text edits and scrolls. It opens the floating panel, pauses, rejects a stale transcript, resumes from the mic and launches a second test activity by its exact name. The test dictates “Search here for Dune”, confirms the search, verifies the target app changed its result, then checks that recognition rearms. Stop must remove the mic. Speech input and readback callbacks are synthetic. The test does not log in or send any queries to Google.
 
-- Try “Go to Google and search for Delhi trains”, “Open Clock” and “Maps Jaipur”. Check the text, result and cursor. Expand the window, repeat, then test with picture-in-picture disabled.
-- Check that switching apps or locking during the pointer movement cancels the launch. With hands-free enabled across apps, use Stop in the mini window and verify that listening stops.
-- Compare both instant modes. The pointer animation budgets 196 ms for launching apps and up to 394 ms for a query. Device startup, recognition, app resolution and network time are separate.
+On a physical phone, try both editions. Check the floating icon after granting access, dragging, rotating, locking and returning from a call. Verify microphone privacy indicators on pause and stop. Confirm the text field and search button are still correct when the keyboard changes size. Test overlapping commands, silence, interruptions, loss of the offline speech pack and display permission revocation. Check results in the destination app. A successful Android launch request does not guarantee the target accepted it.
 
 ## Packaging
 
-The Mini APK uses the preview build type. Its manifest removes both Accessibility services. CI checks the compiled APK for those services, notification listener access and SMS reading or receiving permissions. CI also verifies that the full debug app still includes both services. Mini must answer “18x7” locally, with no setup prompt or Calculator activation. Keep Play Protect on during real-device testing. Emulator installation does not test the security decision on a Play-enabled phone.
+The Float APK uses the preview build type. Its manifest removes both Accessibility services. CI checks the compiled APK for those services, notification listener access and SMS reading or receiving permissions. CI also verifies that the full debug app still includes both services. Float must answer “18x7” locally, with no setup prompt or Calculator activation. Keep Play Protect on during real-device testing. Emulator installation does not test the security decision on a Play-enabled phone.
 
 The full bundle in CI is unsigned. For Play testing, sign it with the publisher’s upload key, complete applicable [accessibility declarations](https://support.google.com/googleplay/android-developer/answer/10964491) and distribute through a Play testing track. Keep the upload key outside this repository.
 

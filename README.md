@@ -2,39 +2,30 @@
 
 [![Android checks](https://github.com/sundaram2021/tapwing/actions/workflows/android.yml/badge.svg)](https://github.com/sundaram2021/tapwing/actions/workflows/android.yml)
 
-Tapwing helps people with limited hand mobility use an Android phone by voice. Open an app, ask what controls are available, point to a button, tap it or dictate into an empty field. Use the floating voice bar to pause or stop without returning to Tapwing.
+Tapwing helps people with limited hand mobility use an Android phone by voice. Open an app, ask what controls are available, point to a button, tap it or dictate into an empty field. Drag the floating microphone out of the way. Tap it for voice controls, say “Pause” to close the mic or “Stop” to end the session.
 
 **Android test preview.** Typed commands require Android 8 or later. Hands-free mode needs Android 12 or later, an installed on-device English speech recognizer and offline text-to-speech. Device support varies. Tapwing is independent of OpenAI. It does not run the desktop Skydive engine.
 
-## Choose a build
+## Test 0.6.0
 
-| Build | How to test | What it supports |
+Download an artifact from a passing [Android run](https://github.com/sundaram2021/tapwing/actions/workflows/android.yml) and extract its ZIP. The two packages install separately from Mini. Each has independent permissions and ChatGPT sign-in.
+
+| Edition | Artifact | Use it for |
 | --- | --- | --- |
-| **Tapwing Mini 0.5.0** | Download the signed APK in the `Tapwing-preview` artifact of a green [Android run](https://github.com/sundaram2021/tapwing/actions/workflows/android.yml). | ChatGPT, speech, local arithmetic, opening apps from Tapwing, timers, drafts and optional calendar access. No Accessibility service, screen reading, or tapping and typing in other apps. |
-| **Tapwing with Phone control** | Use Google Play testing after signing the full app bundle, completing the relevant declarations and enrolling testers. | Includes phone navigation and control, screen labels and Calculator integration. |
+| **Tapwing Control** | `Tapwing-Control` → `app-control.apk` | Floating voice, app launches, Google searches, navigation and a cursor that taps, scrolls and types in approved apps. Requires Android Accessibility for phone control. |
+| **Tapwing Float** | `Tapwing-preview` → `app-preview.apk` | Floating voice, opening apps and Google or Maps searches. Optional **Display over other apps** draws the mic and launch field. Float cannot inspect or operate a third-party screen. |
 
-Keep Play Protect enabled. Google [explains why downloaded apps that declare Accessibility services can be blocked](https://developers.google.com/android/play-protect/warning-dev-guidance). The Mini edition removes both services. The CI bundle is unsigned and requires a developer upload key and Play Console setup. It cannot be installed as an APK.
+Keep Play Protect enabled. Android may [block downloaded apps that request Accessibility](https://developers.google.com/android/play-protect/warning-dev-guidance). If Control is blocked, try Float for voice features. Full testing on that device needs a trusted distribution path such as Google Play internal testing. The publisher needs to sign the full bundle and complete the required declarations. The CI bundle is unsigned. Never install a signing key from a public repository.
 
-### Try the mini window
+## Start floating voice
 
-1. Download and extract the **Tapwing-preview** ZIP. Install **app-preview.apk**. Mini installs alongside Voice 0.4.1, so your existing installation stays intact. Sign in separately in Mini if you use ChatGPT.
-2. Say or type “Go to Google and search for Jaipur trains”, “Open Clock” or “Maps Delhi”. The pointer enters the query in Tapwing’s own field and activates the launch button. The destination app handles the request. Tapwing cannot verify its result.
-3. On phones with picture-in-picture enabled, drag the small window to move it. Tap it for Android’s expand and Stop controls. Stop cancels Tapwing activity and listening. It cannot undo a request already sent to another app.
-4. In Settings, choose **Pointer and mini window** for two instant modes with or without the window. Reduced motion and touch exploration skip the pointer. With picture-in-picture disabled, commands still open normally.
+1. Choose **Floating voice**. In Control, pick a non-sensitive app such as Clock and save. Enable **Tapwing Phone control** in Android Accessibility if Android permits it. In Float, grant **Display over other apps** if you want the mic above other apps.
+2. Return to Tapwing and choose **Floating voice** again. Allow listening across apps, microphone access and notifications. Once speech is ready, Tapwing moves to the background. A single mic remains. Drag it or say “Move bar”.
+3. Try “Open Clock”, then “Search for Jaipur trains”. No extra tap is needed between commands. The launch field belongs to Tapwing. Android opens the destination app. Loading results depends on that app and the network.
+4. In Control, open an allowed app and try “Show numbers”, “Tap two”, then “Confirm tap”. Use a number visible on your own screen. For in-app search, focus a supported empty search box, say “Search here for Dune” and “Confirm search”.
+5. Say “Pause” to close the microphone. Tap the paused icon to resume. Say “Stop” or use Stop in the expanded controls or notification to end the session and remove the mic. Locking the phone, revoking access or losing the speech provider can also end a session.
 
-In **Tapwing Mini**, open **Hands-free** and choose **Not now** when asked about listening in other apps to keep listening inside Tapwing. Try “Open Camera”, “18 times 7” or “Set a timer for five minutes”. If you enable background listening, the notification provides Stop. While another app is open, you can ask for the time, date, arithmetic or ChatGPT.
-
-A previous preview installed with a different test key cannot be updated in place. Preserve any existing app data before changing installations.
-
-## Set up the full Phone control build
-
-1. Install the full Tapwing build from the Play test track when available. These Phone control steps require the full build.
-2. Choose **Use offline** for local commands or **Sign in with ChatGPT** for AI assistance. Try typing “Tell me the time” before enabling the microphone.
-3. Open **Phone control** and choose a non-sensitive app to practice with. Save your choice. Enable **Tapwing Phone control** in Android Accessibility and return. Android may restrict accessibility for sideloaded apps.
-4. Choose **Hands-free**, allow listening in other apps, and grant microphone and notification access. Keep media volume audible for spoken feedback. Other permissions are optional.
-5. Wait for **Listening**. Say “Open Clock”, then “Show numbers” if you selected Clock. Try “Tap two” followed by “Confirm tap”. Use the number shown on your own screen. Say “Move bar” or tap its label to move it between the top and bottom edges.
-
-Initial Android permissions require a deliberate choice. A helper or Switch Access can assist with setup. Speech recognition cannot identify who is speaking. Anyone nearby may give commands. Test in a quiet place with a non-sensitive app.
+Speech turns use Android’s on-device recognizer. Expect a brief gap when the provider rearms. Anyone nearby may issue commands. Test in a quiet place. A helper or Switch Access can assist with initial Android permissions. The APKs use temporary test certificates. Preserve local data before changing installations.
 
 ## What to say
 
@@ -43,10 +34,11 @@ Initial Android permissions require a deliberate choice. A helper or Switch Acce
 | “Go home”, “Go back”, “Recent apps” | Navigate without touching the display. |
 | “Show notifications”, “Quick settings” | Open the system panel. |
 | “Show numbers”, “Read controls”, “Hide numbers” | Mark up to 20 eligible controls or hear the first six labels. Numbers expire after 30 seconds. |
-| “Move bar” | Move the voice bar out of the way without touching the screen. |
+| “Move bar” | Move the microphone out of the way without touching the screen. |
 | “Point to Search” | Move the pointer to a unique control without activating it. |
 | “Tap Search” or “Tap two” | Review the target. Say “Confirm tap” within 15 seconds to activate it. |
 | “Type see you soon” | In one focused, empty field, say “Confirm typing” to enter text. Tapwing leaves existing drafts alone. |
+| “Search here for Dune” | Say “Confirm search” to fill an empty focused Search field and press one matching Search button. A changed layout can leave a draft. |
 | “Scroll down”, “Scroll up” | Scroll one supported region in an allowed app. |
 | “Open Google and search for Delhi trains” | Open one Google results page. Extra words in the search stay in the query. |
 | “Open Camera”, “Timer five minutes”, “Maps Delhi” | Hand the request to Android. Check the result in the destination app. |
@@ -54,11 +46,11 @@ Initial Android permissions require a deliberate choice. A helper or Switch Acce
 | “Ask ChatGPT how to add a clock widget” | During cross-app listening, send this question to the connected model. No screen labels are attached. |
 | “Pause” or “Stop” | Close the mic or end the session. Resume requires a separate action because the mic is off. Stop cannot undo an action already delivered to Android. |
 
-Phone navigation and cross-app handoffs require Phone control. Numbering, scrolling, tapping and typing also require an app on your local allowed list. Android must expose accessible controls. Tapwing rejects ambiguous matches and unsupported layouts. A changed window, changed visible controls or expired confirmation prevents the action. Review labels yourself. Filters cannot identify every sensitive button or detect a change that occurs after the final check.
+Phone navigation requires Control. Launching apps and web searches from the floating mic works in both editions. Numbering, scrolling, tapping and typing also require an app on your local allowed list. Android must expose accessible controls. Tapwing rejects ambiguous matches and unsupported layouts. A changed window, changed visible controls or expired confirmation prevents the action. Review labels yourself. Filters cannot identify every sensitive button or detect a change that occurs after the final check.
 
 ### In Tapwing
 
-- Tap the microphone for one request, type in the bottom bar, or enable continuous speech. Open **Settings → Hands-free setup** to change where listening is allowed.
+- Choose **Floating voice** to keep listening across requests. After setup, the mic shortcut returns to this mode. Use the bottom bar for typed commands. Open **Settings → Hands-free setup** to change where listening is allowed.
 - With Switch Access, a single microphone request keeps **Mute** and **Stop** together. If a selection arrives late, Stop stays in place. Choose **Dismiss** to get the normal controls back. Dismiss and Unmute leave the microphone off.
 - Try “Tell me the time then set a timer for five minutes”. Up to six local steps are supported. Return within 30 seconds of a handoff to continue. A new request cancels remaining steps.
 - Ask for a new volume, or try “When is Lunch on my calendar?” followed by “Move that to tomorrow”. Calendar moves require a single matching local event today. Voice writes require a separate opt-in.
@@ -81,10 +73,10 @@ ChatGPT is the only sign-in provider. Tapwing has no backend, account database, 
 Use JDK 17, Android SDK 36 and Build Tools 35.0.0.
 
 ```sh
-./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assemblePreview
+./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assemblePreview assembleControl
 adb install -r app/build/outputs/apk/preview/app-preview.apk
 ```
 
-Windows users can use `gradlew.bat`. The Mini preview uses a separate app ID, release shrinking and a temporary development signature. Build the full bundle with `./gradlew bundleRelease`. Use a stable upload key for Play distribution. Keep signing keys private.
+Windows users can use `gradlew.bat`. The Float preview uses a separate app ID, release shrinking and a temporary development signature. Build the full bundle with `./gradlew bundleRelease`. Use a stable upload key for Play distribution. Keep signing keys private.
 
 The [test guide](docs/testing.md) covers JVM regressions, emulator fixtures and manual release checks. Live ChatGPT authorization, real speech, switch access, physical microphone shutdown and device compatibility need verification before a stable release.

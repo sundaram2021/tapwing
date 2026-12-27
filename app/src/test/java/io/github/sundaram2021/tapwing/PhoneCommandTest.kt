@@ -26,6 +26,15 @@ class PhoneCommandTest {
         assertNull(review.take(form,6,true,true))
     }
 
+    @Test fun incompleteLocalSearchNeverBecomesWebSearch() {
+        for (words in listOf("Search here","search here for", "Please search in this app for " + "A".repeat(301))) {
+            assertTrue(PhoneCommand.inAppSearch(words))
+            assertNull(PhoneCommand.parse(words))
+        }
+        assertFalse(PhoneCommand.inAppSearch("Search Hereford"))
+        assertEquals(PhoneCommand.SearchHere("Dune"),PhoneCommand.parse("Please search in this app for Dune"))
+    }
+
     @Test fun onlyCompleteCommandsAreAccepted() {
         assertEquals(PhoneCommand.Navigate.HOME, PhoneCommand.parse("Please go home."))
         assertEquals(PhoneCommand.Navigate.BACK, PhoneCommand.parse("Go back!"))

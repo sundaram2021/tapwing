@@ -14,6 +14,7 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.sundaram2021.tapwing.core.Command
+import io.github.sundaram2021.tapwing.core.PhoneCommand
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -31,6 +32,7 @@ internal class VoiceBubble(
     private fun dp(n: Int) = (host.resources.displayMetrics.density * n).roundToInt()
     private val width get() = host.resources.displayMetrics.widthPixels
     private val height get() = host.resources.displayMetrics.heightPixels
+    @android.annotation.SuppressLint("RtlHardcoded") // MotionEvent.rawX uses physical screen coordinates.
     private fun params() = WindowManager.LayoutParams(
         -2,-2,if (BuildConfig.SCREEN_CONTROL) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
             else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -92,6 +94,7 @@ internal class VoiceBubble(
     private var baseY = 0
     private var moved = false
 
+    @android.annotation.SuppressLint("ClickableViewAccessibility") // Taps invoke performClick. A spoken Move bar also works.
     fun open() {
         if (!BuildConfig.SCREEN_CONTROL) check(Settings.canDrawOverlays(host))
         pill.addView(mic,dp(48),dp(48))
@@ -133,7 +136,9 @@ internal class VoiceBubble(
         val w = if (expanded) dp(156) + status.layoutParams.width else dp(56)
         layout.x = dockX.coerceIn(0,(width - w).coerceAtLeast(0))
         layout.y = dockY.coerceIn(0,(height - dp(96)).coerceAtLeast(0))
-        if (pill.parent != null && !closed) wm.updateViewLayout(pill,layout)
+        if (pill.parent != null && !closed) {
+            runCatching { wm.updateViewLayout(pill,layout) }.onFailure { pill.post { if (!closed) stop() } }
+        }
     }
     private fun expand(show: Boolean) {
         if (closed) return
@@ -190,7 +195,15 @@ internal class VoiceBubble(
         if (BuildConfig.SCREEN_CONTROL) PhoneAccess.connected === host else Settings.canDrawOverlays(host)
 
     // A small real launch field. It never covers the screen or accepts data from the app underneath.
-    suspend fun prepare(command: Command): Boolean {
+    suspend fun prepare(command: Command): Boolean = showAction { done ->
+        MiniLaunch(host,command,stop,{ value -> done(value == command) },compact = true)
+    }
+
+    suspend fun prepare(navigation: PhoneCommand.Navigate): Boolean = showAction { done ->
+        MiniLaunch(host,navigation,stop) { done(true) }
+    }
+
+    private suspend fun showAction(build: ((Boolean) -> Unit) -> MiniLaunch): Boolean {
         if (!available() || launch != null) return false
         expand(false)
         val window = params().apply {
@@ -202,9 +215,9 @@ internal class VoiceBubble(
         return try {
             withTimeoutOrNull(1200) {
                 suspendCancellableCoroutine<Boolean> { continuation ->
-                    val card = MiniLaunch(host,command,stop,{ value ->
-                        if (continuation.isActive) continuation.resumeWith(Result.success(value == command))
-                    },compact = true)
+                    val card = build { valid ->
+                        if (continuation.isActive) continuation.resumeWith(Result.success(valid))
+                    }
                     launch = card
                     wm.addView(card,window)
                     card.play()

@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.*
 import io.github.sundaram2021.tapwing.core.Command
+import io.github.sundaram2021.tapwing.core.PhoneCommand
 import kotlin.math.roundToInt
 
 /** Coordinates are supplied by the host view. This draws feedback and never injects input. */
@@ -56,18 +57,40 @@ internal fun Command.miniTitle() = when (this) {
 
 /** One short, cancellable interaction with Tapwing's own field and submit button. */
 @android.annotation.SuppressLint("ViewConstructor") // Programmatic only. Each request must supply its own callbacks.
-internal class MiniLaunch(
-    context: Context, private val command: Command,
-    stop: () -> Unit, private val send: (Command) -> Unit, private val compact: Boolean = false
+internal class MiniLaunch private constructor(
+    context: Context, private val title: String, private val query: String?, private val label: String,
+    stop: () -> Unit, private val activate: (String?) -> Unit, private val compact: Boolean
 ) : FrameLayout(context) {
+    constructor(context: Context, command: Command, stop: () -> Unit, send: (Command) -> Unit,
+                compact: Boolean = false) : this(
+        context,command.miniTitle() ?: "Open in Android",
+        when (command) {
+            is Command.Search -> command.text
+            is Command.Maps -> command.query
+            else -> null
+        },
+        when (command) {
+            is Command.Open -> command.app
+            is Command.Dial -> "Dialer"
+            is Command.Message -> "Message draft"
+            is Command.Event -> "Calendar draft"
+            is Command.Timer, is Command.Alarm, is Command.Settings -> command.label()
+            else -> ""
+        }, stop, { entered ->
+            send(when (command) {
+                is Command.Search -> Command.Search(checkNotNull(entered))
+                is Command.Maps -> Command.Maps(checkNotNull(entered))
+                else -> command
+            })
+        },compact)
+
+    constructor(context: Context, navigation: PhoneCommand.Navigate, stop: () -> Unit, run: () -> Unit) :
+        this(context,"Navigate",null,navigation.name.lowercase().replace('_',' ').replaceFirstChar { it.uppercase() },
+            stop,{ run() },true)
+
     private val density = resources.displayMetrics.density
     private fun dp(n: Int) = (density * n).roundToInt()
     private val pointer = MiniPointer(density)
-    private val query = when (command) {
-        is Command.Search -> command.text
-        is Command.Maps -> command.query
-        else -> null
-    }
     private val typing = if (query == null) 0 else (72 + query.length * 3).coerceAtMost(132)
     private val travel = 94
     private val duration = travel + typing + 78
@@ -97,12 +120,12 @@ internal class MiniLaunch(
         setTextColor(0xff101c3b.toInt())
         setHintTextColor(0xff4c6184.toInt())
         hint = "Search"
-        contentDescription = command.miniTitle()
+        contentDescription = title
         setPadding(dp(9),0,dp(9),0)
-        if (command is Command.Open) setText(command.app)
+        if (query == null) setText(label)
     }
     private val submit = ImageButton(context).apply {
-        contentDescription = command.miniTitle()
+        contentDescription = title
         setImageResource(R.drawable.ic_send)
         rotation = 90f
         setColorFilter(Color.WHITE)
@@ -112,13 +135,9 @@ internal class MiniLaunch(
         }
         setOnClickListener {
             if (!active) return@setOnClickListener
-            if (query != null && field.text.toString() != query) return@setOnClickListener
+            if (field.text.toString() != (query ?: label)) return@setOnClickListener
             cancel()
-            send(when (command) {
-                is Command.Search -> Command.Search(field.text.toString())
-                is Command.Maps -> Command.Maps(field.text.toString())
-                else -> command
-            })
+            activate(if (query == null) null else field.text.toString())
         }
     }
     init {
@@ -126,7 +145,7 @@ internal class MiniLaunch(
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         if (!compact) setBackgroundColor(0xfff6f8ff.toInt())
         if (!compact) addView(TextView(context).apply {
-            text = command.miniTitle()
+            text = title
             textSize = 15f
             typeface = Typeface.create("sans-serif-medium",Typeface.NORMAL)
             setTextColor(0xff25467d.toInt())
@@ -170,6 +189,10 @@ internal class MiniLaunch(
     private val tick = object : Runnable {
         override fun run() {
             if (!active || !isAttachedToWindow) return
+            if (!isShown || windowVisibility != VISIBLE || width == 0) {
+                postOnAnimation(this)
+                return
+            }
             val now = SystemClock.uptimeMillis()
             if (started == 0L) started = now
             renderAt((now - started).toInt())

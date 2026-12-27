@@ -175,8 +175,11 @@ class Home(private val ctx: Context) {
     private val hero = text("What can I do?", 30, INK, true)
     private val hint = text("", 16, MUTED)
     val floating = control("Floating voice",R.drawable.ic_mic).apply {
-        setTextColor(color("#143695"))
-        background = ripple("#D8E9FF",28)
+        textSize = 17f
+        minHeight = 56.dp()
+        setTextColor(color(WHITE))
+        compoundDrawablesRelative[0]?.setTint(color(WHITE))
+        background = ripple(ACCENT,28)
     }
     val phone = control(if (BuildConfig.SCREEN_CONTROL) "Phone control" else "About Float", R.drawable.ic_settings)
     val examples = text("Voice commands", 15, ACCENT, true)
@@ -295,8 +298,8 @@ class Home(private val ctx: Context) {
             },null,null,null)
             pad(22,12)
         }
-        tray.addView(handsFree,0, LayoutParams(MATCH,FIT))
-        tray.addView(floating,1,LayoutParams(MATCH,FIT).apply { topMargin = 8.dp() })
+        tray.addView(floating,0,LayoutParams(MATCH,FIT))
+        tray.addView(handsFree,1,LayoutParams(MATCH,FIT).apply { topMargin = 8.dp() })
         phone.setCompoundDrawables(null,null,null,null)
         phone.setTextColor(color(ACCENT))
         phone.textSize = 15f
@@ -566,7 +569,7 @@ class Home(private val ctx: Context) {
             voicePaused -> "Choose Resume when you’re ready."
             voiceActive -> "Say “pause” for a break or “stop” to finish."
             busy -> "Use Stop to cancel this request."
-            else -> "Try “Open Camera” or “Set a timer for five minutes”."
+            else -> "Choose Floating voice to keep listening while you use other apps."
         }
         result.visibility = if (normal && hasResult && (expanded || !state.stopped && (!voiceActive ||
                 phase == Feedback.QUESTION || phase == Feedback.GUIDE || phase == Feedback.ERROR))) View.VISIBLE else View.GONE

@@ -409,6 +409,9 @@ class HandsFree(
                 "I can’t erase Calculator input. ${CalculatorFailure.RECOVERY}",
                 prompt = true)
         }
+        if (device == null && PhoneCommand.inAppSearch(text)) {
+            return guide("Say search here for, then a short search term.")
+        }
         if (device is PhoneCommand.Ask) {
             if (!connected || model == null) return guide("Connect ChatGPT and select a model first.")
             guidanceGiven = false
@@ -433,7 +436,7 @@ class HandsFree(
             icon.move()
             return readyForNext()
         }
-        if (icon != null && device is PhoneCommand.Launch && device.command.miniTitle() != null) {
+        if (icon != null && device is PhoneCommand.Launch && (phone != null || device.command.miniTitle() != null)) {
             return openFromBubble(device.command,request,icon)
         }
         if (device is PhoneCommand.Launch && phone == null && device.command.miniTitle() != null) {
@@ -453,6 +456,9 @@ class HandsFree(
         if (device != null && phone != null) {
             guidanceGiven = false
             val result = try {
+                if (icon != null && device is PhoneCommand.Navigate && !icon.prepare(device)) {
+                    return guide("Navigation canceled.")
+                }
                 phone.runCommand(this,device) {
                     request == speechRevision && ready && !pendingSpeech && allowed()
                 }

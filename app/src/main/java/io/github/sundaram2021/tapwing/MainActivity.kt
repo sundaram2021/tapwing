@@ -1070,7 +1070,8 @@ open class MainActivity : Activity() {
         }
         if (guideControl(request)) return
         val phoneCommand = PhoneCommand.parse(request)
-        if (phoneCommand != null && phoneCommand !is PhoneCommand.Launch && phoneCommand !is PhoneCommand.Ask) {
+        if (PhoneCommand.inAppSearch(request) ||
+            phoneCommand != null && phoneCommand !is PhoneCommand.Launch && phoneCommand !is PhoneCommand.Ask) {
             if (!BuildConfig.SCREEN_CONTROL) {
                 val hint = "Tapwing Float can open apps but can’t control their screens."
                 ui.show(hint,button = "Voice commands") { commandHelp() }

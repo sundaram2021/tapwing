@@ -154,7 +154,11 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
         waitFor("floating mic") { button(mic) != null }
         val stale = input.final
         main { check(button(mic)!!.performClick()) }
-        waitFor("floating pause") { button("Pause listening") != null }
+        waitFor("floating pause") {
+            val panel = button(mic)?.parent as? android.view.View
+            button("Pause listening") != null && panel != null && !panel.isLayoutRequested &&
+                panel.width > panel.height * 2
+        }
         main {
             val panel = button(mic)!!.parent as android.view.View
             check(panel.width > 0 && panel.height > 0)
@@ -192,6 +196,12 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
         results.putLong("confirmed_search_ms", SystemClock.elapsedRealtime() - start)
         check((PhoneAccess.connected?.renderedActions ?: 0) >= 2)
         waitFor("automatic rearm after search") { button(mic) != null && input.starts >= 5 }
+        main { input.final("go back") }
+        waitFor("floating navigation") {
+            val app = PhoneAccess.connected?.rootInActiveWindow?.packageName?.toString()
+            app != null && app != context.packageName && button(mic) != null
+        }
+        results.putString("floating_back","PASS")
         main { input.final("pause") }
         waitFor("spoken pause") { button("Resume voice") != null }
         main { button("Resume voice")!!.performClick() }

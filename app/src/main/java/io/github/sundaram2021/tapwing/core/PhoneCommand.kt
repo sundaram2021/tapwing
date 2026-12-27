@@ -18,7 +18,9 @@ sealed interface PhoneCommand {
     data class Ask(val question: String) : PhoneCommand
 
     companion object {
-        private val here = Regex("""^(?:please )?search (?:here|in this app)(?: for)? +(.+)$""",RegexOption.IGNORE_CASE)
+        private val here = Regex("""^(?:please +)?search +(?:here|in +this +app)\b(?: +for\b)?""",RegexOption.IGNORE_CASE)
+        // A malformed in-app request must never be forwarded to web search or a model.
+        fun inAppSearch(raw: String) = here.containsMatchIn(raw.trimStart())
         private val target = Regex("""(tap|press|point to|show me where) (.{1,80})""")
         private val ask = Regex("""ask (?:chat ?gpt|chat g p t)[:,]? +(.+)""", RegexOption.IGNORE_CASE)
         private val compound = Regex("""\b(?:then|and (?:tap|press|go|open|launch|type|scroll))\b""")
@@ -26,8 +28,10 @@ sealed interface PhoneCommand {
             if (raw.length !in 1..512 || !safeText(raw)) return null
             val value = raw.trim()
             ask.matchEntire(value)?.let { return Ask(it.groupValues[1]) }
-            here.matchEntire(value)?.let {
-                return it.groupValues[1].trim().takeIf { q -> q.length in 1..300 }?.let(::SearchHere)
+            here.find(value)?.let {
+                val rest = value.drop(it.value.length)
+                if (!rest.startsWith(' ')) return null
+                return rest.trim().takeIf { q -> q.length in 1..300 }?.let(::SearchHere)
             }
             if (value.startsWith("type ", true)) {
                 return value.drop(5).trim().takeIf { it.length in 1..300 }?.let(::Type)
