@@ -1126,6 +1126,19 @@ class DeviceChecks : Instrumentation() {
             if (!argumentsForPreview) return
             val bitmap = Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bitmap))
+            if (name == "mini") {
+                val label = view.items().filterIsInstance<TextView>().single { it.text.toString() == "Google Search" }
+                val rect = android.graphics.Rect()
+                label.getDrawingRect(rect)
+                (view as ViewGroup).offsetDescendantRectToMyCoords(label,rect)
+                rect.inset(label.paddingLeft,label.paddingTop)
+                check(!rect.isEmpty && rect.left >= 0 && rect.right <= bitmap.width)
+                val pixels = IntArray(rect.width() * rect.height())
+                bitmap.getPixels(pixels,0,rect.width(),rect.left,rect.top,rect.width(),rect.height())
+                // Require both a blue pill and white glyphs, not just a populated TextView.
+                check(pixels.count { android.graphics.Color.red(it) > 180 } > 12 &&
+                    pixels.any { it == 0xff164ccb.toInt() }) { "Empty mini status label" }
+            }
             targetContext.openFileOutput("$name.png",0).use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
             bitmap.recycle()
         }

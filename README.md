@@ -85,6 +85,6 @@ Use JDK 17, Android SDK 36 and Build Tools 35.0.0.
 adb install -r app/build/outputs/apk/preview/app-preview.apk
 ```
 
-Windows users can use `gradlew.bat`. The Voice preview uses a separate app ID, release shrinking and a temporary development signature. Build the full bundle with `./gradlew bundleRelease`. Use a stable upload key for Play distribution. Keep signing keys private.
+Windows users can use `gradlew.bat`. The Mini preview uses a separate app ID, release shrinking and a temporary development signature. Build the full bundle with `./gradlew bundleRelease`. Use a stable upload key for Play distribution. Keep signing keys private.
 
 The [test guide](docs/testing.md) covers JVM regressions, emulator fixtures and manual release checks. Live ChatGPT authorization, real speech, switch access, physical microphone shutdown and device compatibility need verification before a stable release.

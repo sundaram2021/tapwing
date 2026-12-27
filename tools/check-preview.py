@@ -50,7 +50,9 @@ if __name__ == "__main__":
     tap(find(lambda n: n.get("class") == "android.widget.EditText"))
     time.sleep(1)
     shell("input", "text", "open%sTapwing%sTest%sLibrary")
-    tap(find(lambda n: n.get("content-desc") == "Send command"))
+    send = find(lambda n: n.get("content-desc") == "Send command")
+    start = time.monotonic()
+    tap(send)
     for _ in range(20):
         tasks = shell("dumpsys", "activity", "activities").splitlines()
         pinned = any(APP in line and "mode=pinned" in line for line in tasks)
@@ -62,3 +64,4 @@ if __name__ == "__main__":
         print("\n".join(line for line in tasks if "tapwing" in line or "mode=pinned" in line))
         raise AssertionError("Expected the real app launch alongside Tapwing Mini")
     print("mini_app_handoff=PASS")
+    print("mini_handoff_observed_ms=", round((time.monotonic() - start) * 1000))

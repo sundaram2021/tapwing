@@ -224,8 +224,32 @@ fun Instrumentation.checkTasks(results: Bundle, volumeTimeout: Boolean = false) 
         verify {
             check(timers.hits == 5 && !has("Run suggestion"))
             results.putString("reviewed_handoff_once","PASS")
-            home.finish()
         }
+        val prefs = targetContext.getSharedPreferences("voice-setup",0)
+        val search = addMonitor(IntentFilter(Intent.ACTION_VIEW).apply {
+            addDataScheme("https")
+            addDataAuthority("www.google.com",null)
+        },null,true)
+        try {
+            prefs.edit().putInt("launchMode",2).apply()
+            verify {
+                val phrase = "Go to Google and search for Jaipur trains"
+                home.dictate(transcript)
+                transcript.partial(phrase)
+                check(search.hits == 0)
+                transcript.final(phrase)
+                transcript.final(phrase)
+            }
+            verify {
+                check(search.hits == 1 && !home.isInPictureInPictureMode)
+                check(items().none { it is MiniLaunch })
+                results.putString("instant_spoken_search_once","PASS")
+            }
+        } finally {
+            prefs.edit().remove("launchMode").apply()
+            removeMonitor(search)
+        }
+        verify { home.finish() }
     } finally {
         removeMonitor(timers)
     }

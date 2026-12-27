@@ -1,8 +1,18 @@
 # Verification and performance
 
-## 0.4.1 Voice and full builds
+## 0.5.0 Mini and full builds
 
-The Voice APK uses the preview build type. Its manifest removes both Accessibility services. CI checks the compiled APK for those services, notification listener access and SMS reading or receiving permissions. CI also verifies that the full debug app still includes both services. Voice must answer “18x7” locally, with no setup prompt or Calculator activation. Keep Play Protect on during real-device testing. Emulator installation does not test the security decision on a Play-enabled phone.
+CI launches the optimized APK on API 35. With animation enabled it submits “open Tapwing Test Library” and checks for both the pinned Mini window and a resumed test activity in a second package. The emulator remains offline. The library activity exists only in the test APK.
+
+The view tests exercise a partially typed Unicode query, a completed Google URL, a premature click, duplicate delivery and Stop. A simulated speech request in the instant mode uses an intercepted HTTPS intent. Test the following on the phone as well.
+
+- Try “Go to Google and search for Delhi trains”, “Open Clock” and “Maps Jaipur”. Check the text, result and cursor. Expand the window, repeat, then test with picture-in-picture disabled.
+- Check that switching apps or locking during the pointer movement cancels the launch. With hands-free enabled across apps, use Stop in the mini window and verify that listening stops.
+- Compare both instant modes. The pointer animation budgets 196 ms for launching apps and up to 394 ms for a query. Device startup, recognition, app resolution and network time are separate.
+
+## Packaging
+
+The Mini APK uses the preview build type. Its manifest removes both Accessibility services. CI checks the compiled APK for those services, notification listener access and SMS reading or receiving permissions. CI also verifies that the full debug app still includes both services. Mini must answer “18x7” locally, with no setup prompt or Calculator activation. Keep Play Protect on during real-device testing. Emulator installation does not test the security decision on a Play-enabled phone.
 
 The full bundle in CI is unsigned. For Play testing, sign it with the publisher’s upload key, complete applicable [accessibility declarations](https://support.google.com/googleplay/android-developer/answer/10964491) and distribute through a Play testing track. Keep the upload key outside this repository.
 

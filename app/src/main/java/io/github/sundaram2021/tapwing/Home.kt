@@ -93,7 +93,9 @@ class Home(private val ctx: Context) {
         }
     private val pipStatus by lazy(LazyThreadSafetyMode.NONE) {
         text("", 13, WHITE, true).apply {
-            setSingleLine()
+            // Measure against the visible width from the first PiP frame. setSingleLine()
+            // creates a horizontally scrolling layout that can place a centered label offscreen.
+            maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             background = shape("#164CCB", 20)
             pad(10, 4)
@@ -600,8 +602,8 @@ class Home(private val ctx: Context) {
                 busy && headline == "Listening" -> "Listening"
                 miniTitle != null -> miniTitle
                 state.muted -> "Muted"
-                result.visibility == View.VISIBLE -> "Task open"
-                else -> "Tapwing"
+                hasResult -> "Task open"
+                else -> "Ready"
             }
         }
         title.contentDescription = if (state.minimized) "Restore Tapwing" else null

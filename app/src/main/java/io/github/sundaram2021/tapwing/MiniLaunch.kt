@@ -55,6 +55,7 @@ internal fun Command.miniTitle() = when (this) {
 }
 
 /** One short, cancellable interaction with Tapwing's own field and submit button. */
+@android.annotation.SuppressLint("ViewConstructor") // Programmatic only. Each request must supply its own callbacks.
 internal class MiniLaunch(
     context: Context, private val command: Command,
     stop: () -> Unit, private val send: (Command) -> Unit
@@ -139,7 +140,7 @@ internal class MiniLaunch(
         row.addView(submit,dp(50),dp(50))
         addView(row,LayoutParams(-1,-2,Gravity.CENTER))
         addView(Button(context).apply {
-            text = "Stop"
+            setText(R.string.stop_launch)
             isAllCaps = false
             textSize = 16f
             setTextColor(0xff922139.toInt())
