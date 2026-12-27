@@ -1,0 +1,119 @@
+package io.github.sundaram2021.tapwing
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.*
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.*
+import io.github.sundaram2021.tapwing.core.Control
+import kotlin.math.roundToInt
+
+/** Only the pill takes touch input. The label layer never receives gestures or keyboard focus. */
+internal class ControlOverlay(private val service: AccessibilityService) {
+    private val wm = service.getSystemService(WindowManager::class.java)
+    private fun dp(value: Int) = (value * service.resources.displayMetrics.density).roundToInt()
+    private fun params(touch: Boolean) = WindowManager.LayoutParams(
+        if (touch) -2 else -1, if (touch) -2 else -1,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE or
+            (if (touch) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        if (touch) y = dp(8)
+        title = "Tapwing"
+    }
+    private val layout = params(true)
+    private fun button(icon: Int, description: String, action: () -> Unit) = ImageButton(service).apply {
+        contentDescription = description
+        setImageResource(icon)
+        setColorFilter(Color.WHITE)
+        background = GradientDrawable().apply {
+            setColor(if (icon == R.drawable.ic_stop) 0xffbd3445.toInt() else 0xff35363c.toInt())
+            shape = GradientDrawable.OVAL
+        }
+        setOnClickListener { action() }
+    }
+    private val status = TextView(service).apply {
+        setTextColor(Color.WHITE)
+        textSize = 14f
+        gravity = Gravity.CENTER
+        maxLines = 2
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        maxWidth = dp(155)
+        minWidth = dp(100)
+        setPadding(dp(12),0,dp(12),0)
+        isFocusable = true
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        setOnClickListener {
+            layout.gravity = (if (layout.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.TOP)
+                Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
+            runCatching { wm.updateViewLayout(pill,layout) }
+        }
+    }
+    private val pill: LinearLayout = LinearLayout(service).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(5),dp(5),dp(5),dp(5))
+        background = GradientDrawable().apply {
+            setColor(0xff17181c.toInt())
+            cornerRadius = dp(32).toFloat()
+            setStroke(dp(1),0xff505257.toInt())
+        }
+    }
+    private val badges = object : View(service) {
+        var targets = emptyList<Control>()
+        private val origin = IntArray(2)
+        private val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = dp(14).toFloat()
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        override fun onDraw(canvas: Canvas) {
+            getLocationOnScreen(origin)
+            val radius = dp(13).toFloat()
+            if (width < radius * 2 || height < radius * 2) return
+            targets.forEachIndexed { i, item ->
+                val x = (item.left - origin[0] + radius).coerceIn(radius, width - radius)
+                val y = (item.top - origin[1] + radius).coerceIn(radius, height - radius)
+                brush.color = Color.WHITE
+                canvas.drawCircle(x,y,radius,brush)
+                brush.color = 0xff1647c6.toInt()
+                canvas.drawCircle(x,y,radius - dp(2),brush)
+                brush.color = Color.WHITE
+                canvas.drawText((i + 1).toString(),x,y - (brush.descent() + brush.ascent()) / 2,brush)
+            }
+        }
+    }
+    private val expire = Runnable { hide() }
+    fun open(pause: () -> Unit, stop: () -> Unit) {
+        pill.addView(status, -2, dp(48))
+        pill.addView(button(android.R.drawable.ic_media_pause, "Pause listening", pause), dp(48),dp(48))
+        pill.addView(button(R.drawable.ic_stop, "Stop", stop), LinearLayout.LayoutParams(dp(48),dp(48)).apply {
+            marginStart = dp(5)
+        })
+        update("Starting voice")
+        wm.addView(pill,layout)
+    }
+    fun update(value: String) {
+        status.text = value
+        status.contentDescription = "$value. Move voice bar"
+    }
+    fun show(controls: List<Control>) {
+        hide()
+        badges.targets = controls
+        wm.addView(badges,params(false))
+        badges.invalidate()
+        badges.postDelayed(expire,30000)
+    }
+    fun hide() {
+        badges.removeCallbacks(expire)
+        if (badges.parent != null) runCatching { wm.removeViewImmediate(badges) }
+        badges.targets = emptyList()
+    }
+    fun close() {
+        hide()
+        if (pill.parent != null) runCatching { wm.removeViewImmediate(pill) }
+    }
+}

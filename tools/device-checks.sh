@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 app=io.github.sundaram2021.tapwing
+adb shell cmd connectivity airplane-mode enable
+adb shell svc wifi disable
 adb install -r app-debug.apk
 adb install -r app-debug-androidTest.apk
 run_fixture() {
@@ -11,7 +13,11 @@ run_fixture() {
   grep -Fq 'INSTRUMENTATION_CODE: -1' fixture.log
 }
 adb shell pm clear "$app"
-run_fixture status
+run_fixture status -e preview true
+mkdir -p previews
+for name in home synthetic tools listening paused verified; do
+  adb exec-out run-as "$app" cat "files/$name.png" > "previews/$name.png"
+done
 adb shell pm clear "$app"
 run_fixture keyboard_offline_setup -e keyboardOnly true -e missingPack true
 adb shell pm clear "$app"

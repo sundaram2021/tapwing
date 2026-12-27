@@ -23,7 +23,7 @@ class SignInService : Service() {
             .setOngoing(true)
             .build()
         try {
-            startForeground(43, note)
+            startForeground(44, note)
             timer.postDelayed({ stopSelf(startId) }, 175_000)
         } catch (_: IllegalStateException) {
             stopSelf(startId)

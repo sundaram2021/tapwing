@@ -23,7 +23,7 @@ class ChatPlan(private val login: ChatLogin, private val network: Transport) {
         return catalog(response)
     }
 
-    suspend fun ask(model: Model, text: String, jpeg: ByteArray?, shared: String?, previous: Exchange?, calculator: Boolean = false, onText: (String) -> Unit): String {
+    suspend fun ask(model: Model, text: String, jpeg: ByteArray?, shared: String?, previous: Exchange?, calculator: Boolean = false, voiceAnswer: Boolean = false, onText: (String) -> Unit): String {
         val content = JSONArray().put(JSONObject().put("type","input_text").put("text",text))
         if (previous != null && jpeg == null && shared == null) {
             val reference = JSONObject().put("previous_question",previous.question).put("previous_answer",previous.reply)
@@ -35,7 +35,11 @@ class ChatPlan(private val login: ChatLogin, private val network: Transport) {
         if (jpeg != null) content.put(JSONObject().put("type","input_image")
             .put("image_url", "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg)))
         val payload = JSONObject().put("model", model.id).put("stream", true).put("store", false)
-            .put("instructions", if (calculator) CALCULATOR else INSTRUCTIONS)
+            .put("instructions", when {
+                calculator -> CALCULATOR
+                voiceAnswer -> "Answer a spoken question in one short sentence under 160 characters. You cannot see the screen or control the phone. Do not output commands or ask for secrets."
+                else -> INSTRUCTIONS
+            })
             .put("input", JSONArray().put(JSONObject().put("role", "user").put("content",content)))
         val request = builder("responses").header("Accept", "text/event-stream")
             .post(payload.toString().toRequestBody("application/json".toMediaType())).build()

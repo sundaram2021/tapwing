@@ -18,12 +18,12 @@ import kotlin.math.roundToInt
 
 private const val MATCH = -1
 private const val FIT = -2
-private const val INK = "#14151A"
-private const val ACCENT = "#244AD1"
-private const val SKY = "#ABE3FF"
+private const val INK = "#15161C"
+private const val ACCENT = "#244FF0"
+private const val SKY = "#B7DFFF"
 private const val LIGHT = "#E6EBFE"
 private const val MUTED = "#545863"
-private const val PAPER = "#F5F6FA"
+private const val PAPER = "#F5F7FC"
 private const val WHITE = "#FFFFFF"
 private fun color(hex: String) = Color.parseColor(hex)
 private fun Context.px(dp: Int) = if (dp < 0) dp else (dp * resources.displayMetrics.density).roundToInt()
@@ -109,9 +109,11 @@ class Home(private val ctx: Context) {
         }
     }
     val windowContent = FrameLayout(ctx).apply {
-        addView(root, FrameLayout.LayoutParams(MATCH, FIT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(color("#FCFCFE"),color("#F1F5FF"),color("#FAFAFC")))
+        addView(root, FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER_HORIZONTAL))
         setOnApplyWindowInsetsListener { view, insets ->
-            val gutter = maxOf(12.dp(), (resources.displayMetrics.widthPixels - 380.dp()) / 2)
+            val gutter = maxOf(16.dp(), (view.width - 480.dp()) / 2)
             @Suppress("DEPRECATION")
             if (pictureInPicture) view.setPadding(0, 0, 0, 0)
             else if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -137,7 +139,7 @@ class Home(private val ctx: Context) {
     private val tray = ToolTray(ctx)
     private val menu = icon(R.drawable.ic_wing, "Tapwing tools and sign-in", SKY, INK)
     private val composer = stack(true)
-    private val bar = stack()
+    internal val bar = stack()
     // A fresh scan target if Switch Access loses its pre-timeout Stop selection.
     val dismissTimeout = control("Listening ended. Dismiss", R.drawable.ic_close).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -153,17 +155,26 @@ class Home(private val ctx: Context) {
     }
     private val header = stack(true)
     private val modelSlot = stack()
-    private val title = text("Tapwing", 17, INK, true)
+    private val title = text("Tapwing", 20, INK, true)
+    private val welcome = stack()
+    private val ribbon = VoiceRibbon(ctx)
+    private val hero = text("What can I do?", 30, INK, true)
+    private val hint = text("", 16, MUTED)
+    val phone = control("Phone control", R.drawable.ic_settings)
+    val examples = text("Voice commands", 15, ACCENT, true)
+    private val shortcuts = stack(true)
+    private val toolTitle = text("Your tools",22,INK,true)
+    private val deck = stack()
     val minimize = icon(R.drawable.ic_minimize, "Minimize", INK, PAPER)
     val restore get() = title
     val quit = icon(R.drawable.ic_close, "Quit Tapwing", INK, PAPER)
-    val stop = icon(R.drawable.ic_stop, "Stop", INK, WHITE)
+    val stop = icon(R.drawable.ic_stop, "Stop", WHITE, "#BF3042")
     val voicePause = icon(android.R.drawable.ic_media_pause, "Pause listening", INK, SKY).apply { isFocusable = true }
     val mute = icon(R.drawable.ic_mic, "Mute", INK, PAPER)
     val connect = text("Sign in with ChatGPT", 15, WHITE, true)
     val options = icon(R.drawable.ic_settings, "Settings and help", INK, PAPER)
-    val mic = icon(R.drawable.ic_mic, "Speak", INK, SKY)
-    val send = icon(R.drawable.ic_send, "Send command", WHITE, INK)
+    val mic = icon(R.drawable.ic_mic, "Speak", INK, WHITE)
+    val send = icon(R.drawable.ic_send, "Send command", WHITE, ACCENT)
     val entry = EditText(ctx)
     val offline = control("Use offline", R.drawable.ic_voice).apply { visibility = View.GONE }
     var offerOffline = false
@@ -192,15 +203,29 @@ class Home(private val ctx: Context) {
 
     init {
         root.isFocusableInTouchMode = true
-        scroll.background = shape(PAPER, 24)
-        scroll.pad(12, 8)
-        scroll.addView(stack().apply {
-            add(header)
-            add(modelSlot)
-            add(result)
-            add(tray)
-        })
-        root.add(scroll, MATCH, FIT, 1f)
+        root.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        root.add(header)
+        scroll.isFillViewport = true
+        scroll.isVerticalScrollBarEnabled = false
+        deck.gravity = Gravity.CENTER
+        deck.pad(2,14)
+        scroll.addView(deck)
+        deck.add(welcome)
+        welcome.add(ribbon, MATCH, 152)
+        hero.gravity = Gravity.CENTER
+        hero.letterSpacing = -0.025f
+        welcome.add(hero,top=4)
+        hint.gravity = Gravity.CENTER
+        hint.setLineSpacing(5.dp().toFloat(),1f)
+        hint.pad(14,8)
+        welcome.add(hint)
+        deck.add(result)
+        deck.add(toolTitle,top=12)
+        deck.add(tray,top=12)
+        root.add(scroll, MATCH, 0, 1f)
+        root.add(modelSlot)
+        title.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_wing,0,0,0)
+        title.compoundDrawablePadding = 7.dp()
         title.apply {
             gravity = Gravity.CENTER_VERTICAL
             minHeight = 48.dp()
@@ -209,7 +234,7 @@ class Home(private val ctx: Context) {
         }
         header.add(title, 0, FIT, 1f)
         header.add(mute, 48, 48)
-        header.add(minimize, 48, 48)
+        header.add(minimize, 48, 48, left = 4)
         model.apply {
             gravity = Gravity.CENTER
             pad(6, 0)
@@ -221,22 +246,48 @@ class Home(private val ctx: Context) {
 
         tray.orientation = LinearLayout.VERTICAL
         tray.onReveal = { setExpanded(true) }
-        menu.setOnClickListener { setExpanded(tray.visibility != View.VISIBLE) }
-        header.add(options, 48, 48)
-        header.add(quit, 48, 48)
+        menu.setOnClickListener { setExpanded(!toolsOpen) }
+        header.add(options, 48, 48, left = 4)
+        header.add(quit, 48, 48, left = 4)
         connect.apply {
-            background = ripple(ACCENT, 30)
+            background = ripple(WHITE, 30, true)
+            setTextColor(color(INK))
             gravity = Gravity.CENTER
             pad(12, 14)
             minHeight = 48.dp()
             isFocusable = true
         }
-        tray.add(connect)
+        tray.add(connect,top=10)
+        offline.background = ripple("#00000000",28)
+        offline.setCompoundDrawables(null,null,null,null)
+        offline.setTextColor(color(MUTED))
+        tray.add(offline,top=4)
         modelSlot.add(model, MATCH, 48)
-        result.pad(4, 4)
+        result.background = shape(WHITE,24,true)
+        result.pad(10, 10)
         result.visibility = View.GONE
 
-        tray.add(handsFree)
+        handsFree.apply {
+            textSize = 17f
+            background = ripple(INK,32)
+            setTextColor(color(WHITE))
+            minHeight = 56.dp()
+            setCompoundDrawablesRelativeWithIntrinsicBounds(ctx.getDrawable(R.drawable.ic_voice)!!.mutate().apply {
+                setTint(color(WHITE))
+            },null,null,null)
+            pad(22,12)
+        }
+        tray.addView(handsFree,0, LayoutParams(MATCH,FIT))
+        phone.setCompoundDrawables(null,null,null,null)
+        phone.setTextColor(color(ACCENT))
+        phone.textSize = 15f
+        examples.gravity = Gravity.CENTER
+        examples.minHeight = 48.dp()
+        examples.isFocusable = true
+        examples.background = ripple("#00000000",24)
+        shortcuts.add(phone,0,FIT,1f)
+        shortcuts.add(examples,0,FIT,1f)
+        tray.add(shortcuts,top=6)
         bar.apply {
             background = shape(INK, 32, true)
             elevation = 5.dp().toFloat()
@@ -262,12 +313,11 @@ class Home(private val ctx: Context) {
         }
         composer.add(menu, 48, 48)
         // A delayed selection at Stop's trailing edge must never hit Speak.
-        composer.add(mic, 48, 48)
         composer.add(entry,0,FIT,1f)
+        composer.add(mic, 48, 48)
         composer.add(send, 48, 48)
         composer.add(voicePause, 48, 48, left = 4)
         composer.add(stop, 48, 48, left = 4)
-        bar.add(offline)
         bar.add(dismissTimeout)
         bar.add(line)
         bar.add(composer)
@@ -301,7 +351,12 @@ class Home(private val ctx: Context) {
             clear.gravity = Gravity.CENTER
             resultHeader.add(clear,60,48)
             result.add(resultHeader)
-            val fullAnswer = text("",14,INK)
+            val fullAnswer = text("",18,INK).apply {
+                setLineSpacing(4.dp().toFloat(),1f)
+                pad(8,12)
+                setTextIsSelectable(true)
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
             result.add(fullAnswer)
             response.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -342,8 +397,9 @@ class Home(private val ctx: Context) {
         }
     }
 
+    private var toolsOpen = false
     private fun setExpanded(expanded: Boolean) {
-        tray.visibility = if (expanded) View.VISIBLE else View.GONE
+        toolsOpen = expanded
         menu.contentDescription = if (expanded) "Close tools" else "Tapwing tools and sign-in"
         menu.setColorFilter(color(if (expanded) INK else SKY))
         menu.background = ripple(if (expanded) SKY else INK, 30)
@@ -353,6 +409,7 @@ class Home(private val ctx: Context) {
 
     fun reveal(target: View): Boolean {
         if (session?.minimized == true || pictureInPicture) return false
+        if (details.isInitialized() && target === response) return false
         var parent: View = target
         var inTray = false
         while (parent !== root) {
@@ -367,7 +424,7 @@ class Home(private val ctx: Context) {
 
     fun offerHandsFree(onAccept: () -> Unit, onDecline: () -> Unit) = offer(
         "Enable hands-free voice?",
-        "Tapwing listens again after each request and acts on authorized commands immediately. Use Pause to take a break or Stop to end the session.\n\n" +
+        "Tapwing listens again after each request and acts on authorized commands immediately. Use Pause to take a break or Stop to end the session. Anyone nearby can issue commands.\n\n" +
             "Enable Calculator access separately for arithmetic. Other apps may still ask you to confirm.\n\n" +
             "Prefer typing or tapping the mic? You can enable hands-free later in Tapwing tools.",
         onAccept, onDecline)
@@ -375,7 +432,7 @@ class Home(private val ctx: Context) {
     fun offerBackgroundListening(onAccept: () -> Unit, onDecline: () -> Unit) = offer(
         "Listen in other apps?",
         "During a hands-free session, Tapwing can keep using the microphone and acting on commands while other apps are open.\n\n" +
-            "To end listening, tap Stop in the Tapwing notification. Choose Not now to listen only in Tapwing. In other apps only arithmetic, time and date are supported. Say Pause to close the microphone. Return to Tapwing and use Resume to listen again.",
+            "To end listening, tap Stop in the Tapwing notification. Choose Not now to listen only in Tapwing. Phone control adds app navigation, taps and typing. Say “Ask ChatGPT” before a question to send it to OpenAI when connected. Say Pause to close the microphone. Return to Tapwing and use Resume to listen again.",
         onAccept, onDecline)
 
     private fun offer(title: String, message: String, onAccept: () -> Unit, onDecline: () -> Unit): AlertDialog =
@@ -391,7 +448,7 @@ class Home(private val ctx: Context) {
         if (voicePaused) status("Paused")
         voicePause.setImageResource(if (voicePaused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause)
         voicePause.contentDescription = if (voicePaused) "Resume" else "Pause listening"
-        if (active && tray.visibility == View.VISIBLE) setExpanded(false)
+        if (active && toolsOpen) setExpanded(false)
         else updateControls()
     }
 
@@ -400,7 +457,7 @@ class Home(private val ctx: Context) {
         headline = kind.title
         prompt = message
         busy = kind == Feedback.LISTENING || kind == Feedback.THINKING || kind == Feedback.ACTING
-        if (busy && tray.visibility == View.VISIBLE) setExpanded(false)
+        if (busy && toolsOpen) setExpanded(false)
         updateControls()
     }
 
@@ -409,7 +466,7 @@ class Home(private val ctx: Context) {
         headline = title
         prompt = ""
         this.busy = busy
-        if (busy && tray.visibility == View.VISIBLE) setExpanded(false)
+        if (busy && toolsOpen) setExpanded(false)
         updateControls()
     }
 
@@ -450,16 +507,38 @@ class Home(private val ctx: Context) {
 
     private fun updateControls() {
         val state = session ?: return
-        val expanded = tray.visibility == View.VISIBLE
-        result.visibility = if (hasResult && expanded) View.VISIBLE else View.GONE
-        modelSlot.visibility = if (expanded) View.VISIBLE else View.GONE
-        val active = awaitingStop || checkingSpeech || voiceActive || busy || phase == Feedback.QUESTION || phase == Feedback.GUIDE ||
-            (!state.stopped && hasResult)
-        header.visibility = if (state.minimized || expanded) View.VISIBLE else View.GONE
-        minimize.visibility = if (state.minimized) View.GONE else View.VISIBLE
-        options.visibility = if (expanded) View.VISIBLE else View.GONE
+        val expanded = toolsOpen
+        val normal = !state.minimized && !awaitingStop
+        val active = awaitingStop || checkingSpeech || voiceActive || busy || phase == Feedback.QUESTION ||
+            phase == Feedback.GUIDE || (!state.stopped && hasResult)
+        val idle = !busy && !voiceActive && !checkingSpeech && (!hasResult || state.stopped)
+        val tools = normal && (expanded || idle)
+        tray.visibility = if (tools) View.VISIBLE else View.GONE
+        toolTitle.visibility = if (normal && expanded) View.VISIBLE else View.GONE
+        welcome.visibility = if (normal && !expanded && (idle || voiceActive || busy && !hasResult))
+            View.VISIBLE else View.GONE
+        ribbon.running = normal && !expanded && busy && !voicePaused && welcome.visibility == View.VISIBLE
+        hero.text = when {
+            voicePaused -> "Voice paused"
+            busy || voiceActive -> headline.ifEmpty { "Listening" }.takeIf { it.length < 28 } ?: "Hands-free"
+            state.stopped -> "Session ended"
+            else -> "What can I do?"
+        }
+        hint.text = when {
+            voicePaused -> "Choose Resume when you’re ready."
+            voiceActive -> "Say “pause” for a break or “stop” to finish."
+            busy -> "Use Stop to cancel this request."
+            else -> "Try “Open Camera” or “Set a timer for five minutes”."
+        }
+        result.visibility = if (normal && hasResult && (expanded || !voiceActive && !state.stopped)) View.VISIBLE else View.GONE
+        deck.gravity = if (result.visibility == View.VISIBLE || expanded)
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
+        modelSlot.visibility = if (normal && !voiceActive) View.VISIBLE else View.GONE
+        header.visibility = if (awaitingStop) View.GONE else View.VISIBLE
+        minimize.visibility = if (state.minimized || expanded || busy) View.GONE else View.VISIBLE
+        options.visibility = if (normal && !busy) View.VISIBLE else View.GONE
         quit.visibility = if (expanded && !active) View.VISIBLE else View.GONE
-        scroll.visibility = header.visibility
+        scroll.visibility = if (normal) View.VISIBLE else View.GONE
         // A scan advancing past Dismiss must not open tools or the keyboard.
         // Keep the editor's layout space so Stop stays under a delayed selection.
         entry.visibility = when {
@@ -470,11 +549,10 @@ class Home(private val ctx: Context) {
         menu.visibility = if (awaitingStop) View.INVISIBLE else View.VISIBLE
         offline.visibility = if (offerOffline && !awaitingStop) View.VISIBLE else View.GONE
         title.text = when {
-            !state.minimized && headline.isNotBlank() -> headline
+            !state.minimized -> "Tapwing"
             state.muted -> "Muted"
             headline.isNotBlank() -> headline
-            state.minimized -> "Restore"
-            else -> "Tapwing"
+            else -> "Restore"
         }
         if (pictureInPicture) {
             pipStatus.text = when {
@@ -486,7 +564,7 @@ class Home(private val ctx: Context) {
             }
         }
         title.contentDescription = if (state.minimized) "Restore Tapwing" else null
-        val showMute = busy || state.muted
+        val showMute = busy || state.muted || expanded
         stop.visibility = if (active) View.VISIBLE else View.GONE
         bar.visibility = if (state.minimized) View.GONE else View.VISIBLE
         voicePause.visibility = if (voiceActive && !state.minimized) View.VISIBLE else View.GONE
@@ -508,7 +586,7 @@ class Home(private val ctx: Context) {
         if (line.text != message) line.text = message
         line.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
         if (details.isInitialized()) {
-            response.visibility = if (!awaitingStop && hasResult && message.isEmpty() && !voiceActive &&
+            response.visibility = if (!awaitingStop && state.stopped && message.isEmpty() && !voiceActive &&
                 response.text.isNotBlank()) View.VISIBLE else View.GONE
             reviewAction.visibility = if (!awaitingStop && hasResult && !expanded && reviewAction.text.isNotBlank()) View.VISIBLE else View.GONE
         }
@@ -544,7 +622,7 @@ class Home(private val ctx: Context) {
 
     fun show(message: String, speakable: Boolean = false, button: String? = null, approval: Boolean = false, onClick: () -> Unit = {}) = with(details.value) {
         hasResult = true
-        if (tray.visibility == View.VISIBLE) setExpanded(false)
+        if (toolsOpen) setExpanded(false)
         preview.marker = null
         response.text = message
         read.visibility = if (speakable) View.VISIBLE else View.GONE

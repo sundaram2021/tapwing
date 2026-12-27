@@ -106,6 +106,11 @@ class HandsFree(
         }
     }
 
+    private val phone = PhoneAccess.connected.takeIf { prefs.getBoolean(PhoneAccess.ENABLED,false) }
+    private fun announce(message: String) {
+        status(message)
+        phone?.update(this, message)
+    }
     private val connected = prefs.getBoolean("cloud", false)
     private var guidanceGiven = false
     private val stopToken = Regex("""(?<!\p{L})stop(?!\p{L})""", RegexOption.IGNORE_CASE)
@@ -165,6 +170,11 @@ class HandsFree(
         } catch (_: RuntimeException) {
             return end(true, "Could not monitor microphone access.")
         }
+        if (prefs.getBoolean(PhoneAccess.ENABLED,false) && phone?.attach(this,
+                { if (scope.isActive) end(true, "Paused") },
+                { if (scope.isActive) end(false, "Stopped") }) != true) {
+            return end(true, "Enable Tapwing Phone control in Android Accessibility, then resume.")
+        }
         screenOff.start(context)
         input.onSpeech = speech@{
             if (!scope.isActive || accessLost.get()) return@speech
@@ -199,7 +209,7 @@ class HandsFree(
                 interrupted = false
                 busy = true
                 scope.launch { guide("Request canceled. $correction", prompt = true) }
-            } else if (!busy) status("Listening")
+            } else if (!busy) announce("Listening")
         }
         handler.postDelayed(timeout, 6000)
         input.listen({ if (!finished && scope.isActive) { input.onSpeech(); control(it) } }, { phrase ->
@@ -221,7 +231,7 @@ class HandsFree(
             }
             if (!busy) {
                 busy = true
-                status("Starting voice controls")
+                announce("Starting voice controls")
                 watchRequest()
                 val request = speechRevision
                 action = scope.launch(start = CoroutineStart.LAZY) {
@@ -283,7 +293,7 @@ class HandsFree(
         action = null
         busy = false
         monitor?.cancel()
-        if (ready && !pendingSpeech) status("Listening")
+        if (ready && !pendingSpeech) announce("Listening")
     }
 
     private suspend fun execute(text: String, request: Long, correcting: Boolean) {
@@ -296,6 +306,44 @@ class HandsFree(
             "clear", "clear calculator" -> return guide(
                 "I can’t erase Calculator input. ${CalculatorFailure.RECOVERY}",
                 prompt = true)
+        }
+        val device = PhoneCommand.parse(text)
+        if (device !is PhoneCommand.Confirm && device !is PhoneCommand.Target)
+            phone?.discard(this)
+        if (device is PhoneCommand.Ask) {
+            if (!connected || model == null) return guide("Connect ChatGPT and select a model first.")
+            guidanceGiven = false
+            announce("Asking ChatGPT")
+            val result = try {
+                withTimeoutOrNull(25000) {
+                    chat.ask(model,device.question,null,null,null,voiceAnswer = true) {}
+                } ?: "ChatGPT timed out."
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (issue: ConnectionIssue) {
+                return recoveryPrompt(issue)
+            } catch (_: Exception) {
+                "Could not reach ChatGPT."
+            }
+            currentCoroutineContext().ensureActive()
+            if (request == speechRevision && allowed()) speak(result.take(180))
+            return
+        }
+        if (device != null && phone != null) {
+            guidanceGiven = false
+            val result = try {
+                phone.runCommand(this,device) {
+                    request == speechRevision && ready && !pendingSpeech && allowed()
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: RuntimeException) {
+                phone.discard(this)
+                "Could not finish. Check the current app."
+            }
+            currentCoroutineContext().ensureActive()
+            if (request == speechRevision) speak(result)
+            return
         }
         val calculation = Calculation.parse(text)
         val step = if (calculation == null) TaskPlan.parse(text)?.singleOrNull() else null
@@ -310,14 +358,14 @@ class HandsFree(
                         ?: return speak("Enable Tapwing Calculator access in Android settings.")
                     if (!canPress || request != speechRevision) return speak("Calculation interrupted. Nothing entered.")
                     if (connected && model != null) {
-                        status("Asking ChatGPT")
+                        announce("Asking ChatGPT")
                         val reply = withTimeoutOrNull(12000) { validate(model, text) }
                             ?: return speak("ChatGPT timed out. Nothing entered.")
                         currentCoroutineContext().ensureActive()
                         if (request != speechRevision) return
                         if (!calculation.authorized(reply)) return speak("The calculation did not match. Nothing entered.")
                     }
-                    status("Checking Calculator")
+                    announce("Checking Calculator")
                     if (!canPress || request != speechRevision) return speak("Calculation interrupted. Nothing entered.")
                     val actual = access(calculation) { canPress && request == speechRevision }
                     "Calculator shows $actual."
@@ -328,6 +376,8 @@ class HandsFree(
                     java.text.DateFormat.getDateInstance().format(Date())
                 calculation != null -> "Allow Calculator in optional access first."
                 correcting || text.contains("meant", ignoreCase = true) -> return guide(correction, prompt = true)
+                phone != null -> return guide("Try go home, open Camera or show numbers.")
+                device != null -> return guide("Turn on Phone control to use this command.")
                 else -> return guide("Ask for a calculation, time or date.")
             }
         } catch (failure: CalculatorFailure) {
@@ -365,7 +415,7 @@ class HandsFree(
         handler.removeCallbacks(listen)
         recover(issue)
         if (!scope.isActive) return
-        status(issue.hint)
+        announce(issue.hint)
         handler.postDelayed(recoveryDeadline, 15000)
         output.read(issue.hint, ::playbackEnded, ::playbackEnded)
     }
@@ -382,7 +432,7 @@ class HandsFree(
         action = null
         while (pendingSpeech) delay(25)
         if (!allowed()) return end(true, "Access ended")
-        status(message)
+        announce(message)
         handler.postDelayed(readTimeout, 15000)
         lastReadback = words(message)
         output.read(message, {
@@ -391,7 +441,7 @@ class HandsFree(
             if (prompt) {
                 // The recognizer is already armed. Accept the answer immediately after the prompt.
                 busy = false
-                if (ready && !pendingSpeech) status("Listening")
+                if (ready && !pendingSpeech) announce("Listening")
                 return@read
             }
             // Keep the recognizer alive until any overlapping Stop has a final result.
@@ -400,7 +450,7 @@ class HandsFree(
                 while (pendingSpeech) delay(25)
                 monitor?.cancel()
                 busy = false
-                if (ready) status("Listening")
+                if (ready) announce("Listening")
             }
         }, {
             if (!scope.isActive) return@read
@@ -417,6 +467,7 @@ class HandsFree(
         if (!scope.isActive) return
         supersede()
         scope.cancel()
+        phone?.detach(this)
         handler.removeCallbacksAndMessages(null)
         if (input is Voice) input.close() else input.stop()
         if (output is Voice) output.close() else output.stop()

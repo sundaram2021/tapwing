@@ -477,12 +477,19 @@ class DeviceChecks : Instrumentation() {
                 return
             }
             val root = activity.window.decorView
+            if (argumentsForPreview) runOnMainSync {
+                val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+                root.draw(Canvas(bitmap))
+                targetContext.openFileOutput("home.png", 0).use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
+                bitmap.recycle()
+            }
             val checks = runCatching {
                 val failures = mutableListOf<String>()
                 runOnMainSync {
                     runCatching {
                         fun find(title: String) = root.items().filterIsInstance<TextView>().first { it.text.toString() == title }
-                        check(!find("Sign in with ChatGPT").isShown && !find("Hands-free").isShown)
+                        check(find("Sign in with ChatGPT").isShown && find("Hands-free").isShown)
+                        check(find("Phone control").isShown && find("Voice commands").isShown)
                         check(root.items().single { it.contentDescription == "Speak" }.isShown)
                         root.items().single { it.contentDescription == "Tapwing tools and sign-in" }.performClick()
                         val signIns = root.items().filterIsInstance<TextView>().filter {
@@ -963,6 +970,16 @@ class DeviceChecks : Instrumentation() {
             sendKeyDownUpSync(code)
             waitForIdleSync()
         }
+        fun waitForFocus(expected: Boolean) {
+            val until = SystemClock.elapsedRealtime() + 5000
+            do {
+                var matches = false
+                runOnMainSync { matches = activity.hasWindowFocus() == expected }
+                if (matches) return
+                SystemClock.sleep(50)
+            } while (SystemClock.elapsedRealtime() < until)
+            error("Speech setup focus never changed to $expected")
+        }
         fun focus(label: String) {
             repeat(12) {
                 var found = false
@@ -989,8 +1006,9 @@ class DeviceChecks : Instrumentation() {
                 key(KeyEvent.KEYCODE_ENTER)
                 focus("Speech setup")
                 key(KeyEvent.KEYCODE_ENTER)
-                check(!activity.hasWindowFocus())
+                waitForFocus(false)
                 key(KeyEvent.KEYCODE_BACK)
+                waitForFocus(true)
                 runOnMainSync { activity.retrySpeech(false) }
                 focus("Speech setup")
                 check(activity.hasWindowFocus() && ListeningService.active == null)
@@ -1035,8 +1053,10 @@ class DeviceChecks : Instrumentation() {
             }
             focus("Speech setup")
             key(KeyEvent.KEYCODE_ENTER)
-            check(!activity.hasWindowFocus() && input.starts == 1)
+            waitForFocus(false)
+            check(input.starts == 1)
             key(KeyEvent.KEYCODE_BACK)
+            waitForFocus(true)
             check(input.starts == 1 && !prefs.getBoolean("cloud", false))
             results.putString("missing_language_setup", "PASS")
         } finally {
@@ -1064,7 +1084,7 @@ class DeviceChecks : Instrumentation() {
         home.renderSession(idle)
         check(home.mic.visibility == View.VISIBLE && home.stop.visibility == View.GONE)
         capture(home, "synthetic", 360)
-        check(home.root.height <= 80 * density && home.send.visibility == View.GONE)
+        check(home.bar.height <= 80 * density && home.handsFree.height >= 48 * density && home.send.visibility == View.GONE)
         check(home.entry.height >= 48 * density && home.mic.width >= 48 * density)
         home.root.items().single { it.contentDescription == "Tapwing tools and sign-in" }.performClick()
         capture(home, "tools", 320)
@@ -1074,18 +1094,20 @@ class DeviceChecks : Instrumentation() {
         home.showHandoff("")
         home.entry.setText("create poster")
         capture(home, "handoff", 296)
-        check(home.response.visibility == View.VISIBLE && home.response.lineCount == 1)
-        check(home.response.layout.getEllipsisCount(0) == 0)
+        val handoff = home.root.items().filterIsInstance<TextView>().single {
+            it.visibility == View.VISIBLE && it.text.toString() == "Check the result in the other app."
+        }
+        check(handoff.layout.getEllipsisCount(0) == 0)
         check(home.send.visibility == View.VISIBLE && home.stop.visibility == View.VISIBLE)
         fun checkReply(message: String, name: String, verified: Boolean) {
             home.show(message)
             if (verified) home.feedback(Feedback.VERIFIED, message)
             capture(home, name, 296)
             val reply = home.root.items().filterIsInstance<TextView>()
-                .single { it.visibility == View.VISIBLE && it.text.toString() == message && it.parent == home.response.parent }
+                .single { it.visibility == View.VISIBLE && it.text.toString() == message && it.parent != home.response.parent }
             check(reply.lineCount in 1..3 && reply.layout.getEllipsisCount(reply.lineCount - 1) == 0)
             check(reply.layout.getLineEnd(reply.lineCount - 1) == message.length)
-            check(home.root.height <= 120 * density)
+            check(home.bar.height <= 120 * density)
         }
         checkReply("Try “open Camera”, “volume 30%” or “timer five minutes”.", "help", false)
         checkReply("Verified move to Sun 27 Dec 10:30\nSynthetic Privacy Check · TapwingSynthetic", "move", true)
@@ -1097,7 +1119,7 @@ class DeviceChecks : Instrumentation() {
         home.status("Listening…", "Private partial transcript", true)
         capture(home, "listening", 296)
         check(!status("Private partial transcript") && home.entry.text.isEmpty())
-        check(home.root.height <= 84 * density && home.voicePause.visibility == View.VISIBLE) {
+        check(home.bar.height <= 84 * density && home.voicePause.visibility == View.VISIBLE) {
             "Bar height ${home.root.height / density}dp; pause visibility ${home.voicePause.visibility}"
         }
         check(home.voicePause.width >= 48 * density && home.stop.width >= 48 * density)
@@ -1138,7 +1160,7 @@ class DeviceChecks : Instrumentation() {
         check(home.restore.text == "Muted" && home.restore.isClickable)
         check(home.mute.contentDescription == "Unmute" && home.stop.visibility == View.VISIBLE)
         check(home.stop.width >= 48 * density && home.stop.right <= home.root.width)
-        check(home.root.height < 120 * density)
+        check(home.bar.visibility == View.GONE && home.restore.height >= 48 * density)
         home.setPictureInPicture(true)
         check(home.root.visibility == View.GONE)
         check(home.windowContent.items().none { it.contentDescription == "Local screen preview" })

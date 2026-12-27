@@ -74,6 +74,7 @@ open class MainActivity : Activity() {
     private var paused = false
     private var setup = false
     private var voiceRequested = false
+    private val phoneSetup by lazy { PhoneSetup(this,tasks) }
     private var crossApp = false
     private var microphoneLease = false
     private var readiness: android.os.ResultReceiver? = null
@@ -181,7 +182,7 @@ open class MainActivity : Activity() {
         ui.quit.setOnClickListener { quit() }
         ui.renderSession(session.state)
         ui.options.setOnClickListener { endTalk(); options() }
-        ui.model.setOnClickListener { endTalk(); pickModel() }
+        ui.model.setOnClickListener { endTalk(); if (models.isEmpty()) signIn(false) else pickModel() }
         ui.onText = { sharedText?.let { info("Shared text",it) } }
         ui.onPreview = { attachment?.let { image ->
             enlarged = AlertDialog.Builder(this).setView(ScreenPreview(this).apply {
@@ -190,7 +191,16 @@ open class MainActivity : Activity() {
                 adjustViewBounds = true
             }).setPositiveButton("Close",null).setOnDismissListener { enlarged = null }.show()
         } }
-        ui.handsFree.setOnClickListener { askHandsFree() }
+        ui.phone.setOnClickListener {
+            cancelSession()
+            phoneSetup.open { startAcrossApps() }
+        }
+        ui.examples.setOnClickListener { endTalk(); commandHelp() }
+        ui.handsFree.setOnClickListener {
+            if (prefs.getBoolean("enabled",false) && !session.state.muted) {
+                if (!automatic) resumeVoice()
+            } else askHandsFree()
+        }
         ui.voicePause.setOnClickListener {
             if (paused) resumeVoice() else pauseHandsFree()
         }
@@ -250,6 +260,11 @@ open class MainActivity : Activity() {
                 }
                 if (accountGeneration == generation) {
                     session.update(signedIn = connected)
+                    if (connected && selected == null && prefs.getBoolean("cloud",false)) {
+                        val id = prefs.getString("modelId", null)
+                        val label = prefs.getString("modelLabel", null)
+                        if (!id.isNullOrBlank() && !label.isNullOrBlank()) selectModel(Model(id,label))
+                    }
                     if (foreground && !busy() && (connected || prefs.getBoolean("enabled",false))) onboard()
                 }
             }
@@ -337,7 +352,16 @@ open class MainActivity : Activity() {
             selectModel(models[i])
             ui.show("Model selected. Ask a new question.")
             d.dismiss()
-            ui.root.post { if (foreground) onboard() }
+            ui.root.post {
+                if (foreground && !cloudConsent) {
+                    confirm("Use your ChatGPT plan?", "New questions go to OpenAI with the previous eligible exchange and use your ChatGPT allowance or credits. Local phone controls stay on this device.", "Enable") {
+                        prefs.edit().putBoolean("cloud",true).apply()
+                        cloudConsent = true
+                        ui.offerOffline = false
+                        ui.reset()
+                    }
+                } else if (foreground) onboard()
+            }
         }.setPositiveButton("Refresh") { _,_ -> signIn(false) }.setNegativeButton("Close",null).show()
     }
 
@@ -348,6 +372,7 @@ open class MainActivity : Activity() {
         }
         rejectedModel = null
         selected = item
+        prefs.edit().putString("modelId",item.id).putString("modelLabel",item.name).apply()
         cloudConsent = prefs.getBoolean("cloud",false)
         ui.account("ChatGPT", "${item.name}  ▾")
     }
@@ -397,6 +422,7 @@ open class MainActivity : Activity() {
         }
         memory.clear()
         selected = null
+        prefs.edit().remove("modelId").remove("modelLabel").apply()
         if (issue.needsSignIn) {
             models = emptyList()
             session.update(signedIn = false)
@@ -418,11 +444,23 @@ open class MainActivity : Activity() {
         }
     }
 
+    private fun commandHelp() = info("Voice commands",
+        "On this phone\n“Open Camera”\n“Timer five minutes”\n“Set volume to 30 percent”\n“Maps coffee nearby”\n“Text 5551234 On my way”\n\n" +
+        "With Phone control and hands-free\n“Go home” · “Go back” · “Recent apps”\n“Show numbers” · “Tap two” · “Confirm tap”\n“Point to Search” · “Read controls”\n“Scroll down” · “Scroll up”\n“Type hello” · “Confirm typing”\n\n" +
+        "With a connected model\n“Ask ChatGPT why the sky is blue”\n\nSay “pause” to close the mic or “stop” to end the session.")
+
+    private fun startAcrossApps() {
+        if (session.state.muted) return toast("Unmute to start hands-free.")
+        if (prefs.getBoolean("enabled",false) && prefs.getBoolean("cross",false)) resumeVoice()
+        else setupDialog = ui.offerBackgroundListening({ configureAccess(true,true) }, { ui.status() })
+    }
+
     private fun options() {
         val items = listOfNotNull(
             "Commands and examples", "Privacy and data", "Forget ChatGPT connection", "Add Quick Settings tile", "Clear current task",
             if (session.state.muted) "Unmute" else "Mute",
             "Set up optional access",
+            "Phone control", "Hands-free setup",
             if (selected != null || prefs.getBoolean("cloud", false)) "Use offline commands only" else null
         )
         AlertDialog.Builder(this).setTitle("Tapwing").setItems(items.toTypedArray()) { _, i ->
@@ -451,7 +489,9 @@ open class MainActivity : Activity() {
                 5 -> toggleMute()
                 6 -> configureAccess(prefs.getBoolean("enabled",false),prefs.getBoolean("cross",false),
                     startVoice = !prefs.getBoolean("paused",false))
-                7 -> useLocalMode()
+                7 -> phoneSetup.open { startAcrossApps() }
+                8 -> askHandsFree()
+                9 -> useLocalMode()
             }
         }.show()
     }
@@ -525,6 +565,11 @@ open class MainActivity : Activity() {
         super.onResume()
         foreground = true
         browserReturn?.invoke()
+        ui.phone.text = when {
+            !prefs.getBoolean(PhoneAccess.ENABLED,false) -> "Phone control"
+            PhoneAccess.connected == null -> "Finish setup"
+            else -> "Phone control ✓"
+        }
         if (pendingMic) {
             pendingMic = false
             if (session.canListen) microphone()
@@ -918,6 +963,12 @@ open class MainActivity : Activity() {
             }
         }
         if (guideControl(request)) return
+        val phoneCommand = PhoneCommand.parse(request)
+        if (phoneCommand != null && phoneCommand !is PhoneCommand.Launch && phoneCommand !is PhoneCommand.Ask) {
+            val message = "Use hands-free in other apps for that command."
+            ui.show(message,button = "Phone control") { endTalk(); phoneSetup.open { startAcrossApps() } }
+            return feedback(Feedback.QUESTION,message)
+        }
         TaskPlan.parse(request)?.let { return runSteps(it) }
         localReply(request)?.let {
             ui.show(it,true)
@@ -1125,6 +1176,8 @@ open class MainActivity : Activity() {
 
     private fun guideControl(request: String): Boolean {
         val (target,hint) = when (request.trimEnd('?', '.').lowercase()) {
+            "where is phone control" -> ui.phone to "Choose apps here"
+            "where is hands free", "where is hands-free" -> ui.handsFree to "Set up voice here"
             "where do i type", "how do i switch to typing" -> ui.entry to "Tap here to type"
             else -> return false
         }
@@ -1148,7 +1201,7 @@ open class MainActivity : Activity() {
     private fun onboard() {
         if (this is SelectionActivity || automatic || setup || paused || session.state.stopped ||
             sharedText != null || attachment != null || setupDialog?.isShowing == true) return
-        if (!prefs.contains("enabled")) askHandsFree()
+        if (!prefs.contains("enabled") && selected != null) askHandsFree()
         else if (prefs.getBoolean("enabled",false)) {
             paused = true
             ui.voiceMode(true, true)
