@@ -76,6 +76,8 @@ adb shell settings put global animator_duration_scale 1
 run_fixture phone_stop -e phoneOnly true
 wait
 grep -Fq "continuous_floating_search=PASS" fixture.log || failed=1
+grep -Fq "keyboard_search=PASS" fixture.log || failed=1
+grep -Fq "cancel_before_launch=PASS" fixture.log || failed=1
 grep -Fq "one_command_visible_search=PASS" fixture.log || failed=1
 grep -Fq "floating_answer=PASS" fixture.log || failed=1
 grep -Fq "floating_back=PASS" fixture.log || failed=1

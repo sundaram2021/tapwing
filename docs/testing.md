@@ -1,10 +1,10 @@
 # Verification and performance
 
-## 0.6.0 floating voice
+## 0.7.0 floating voice
 
 CI verifies the signatures and hashes of two optimized APKs and launches them on API 35. The Float smoke test opens a separate application from the main screen and checks the picture-in-picture fallback. A separate Control fixture uses debug instrumentation with the real Accessibility service, operating system windows and an offline test package.
 
-The Control fixture checks the cursor before dispatching taps, text edits and scrolls. It opens the floating panel, pauses, rejects a stale transcript, resumes from the mic and launches a second test activity by its exact name. The test dictates “Search here for Dune”, confirms the search, verifies the target app changed its result, then checks that recognition rearms. It also tests Go back. A separate pass taps Floating voice on the home screen, accepts listening, verifies that the full activity becomes invisible outside picture-in-picture, pauses and resumes from the icon, and opens the test app from the background. Stop must remove the mic and service. Speech input and readback callbacks are synthetic. The test does not log in or send any queries to Google.
+The Live fixture exercises typed fields, scrolling, an actual Accessibility service and separate test activities. Speech callbacks are synthetic. It checks tap-to-pause, stale callbacks, spoken pause and stop, Go back, microphone rearming and background launch. The home-screen test accepts the listening disclosure and verifies the full activity becomes invisible outside picture-in-picture. It asks for the time and verifies the on-screen text, then sends one completed utterance to open Test Cinema and search for Golang tutorials. The separate test APK exposes Search after a delay, creates an editor on the first tap, counts real text changes and rejects duplicate submission. At least four cursor arrivals are required. The × must stop the service. No real Google, YouTube, microphone or ChatGPT session is used.
 
 On a physical phone, try both editions. Check the floating icon after granting access, dragging, rotating, locking and returning from a call. Verify microphone privacy indicators on pause and stop. Confirm the text field and search button are still correct when the keyboard changes size. Test overlapping commands, silence, interruptions, loss of the offline speech pack and display permission revocation. Check results in the destination app. A successful Android launch request does not guarantee the target accepted it.
 
@@ -40,7 +40,7 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w io.github.sundaram2021.tapwing.test/io.github.sundaram2021.tapwing.DeviceChecks
 ```
 
-Expect `status=PASS`. The harness checks that **Sign in with ChatGPT** is the only sign-in control, plus **Hands-free**, inline status, optional tools and intercepted Android handoffs.
+Expect `status=PASS`. The harness checks that **Sign in with ChatGPT** is the only sign-in control, plus **Floating voice**, inline status, optional tools and intercepted Android handoffs.
 
 - `typed_and_simulated_final=PASS` and `distinct_requests_once=PASS` check that submitted text and final callbacks dispatch once per request. Partial, duplicate and canceled results must not launch anything.
 - `panel=PASS` checks synthetic layout states, including a model label and compact status and absence of screen sharing. It does not sign in, start screen capture or enter system picture-in-picture.

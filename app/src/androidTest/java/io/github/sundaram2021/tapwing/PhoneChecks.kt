@@ -140,7 +140,20 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
             if (passed) return
             SystemClock.sleep(40)
         }
-        error("Missing $name frames=${PhoneAccess.connected?.renderedActions} ended=$ended starts=${input.starts} reply=${output.spoken.peek()}")
+        val root = PhoneAccess.connected?.rootInActiveWindow
+        val testState = if (root != null && root.packageName?.toString() == context.packageName) {
+            listOf("Cinema","Golang","Book found","Unexpected input","Video results","Search","New Delhi",
+                "Keyboard result","Dune").filter { root.findAccessibilityNodeInfosByText(it).isNotEmpty() }
+        } else emptyList()
+        var messages = emptyList<String>()
+        main {
+            messages = android.view.inspector.WindowInspector.getGlobalWindowViews()
+                .flatMap { views(it) }.filterIsInstance<android.widget.TextView>()
+                .filter { it.isShown && it.windowVisibility == android.view.View.VISIBLE }
+                .map { it.text.toString().take(88) }.take(8)
+        }
+        error("Missing $name stage=$testState messages=$messages frames=${PhoneAccess.connected?.renderedActions} ended=$ended starts=${input.starts} reply=${output.spoken.peek()}")
+
     }
     val mic = "Listening. Voice controls"
     try {
@@ -249,8 +262,22 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
         val frames = PhoneAccess.connected?.renderedActions ?: 0
         check(frames >= 4) { "Expected cursor at icon, search, field, submit. Saw $frames" }
         results.putString("one_command_visible_search","PASS")
-        main { check(button("Stop voice")!!.performClick()) }
+        main { home.input.final("Open Tapwing Test Keyboard and search for New Delhi") }
+        waitFor("labelled keyboard search") {
+            val root = PhoneAccess.connected?.rootInActiveWindow
+            root?.packageName?.toString() == context.packageName &&
+                root.findAccessibilityNodeInfosByText("Keyboard result").isNotEmpty() && button(mic) != null
+        }
+        results.putString("keyboard_search","PASS")
+        // Cancel a third request while its launcher is appearing. No click may fire after Stop.
+        main { home.input.final("Open Tapwing Test Cinema and search for Cancelled") }
+        waitFor("cancel on new launcher") {
+            button("Open Tapwing Test Cinema") != null && button("Stop voice")!!.performClick()
+        }
         waitFor("background stop") { ListeningService.active == null && button(mic) == null }
+        SystemClock.sleep(550)
+        check(PhoneAccess.connected?.rootInActiveWindow?.findAccessibilityNodeInfosByText("Keyboard result")?.isNotEmpty() == true)
+        results.putString("cancel_before_launch","PASS")
         results.putString("minimized_voice_and_background_launch","PASS")
     } finally {
         main { session.close() }

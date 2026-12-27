@@ -2,7 +2,6 @@
     <color name="launcher_background">#244AD1</color>
     <string name="app_name">Tapwing</string>
     <string name="stop_launch">Stop</string>
-    <string name="hands_free">Hands-free</string>
     <style name="Theme.Tapwing" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">true</item>
@@ -12,5 +11,5 @@
         <item name="android:colorAccent">#244AD1</item>
     </style>
     <string name="calculator_access">Tapwing reads Calculator controls and clicks keys for your arithmetic requests. It verifies the displayed result locally. No screen images or screen text go to OpenAI.</string>
-    <string name="phone_access">For people with limited hand mobility. During hands-free sessions, Tapwing can navigate, read controls, scroll, tap and fill empty fields in apps you choose. Labels stay on this device. Say Stop or use the floating Stop button to end a session.</string>
+    <string name="phone_access">For people with limited hand mobility. When you request an action, Tapwing can navigate, read controls, scroll, tap and fill empty fields in apps you choose. Labels stay on this device. Say Stop or use the floating × to end a session.</string>
 </resources>

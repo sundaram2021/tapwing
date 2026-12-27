@@ -40,7 +40,7 @@ internal class LiveScreen(
     }
 
     private class Halt(val reason: String) : RuntimeException()
-    private fun requireLive() { if (!enabled()) throw Halt(CHANGED) }
+    private fun requireLive() { if (!enabled()) throw Halt("Voice control was interrupted.") }
     private fun requireApp(pkg: String) {
         requireLive()
         if (!approved(pkg)) throw Halt(DENIED)
@@ -53,7 +53,14 @@ internal class LiveScreen(
     /** A temporary launcher with the installed app's real icon and a single activation listener. */
     private suspend fun open(app: String, forSearch: Boolean): String {
         requireLive()
-        val intent = withContext(Dispatchers.IO) { actions.intent(Command.Open(app)) }
+        val intent = withContext(Dispatchers.IO) {
+            val known = when (app) {
+                "YouTube" -> YOUTUBE
+                "Google" -> GOOGLE
+                else -> null
+            }
+            known?.let { service.packageManager.getLaunchIntentForPackage(it) } ?: actions.intent(Command.Open(app))
+        }
             ?: throw Halt("I couldn't find one app named $app.")
         val pm = service.packageManager
         val target = intent.component ?: intent.resolveActivity(pm) ?: throw Halt("I couldn't resolve $app.")
@@ -96,6 +103,7 @@ internal class LiveScreen(
             gravity = Gravity.CENTER
             title = "Tapwing launcher"
         }
+        val previous = visibleRoot()?.takeIf { it.packageName?.toString() == pkg }?.windowId
         try {
             wm.addView(chip,layout)
             await(900,"Launcher unavailable.") { chip.takeIf { it.isShown && it.width > 0 } }
@@ -109,8 +117,10 @@ internal class LiveScreen(
         } finally {
             if (chip.parent != null) runCatching { wm.removeViewImmediate(chip) }
         }
+        val launched = SystemClock.uptimeMillis()
         await(4800,"Android didn't bring $app to the front.") {
-            visibleRoot()?.takeIf { it.packageName?.toString() == pkg }
+            visibleRoot()?.takeIf { it.packageName?.toString() == pkg &&
+                (it.windowId != previous || SystemClock.uptimeMillis() - launched >= 420) }
         }
         return pkg
     }
@@ -155,7 +165,15 @@ internal class LiveScreen(
     private fun Node.label() = (if (isEditable) hintText ?: contentDescription else contentDescription ?: text)
         ?.toString()?.trim().orEmpty()
     private fun Node.empty() = isShowingHintText || text.isNullOrEmpty()
-    private fun Node.editor() = isEditable && (label().lowercase() in names ||
+    private fun Node.ordinaryInput(): Boolean {
+        val fieldType = inputType
+        val normal = (fieldType and android.text.InputType.TYPE_MASK_CLASS) == android.text.InputType.TYPE_CLASS_TEXT
+        return (normal || fieldType == 0) && (fieldType and android.text.InputType.TYPE_MASK_VARIATION) !in setOf(
+            android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD,android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) &&
+            validator.permitted(label().ifBlank { "Text field" })
+    }
+    private fun Node.editor() = isEditable && ordinaryInput() && (label().lowercase() in names ||
         label().startsWith("Search ",true) || key() in fieldIds)
     private fun Node.searchButton() = !isEditable && isClickable && !isCheckable && label().lowercase() in names
     private fun Node.control(): Control {
@@ -185,16 +203,36 @@ internal class LiveScreen(
         found
     }
 
-    private fun checkNode(pkg: String,node: Node,control: Control) {
+    private fun checkNode(pkg: String,node: Node) {
         requireApp(pkg)
-        if (!node.refresh() || !node.safe(pkg) || !node.isEnabled || !node.isVisibleToUser ||
-            node.control() != control || visibleRoot()?.windowId != node.windowId) throw Halt(CHANGED)
+        if (!node.refresh() || !node.safe(pkg) || !node.isEnabled || !node.isVisibleToUser)
+            throw Halt("The control is no longer available.")
+        if (visibleRoot()?.windowId != node.windowId) throw Halt("The active window changed.")
+    }
+
+    private fun checkNode(pkg: String,node: Node,control: Control) {
+        checkNode(pkg,node)
+        if (node.control() != control) throw Halt("The target changed before the click.")
+    }
+
+    // Android can move a field while the app or IME settles. Reposition the pointer
+    // on that same node only. Never reselect by label, retry a click or replay a write.
+    private suspend fun follow(pkg: String,node: Node,initial: Control,first: Boolean = true): Control {
+        var anchor = initial
+        repeat(3) { attempt ->
+            if (first || attempt > 0) point(anchor)
+            checkNode(pkg,node)
+            val now = node.control()
+            if (now == anchor) return now
+            if (now.name != anchor.name || now.id != anchor.id || now.editor != anchor.editor ||
+                now.empty != anchor.empty) throw Halt("The target or its contents changed.")
+            anchor = now
+        }
+        throw Halt("The control is still moving.")
     }
 
     private suspend fun tap(pkg: String,node: Node) {
-        val target = node.control()
-        point(target)
-        checkNode(pkg,node,target)
+        follow(pkg,node,node.control())
         if (node.isCheckable || !node.isClickable || !node.performAction(Node.ACTION_CLICK))
             throw Halt("This control didn't accept the tap.")
     }
@@ -202,8 +240,7 @@ internal class LiveScreen(
     private suspend fun type(pkg: String,node: Node,query: String) {
         if (query.length !in 1..300 || !PhoneCommand.safeText(query) || !node.isFocused ||
             !node.isEditable || !node.empty()) throw Halt("I need an empty, focused field.")
-        val initial = node.control()
-        point(initial)
+        var anchor = node.control()
         val glyphs = java.text.BreakIterator.getCharacterInstance().apply { setText(query) }
         var previous = ""
         val step = (query.length + 5) / 6
@@ -212,9 +249,11 @@ internal class LiveScreen(
             currentCoroutineContext().ensureActive()
             val until = glyphs.following((previous.length + step - 1).coerceAtMost(query.lastIndex))
             val part = if (until < 0) query else query.substring(0,until)
-            checkNode(pkg,node,initial.copy(empty = previous.isEmpty()))
-            if (!node.isFocused || !node.isEditable || previous.isNotEmpty() && node.text?.toString() != previous)
-                throw Halt(CHANGED)
+            anchor = follow(pkg,node,anchor.copy(empty = previous.isEmpty()),previous.isEmpty())
+            if (!node.isFocused || !node.isEditable || !node.ordinaryInput())
+                throw Halt("The active field changed while typing.")
+            if (previous.isNotEmpty() && node.text?.toString() != previous)
+                throw Halt("The draft changed while typing.")
             val args = Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,part) }
             if (!node.performAction(Node.ACTION_SET_TEXT,args)) throw Halt("This field didn't accept typing.")
             previous = part
@@ -253,18 +292,12 @@ internal class LiveScreen(
             one(scan(pkg).filter { it.editor() && it.isFocused })
         }
         if (!field.empty()) throw Halt("The search field already contains text.")
-        // Let Android finish resizing for the keyboard before committing the first character.
-        val before = field.bounds()
-        delay(35)
-        val current = if (field.refresh() && field.bounds() == before) field else
-            await(900,CHANGED) { one(scan(pkg).filter { it.editor() && it.isFocused && it.empty() }) }
-        if (current != field || !current.editor() || !current.isFocused) throw Halt(CHANGED)
-        val window = current.windowId
-        type(pkg,current,request.query)
+        val window = field.windowId
+        type(pkg,field,request.query)
         val draft = "The query is in place. I couldn't verify a Search action."
         val nodes = scan(pkg)
         val editor = one(nodes.filter { it.editor() && it.isFocused }) ?: throw Halt(draft)
-        if (lastWindow != window || editor != current || editor.text?.toString() != request.query) throw Halt(draft)
+        if (lastWindow != window || editor != field || editor.text?.toString() != request.query) throw Halt(draft)
         val button = one(nodes.filter { it.searchButton() })
         val target = editor.control()
         fun verifyDraft() {
@@ -273,26 +306,34 @@ internal class LiveScreen(
         }
         val beforeResults = nodes.filter { it.isClickable }.map { it.label() }.toSet()
         if (button != null) {
-            val key = button.control()
-            point(key)
+            val key = follow(pkg,button,button.control())
             verifyDraft()
             checkNode(pkg,button,key)
             if (!button.searchButton() || !button.performAction(Node.ACTION_CLICK)) throw Halt(draft)
         } else {
             // The unnamed Enter action can also mean Send. Restrict it to known search editors.
-            if (Build.VERSION.SDK_INT < 30 || pkg !in setOf(YOUTUBE,GOOGLE) || editor.key() !in fieldIds)
-                throw Halt(draft)
+            if (Build.VERSION.SDK_INT < 30) throw Halt(draft)
             val ime = Node.AccessibilityAction.ACTION_IME_ENTER.id
+            fun searchIme(): Boolean {
+                val action = editor.actionList.singleOrNull { it.id == ime } ?: return false
+                val label = action.label?.toString()?.trim().orEmpty()
+                return if (label.isEmpty()) pkg in setOf(YOUTUBE,GOOGLE) && editor.key() in fieldIds
+                    else label.lowercase() in names
+            }
+            if (!searchIme()) throw Halt(draft)
             point(target)
             verifyDraft()
-            if (editor.actionList.none { it.id == ime } || !editor.performAction(ime)) throw Halt(draft)
+            if (!searchIme() || !editor.performAction(ime)) throw Halt(draft)
         }
         val waiting = "Search was pressed. I couldn't verify a results screen."
         val results = await(5200,waiting) {
             val screen = scan(pkg)
             val newItems = screen.filter { it.isClickable && it.label().isNotBlank() && it.label() !in beforeResults }
-            val matching = screen.any { it.text?.toString().equals(request.query,true) ||
-                it.contentDescription?.toString().equals(request.query,true) }
+            val matching = screen.any {
+                val title = it.contentDescription?.toString()?.trim().orEmpty()
+                it.text?.toString().equals(request.query,true) || title.equals(request.query,true) ||
+                    title.equals("Search for " + request.query,true)
+            }
             val transitioned = screen.none { it.editor() && it.isFocused } || button != null &&
                 screen.none { it.searchButton() && it.control() == button.control() }
             screen.takeIf { matching && newItems.isNotEmpty() && transitioned }
@@ -314,14 +355,7 @@ internal class LiveScreen(
         val pkg = visibleRoot()?.packageName?.toString() ?: throw Halt(CHANGED)
         val field = one(scan(pkg).filter { it.isEditable && it.isFocused })
             ?: throw Halt("Focus an empty text field first.")
-        val hint = field.label().ifBlank { "Text field" }
-        val input = field.inputType
-        if (!validator.permitted(hint) || !field.empty() ||
-            (input and android.text.InputType.TYPE_MASK_CLASS) != android.text.InputType.TYPE_CLASS_TEXT ||
-            (input and android.text.InputType.TYPE_MASK_VARIATION) in setOf(
-                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD,
-                android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
-                android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD))
+        if (!field.ordinaryInput() || !field.empty() || field.inputType == 0)
             throw Halt("I need an empty, non-sensitive text field.")
         type(pkg,field,text)
     }
