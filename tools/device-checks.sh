@@ -76,6 +76,8 @@ adb shell settings put global animator_duration_scale 1
 run_fixture phone_stop -e phoneOnly true
 wait
 grep -Fq "continuous_floating_search=PASS" fixture.log || failed=1
+grep -Fq "floating_back=PASS" fixture.log || failed=1
+grep -Fq "minimized_voice_and_background_launch=PASS" fixture.log || failed=1
 grep -Fq "cursor_before_dispatch=PASS" fixture.log || failed=1
 adb exec-out run-as "$app" cat files/bubble.png > previews/bubble.png || true
 adb shell settings put global animator_duration_scale 0

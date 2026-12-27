@@ -54,7 +54,8 @@ class DeviceChecks : Instrumentation() {
     private var droppedSelect = false
 
     override fun newActivity(cl: ClassLoader, className: String, intent: Intent): Activity {
-        if ((notificationOnly || missingPack || switchTimeout) && className == MainActivity::class.java.name) return SpeechFixtureActivity().apply { supported = missingPack }
+        if ((notificationOnly || missingPack || switchTimeout || phoneOnly) && className == MainActivity::class.java.name)
+            return SpeechFixtureActivity().apply { supported = missingPack || phoneOnly }
         return super.newActivity(cl, className, intent)
     }
 

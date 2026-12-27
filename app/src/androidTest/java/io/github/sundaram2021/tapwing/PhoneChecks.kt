@@ -209,6 +209,41 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
         main { input.partial("stop") }
         waitFor("stop removes mic") { ended && button(mic) == null && !session.floatingActive }
         results.putString("continuous_floating_search","PASS")
+
+        // Exercise the actual home button, consent dialog, service and Android task lifecycle.
+        // Only the speech provider is a fixture. No production flags or mock service are used.
+        val home = activity as SpeechFixtureActivity
+        val decor = home.window.decorView
+        waitFor("return to Tapwing") { home.hasWindowFocus() && decor.windowVisibility == android.view.View.VISIBLE }
+        main {
+            val startButton = views(decor).filterIsInstance<android.widget.TextView>()
+                .single { it.isShown && it.text.toString() == "Floating voice" }
+            check(startButton.performClick())
+        }
+        fun consent() = android.view.inspector.WindowInspector.getGlobalWindowViews()
+            .flatMap { views(it) }.filterIsInstance<android.widget.Button>()
+            .firstOrNull { it.isShown && it.text.toString().equals("Enable",true) }
+        waitFor("listening consent") { consent() != null }
+        main { check(consent()!!.performClick()) }
+        waitFor("minimized home with one live mic") {
+            val panel = button(mic)?.parent as? android.view.View
+            !home.hasWindowFocus() && decor.windowVisibility != android.view.View.VISIBLE &&
+                !home.isInPictureInPictureMode && ListeningService.active?.floatingActive == true &&
+                panel != null && panel.width == panel.height && panel.width > 0
+        }
+        main { home.input.final("pause") }
+        waitFor("background pause") { button("Resume voice") != null }
+        main { check(button("Resume voice")!!.performClick()) }
+        waitFor("background resume") { button(mic) != null && home.input.starts >= 2 }
+        main { home.input.final("open Tapwing Test Search") }
+        waitFor("launch from minimized task") {
+            val root = PhoneAccess.connected?.rootInActiveWindow
+            root?.packageName?.toString() == context.packageName &&
+                root.findAccessibilityNodeInfosByText("Search").isNotEmpty() && button(mic) != null
+        }
+        main { home.input.partial("stop") }
+        waitFor("background stop") { ListeningService.active == null && button(mic) == null }
+        results.putString("minimized_voice_and_background_launch","PASS")
     } finally {
         main { session.close() }
     }
