@@ -716,7 +716,7 @@ class DeviceChecks : Instrumentation() {
         scanner.serviceInfo = scanner.serviceInfo.apply {
             flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
-        fun scanDismiss() {
+        fun scanTargets(): List<android.view.accessibility.AccessibilityNodeInfo> {
             waitForIdleSync()
             scanner.waitForIdle(200, 5000)
             val window = checkNotNull(scanner.rootInActiveWindow)
@@ -725,7 +725,15 @@ class DeviceChecks : Instrumentation() {
                 listOf(node) + (0 until node.childCount).flatMap { node.getChild(it)?.let(::scan).orEmpty() }
             val visible = scan(window).filter { it.isVisibleToUser && it.isEnabled }
             check(visible.none { it.isEditable })
-            val targets = visible.filter { it.isClickable }
+            return visible.filter { it.isClickable || it.isLongClickable || it.isScrollable }
+        }
+        fun scanDirect(target: String = "Stop") = scanTargets().let { targets ->
+            val names = targets.map { it.contentDescription?.toString() ?: it.text?.toString() }
+            check(names.size == 2 && names.toSet() == setOf("Stop", "Mute")) { "Direct scan: $names" }
+            targets.single { it.contentDescription == target && it.isClickable }
+        }
+        fun scanDismiss() {
+            val targets = scanTargets()
             val dismiss = targets.single { it.text?.toString() == "Listening ended. Dismiss" }
             check(targets.single { it !== dismiss }.contentDescription == "Stop")
             check(dismiss.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
@@ -777,12 +785,23 @@ class DeviceChecks : Instrumentation() {
                 check(!android.graphics.Rect.intersects(before, bounds(control("Speak"))))
                 check(activity.listeners == 1 && activity.input.starts == 1 && activity.direct.starts == 0)
                 check(activity.probes == 0 && activity.requested == null && ListeningService.active == null)
+                activity.pendingSupport = kotlinx.coroutines.CompletableDeferred()
+                activity.direct.deferReady = true
                 check(control("Speak").performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
             }
-            waitForIdleSync()
+            scanDirect()
+            runOnMainSync {
+                check(activity.direct.starts == 0)
+                check(activity.pendingSupport!!.complete(true))
+                activity.pendingSupport = null
+            }
+            scanDirect()
             runOnMainSync {
                 check(activity.probes == 1 && activity.direct.starts == 1 && activity.listeners == 1)
+                activity.direct.deferReady = false
+                activity.direct.onReady()
             }
+            scanDirect()
             val direct = activity.direct
             SystemClock.sleep(20000)
             runOnMainSync {
@@ -810,12 +829,26 @@ class DeviceChecks : Instrumentation() {
                 check(control("Speak").isShown && control("Speak").performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
             }
             waitForIdleSync()
+            if (droppedSelect) {
+                check(scanDirect().performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+                waitForIdleSync()
+            }
             runOnMainSync {
                 check(direct.starts == 2)
-                if (droppedSelect) check(control("Stop").performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null))
-                else direct.final("Stop")
+                if (!droppedSelect) direct.final("Stop")
                 check(control("Speak").isShown && !control("Stop").isShown)
                 check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "Stopped" })
+                check(control("Speak").performClick())
+            }
+            check(scanDirect("Mute").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+            waitForIdleSync()
+            runOnMainSync {
+                direct.final("18 times 7")
+                check(direct.starts == 3 && !control("Speak").isShown)
+                check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "Muted" })
+                check(control("Tapwing tools and sign-in").performClick())
+                check(control("Unmute").performClick())
+                check(direct.starts == 3 && control("Speak").isShown)
             }
         } finally {
             runOnMainSync { activity.finish() }

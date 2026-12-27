@@ -633,8 +633,12 @@ open class MainActivity : Activity() {
         interruptAudio()
     }
     internal fun toggleMute() {
+        val direct = ui.directListening || ui.checkingSpeech
         session.update(muted = !session.state.muted)
-        if (session.state.muted) pauseVoice()
+        if (session.state.muted) {
+            pauseVoice()
+            if (direct) ui.status()
+        }
     }
 
     private fun cancelPendingMic() {
@@ -1437,6 +1441,7 @@ open class MainActivity : Activity() {
         listening = false
         speaking = false
         voiceIfReady()?.stop()
+        ui.directListening = false
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1510,6 +1515,7 @@ open class MainActivity : Activity() {
             volumeQuestion = question
         }
         listening = true
+        ui.directListening = !automatic
         readiness?.send(ListeningService.STARTING,null)
         val ticket = revision.next()
         fun current() = listening && (foreground || backgroundAllowed()) && revision.valid(ticket)
@@ -1519,6 +1525,7 @@ open class MainActivity : Activity() {
             dictationTimeout = null
             listening = false
             input.stop()
+            ui.directListening = false
             if (automatic) {
                 if (!accessReady()) return@Runnable requireSetup("Setup required")
                 pauseHandsFree(keepVolumeQuestion = true)
@@ -1552,6 +1559,7 @@ open class MainActivity : Activity() {
             if (current()) {
                 cancelDictationTimeout()
                 listening = false
+                ui.directListening = false
                 readiness?.send(ListeningService.WAITING,null)
                 ui.status()
                 if (automatic && !accessReady()) {
@@ -1567,6 +1575,7 @@ open class MainActivity : Activity() {
             if (current()) {
                 cancelDictationTimeout()
                 listening = false
+                ui.directListening = false
                 readiness?.send(ListeningService.WAITING,null)
                 if (automatic && message == Voice.SILENCE && ++silenceCount <= 12) {
                     ui.status("Hands-free","Waiting for speech",true)

@@ -416,8 +416,18 @@ class Home(private val ctx: Context) {
     var checkingSpeech = false
         set(value) {
             field = value
-            updateControls()
+            if (value && tray.visibility == View.VISIBLE) setExpanded(false) else updateControls()
         }
+
+    var directListening = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value && tray.visibility == View.VISIBLE) setExpanded(false) else updateControls()
+        }
+
+    private val directControls get() = checkingSpeech || directListening
+    private val safetyOnly get() = awaitingStop || directControls
 
     var awaitingStop = false
         private set
@@ -453,22 +463,28 @@ class Home(private val ctx: Context) {
         val expanded = tray.visibility == View.VISIBLE
         result.visibility = if (hasResult && expanded) View.VISIBLE else View.GONE
         modelSlot.visibility = if (expanded) View.VISIBLE else View.GONE
-        val active = awaitingStop || checkingSpeech || voiceActive || busy || phase == Feedback.QUESTION || phase == Feedback.GUIDE ||
+        val active = safetyOnly || voiceActive || busy || phase == Feedback.QUESTION || phase == Feedback.GUIDE ||
             (!state.stopped && hasResult)
         header.visibility = if (state.minimized || expanded) View.VISIBLE else View.GONE
         minimize.visibility = if (state.minimized) View.GONE else View.VISIBLE
         options.visibility = if (expanded) View.VISIBLE else View.GONE
         quit.visibility = if (expanded && !active) View.VISIBLE else View.GONE
         scroll.visibility = header.visibility
-        // A scan advancing past Dismiss must not open tools or the keyboard.
+        // Keep Mute reachable without scanning the tools tray during direct Speak.
+        val inlineMute = directControls && !state.minimized && !awaitingStop
+        val muteHost = if (inlineMute) composer else header
+        if (mute.parent !== muteHost) {
+            (mute.parent as ViewGroup).removeView(mute)
+            muteHost.addView(mute, if (inlineMute) composer.indexOfChild(voicePause) else 1)
+        }
         // Keep the editor's layout space so Stop stays under a delayed selection.
         entry.visibility = when {
             state.minimized -> View.GONE
-            awaitingStop -> View.INVISIBLE
+            safetyOnly -> View.INVISIBLE
             else -> View.VISIBLE
         }
-        menu.visibility = if (awaitingStop) View.INVISIBLE else View.VISIBLE
-        offline.visibility = if (offerOffline && !awaitingStop) View.VISIBLE else View.GONE
+        menu.visibility = if (safetyOnly) View.INVISIBLE else View.VISIBLE
+        offline.visibility = if (offerOffline && !safetyOnly) View.VISIBLE else View.GONE
         title.text = when {
             !state.minimized && headline.isNotBlank() -> headline
             state.muted -> "Muted"
@@ -486,7 +502,7 @@ class Home(private val ctx: Context) {
             }
         }
         title.contentDescription = if (state.minimized) "Restore Tapwing" else null
-        val showMute = busy || state.muted
+        val showMute = inlineMute || busy || state.muted
         stop.visibility = if (active) View.VISIBLE else View.GONE
         bar.visibility = if (state.minimized) View.GONE else View.VISIBLE
         voicePause.visibility = if (voiceActive && !state.minimized) View.VISIBLE else View.GONE
@@ -508,9 +524,9 @@ class Home(private val ctx: Context) {
         if (line.text != message) line.text = message
         line.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
         if (details.isInitialized()) {
-            response.visibility = if (!awaitingStop && hasResult && message.isEmpty() && !voiceActive &&
+            response.visibility = if (!safetyOnly && hasResult && message.isEmpty() && !voiceActive &&
                 response.text.isNotBlank()) View.VISIBLE else View.GONE
-            reviewAction.visibility = if (!awaitingStop && hasResult && !expanded && reviewAction.text.isNotBlank()) View.VISIBLE else View.GONE
+            reviewAction.visibility = if (!safetyOnly && hasResult && !expanded && reviewAction.text.isNotBlank()) View.VISIBLE else View.GONE
         }
         mute.visibility = if (showMute) View.VISIBLE else View.GONE
         updateInput()
@@ -522,8 +538,8 @@ class Home(private val ctx: Context) {
         val typing = !entry.text.isNullOrBlank()
         val available = session?.minimized != true
         val singleRequest = !voiceActive || voicePaused
-        mic.visibility = if (!awaitingStop && !checkingSpeech && available && singleRequest && !busy && session?.muted != true && !typing) View.VISIBLE else View.GONE
-        send.visibility = if (!awaitingStop && available && typing) View.VISIBLE else View.GONE
+        mic.visibility = if (!safetyOnly && available && singleRequest && !busy && session?.muted != true && !typing) View.VISIBLE else View.GONE
+        send.visibility = if (!safetyOnly && available && typing) View.VISIBLE else View.GONE
     }
 
     fun account(name: String, label: String?) {
