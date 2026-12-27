@@ -13,6 +13,7 @@ import android.view.WindowManager
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.os.SystemClock
 import io.github.sundaram2021.tapwing.core.Command
 import io.github.sundaram2021.tapwing.core.PhoneCommand
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -43,9 +44,8 @@ internal class VoiceBubble(
         gravity = Gravity.TOP or Gravity.LEFT
         title = "Tapwing voice"
     }
-    private val layout = params().apply { x = this@VoiceBubble.width - dp(70); y = this@VoiceBubble.height / 5 }
+    private val layout = params().apply { x = this@VoiceBubble.width - dp(118); y = this@VoiceBubble.height / 5 }
     private var paused = false
-    private var expanded = false
     private var closed = false
     private var launch: MiniLaunch? = null
     private val pill = LinearLayout(host).apply {
@@ -69,22 +69,37 @@ internal class VoiceBubble(
         setOnClickListener { if (!closed) action() }
     }
     private val mic = button(R.drawable.ic_mic,"Starting voice",0xff1948cf.toInt()) {
-        if (paused) resume() else expand(!expanded)
-    }
-    private val status = TextView(host).apply {
-        setTextColor(0xff12244a.toInt())
-        setPadding(dp(8),0,dp(5),0)
-        textSize = 14f
-        maxLines = 2
-        ellipsize = android.text.TextUtils.TruncateAt.END
-        gravity = Gravity.CENTER
-        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-    }
-    private val toggle = button(android.R.drawable.ic_media_pause,"Pause listening",0xff274476.toInt()) {
         if (paused) resume() else pause()
     }
-    private val end = button(R.drawable.ic_stop,"Stop",0xffb32342.toInt(),stop)
-    private val collapse = Runnable { expand(false) }
+    private val end = button(R.drawable.ic_close,"Stop voice",0xff20293c.toInt(),stop)
+    private val note = TextView(host).apply {
+        setTextColor(Color.WHITE)
+        setPadding(dp(16),dp(12),dp(16),dp(12))
+        textSize = 16f
+        maxLines = 8
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        setLineSpacing(dp(2).toFloat(),1f)
+        background = GradientDrawable().apply {
+            setColor(0xf51a2132.toInt())
+            cornerRadius = dp(21).toFloat()
+            setStroke(dp(1),0xff6585ba.toInt())
+        }
+        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    private val dismissNote = Runnable { clearReply() }
+    private var reply = ""
+    private var started = 0L
+    private val type = object : Runnable {
+        override fun run() {
+            if (closed || note.parent == null) return
+            val elapsed = SystemClock.uptimeMillis() - started
+            var count = ((elapsed + 16) * reply.length / 230).toInt().coerceIn(0,reply.length)
+            if (count in 1 until reply.length && reply[count].isLowSurrogate()) count++
+            note.text = reply.take(count)
+            if (count < reply.length) note.postOnAnimation(this)
+        }
+    }
     private var dockX = layout.x
     private var dockY = layout.y
     private val slop = ViewConfiguration.get(host).scaledTouchSlop
@@ -98,13 +113,10 @@ internal class VoiceBubble(
     fun open() {
         if (!BuildConfig.SCREEN_CONTROL) check(Settings.canDrawOverlays(host))
         pill.addView(mic,dp(48),dp(48))
-        pill.addView(status,(width - dp(180)).coerceIn(dp(48),dp(132)),dp(48))
-        pill.addView(toggle,dp(48),dp(48))
         pill.addView(end, LinearLayout.LayoutParams(dp(48),dp(48)).apply { marginStart = dp(4) })
         mic.setOnTouchListener { view, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    pill.removeCallbacks(collapse)
                     downX = e.rawX
                     downY = e.rawY
                     baseX = layout.x
@@ -122,39 +134,29 @@ internal class VoiceBubble(
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) view.performClick() else expand(false)
+                    if (!moved) view.performClick()
                 }
-                MotionEvent.ACTION_CANCEL -> expand(false)
+                MotionEvent.ACTION_CANCEL -> Unit
             }
             true
         }
-        expand(false)
+        place()
         wm.addView(pill,layout)
     }
 
     private fun place() {
-        val w = if (expanded) dp(156) + status.layoutParams.width else dp(56)
+        val w = dp(108)
         layout.x = dockX.coerceIn(0,(width - w).coerceAtLeast(0))
         layout.y = dockY.coerceIn(0,(height - dp(96)).coerceAtLeast(0))
         if (pill.parent != null && !closed) {
             runCatching { wm.updateViewLayout(pill,layout) }.onFailure { pill.post { if (!closed) stop() } }
         }
     }
-    private fun expand(show: Boolean) {
-        if (closed) return
-        pill.removeCallbacks(collapse)
-        expanded = show
-        val mode = if (show) View.VISIBLE else View.GONE
-        status.visibility = mode
-        toggle.visibility = mode
-        end.visibility = mode
-        place()
-        if (show) pill.postDelayed(collapse,5500)
-    }
     fun move(): String {
         val bottom = layout.y < height / 2
         dockY = if (bottom) height - dp(116) else dp(10)
-        expand(false)
+        clearReply()
+        place()
         return if (bottom) "Bar at the bottom." else "Bar at the top."
     }
 
@@ -169,7 +171,6 @@ internal class VoiceBubble(
             message == "Asking ChatGPT" -> "Thinking"
             else -> "Speaking"
         }
-        status.text = text
         mic.contentDescription = if (paused) "Resume voice" else "$text. Voice controls"
         mic.setImageResource(when {
             paused -> R.drawable.ic_muted
@@ -181,14 +182,42 @@ internal class VoiceBubble(
             listening -> 0xff1554e7.toInt()
             else -> 0xff5941c7.toInt()
         })
-        toggle.contentDescription = if (paused) "Resume" else "Pause listening"
-        toggle.setImageResource(if (paused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause)
-        if (paused) expand(false)
+        if (paused || message == "Starting voice controls") clearReply()
     }
 
-    fun displayReply(value: String) {
-        expand(true)
-        status.text = value.take(96)
+    fun clearReply() {
+        note.removeCallbacks(type)
+        pill.removeCallbacks(dismissNote)
+        if (note.parent != null) runCatching { wm.removeViewImmediate(note) }
+        reply = ""
+        note.text = ""
+    }
+
+    // Streaming updates replace one non-interactive overlay. They never receive keyboard focus.
+    fun displayReply(value: String, stream: Boolean = false) {
+        if (closed || paused || value.isBlank()) return
+        val next = value.take(220)
+        if (reply == next && note.parent != null) return
+        val continuation = reply.isNotEmpty() && next.startsWith(reply)
+        reply = next
+        note.removeCallbacks(type)
+        pill.removeCallbacks(dismissNote)
+        if (note.parent == null) {
+            val window = params().apply {
+                width = (this@VoiceBubble.width - dp(32)).coerceIn(dp(140),dp(384))
+                x = (this@VoiceBubble.width - width)/2
+                y = if (layout.y < this@VoiceBubble.height / 2) layout.y + dp(62)
+                    else (layout.y - dp(240)).coerceAtLeast(dp(10))
+                flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
+            if (runCatching { wm.addView(note,window) }.isFailure) return
+        }
+        if (stream || continuation || !android.animation.ValueAnimator.areAnimatorsEnabled()) note.text = next
+        else {
+            started = SystemClock.uptimeMillis()
+            note.postOnAnimation(type)
+        }
+        pill.postDelayed(dismissNote,(2800L + 57L * next.length).coerceAtMost(14500L))
     }
 
     fun available() = !closed && pill.isAttachedToWindow &&
@@ -205,7 +234,7 @@ internal class VoiceBubble(
 
     private suspend fun showAction(build: ((Boolean) -> Unit) -> MiniLaunch): Boolean {
         if (!available() || launch != null) return false
-        expand(false)
+        clearReply()
         val window = params().apply {
             width = (this@VoiceBubble.width - dp(20)).coerceIn(dp(180),dp(380))
             height = dp(82)
@@ -233,7 +262,7 @@ internal class VoiceBubble(
     }
     fun close() {
         closed = true
-        pill.removeCallbacks(collapse)
+        clearReply()
         removeCard()
         if (pill.parent != null) runCatching { wm.removeViewImmediate(pill) }
     }

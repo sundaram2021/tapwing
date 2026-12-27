@@ -34,9 +34,15 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
         val commandLocale: Locale
             get() = Locale.getDefault().takeIf { it.language == "en" } ?: Locale.US
 
+        fun language(context: Context): Locale = when (context.getSharedPreferences("voice-setup",0).getInt("speechLanguage",0)) {
+            1 -> Locale.forLanguageTag("hi-IN")
+            2 -> Locale.forLanguageTag("en-IN")
+            else -> commandLocale
+        }
+
         const val MUTED = "Media was muted during readback."
         const val SILENCE = "No speech detected. Try again or type."
-        const val LANGUAGE = "Offline English is missing. Open Speech setup."
+        const val LANGUAGE = "Offline speech pack is missing. Open Speech setup."
         const val UNAVAILABLE = "On-device speech unavailable. Open Speech setup."
         const val PERMISSION = "Microphone access required"
     }
@@ -59,10 +65,18 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
 
     private fun recognitionIntent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, commandLocale.toLanguageTag())
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language(context).toLanguageTag())
         .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 420L)
         .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        .apply {
+            if (Build.VERSION.SDK_INT >= 34 && context.getSharedPreferences("voice-setup",0)
+                    .getInt("speechLanguage",0) == 2) {
+                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                    arrayListOf("en-IN","hi-IN"))
+            }
+        }
 
     internal fun directTurn(): DirectTurn = Turn(this)
 
@@ -97,7 +111,7 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
             create().checkRecognitionSupport(owner.recognitionIntent(), owner.context.mainExecutor,
                 object : android.speech.RecognitionSupportCallback {
                     override fun onSupportResult(result: android.speech.RecognitionSupport) {
-                        support.complete(supportsCommandLocale(result.installedOnDeviceLanguages, commandLocale))
+                        support.complete(supportsCommandLocale(result.installedOnDeviceLanguages, language(owner.context)))
                     }
                     override fun onError(error: Int) { support.complete(null) }
                 })

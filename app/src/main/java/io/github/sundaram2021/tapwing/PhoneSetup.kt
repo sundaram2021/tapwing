@@ -19,13 +19,13 @@ internal class PhoneSetup(private val activity: Activity, private val scope: Cor
         val available = PhoneAccess.connected != null
         val message = if (active) {
             "Allowed apps · $count\n" +
-                (if (available) "Accessibility is on. Start floating voice and allow listening in other apps. Drag the mic to move it. Say Pause, then tap the mic to resume." else
+                (if (available) "Accessibility is on. Start floating voice and allow listening in other apps. Drag the mic to move it. Tap the mic to pause or resume. Tap × to stop." else
                     "Enable Tapwing Phone control under Android Accessibility, then return here.") +
-                "\n\nTry “open Calendar”, “show numbers”, “tap two”, then “confirm tap”. Say “stop” to finish."
+                "\n\nTry “Open YouTube and search for cats” or “Show numbers”."
         } else {
             "Start a movable microphone for hands-free tapping and typing. Choose apps, enable Tapwing Phone control in Accessibility, then return and tap Floating voice.\n\n" +
                 "Android gives this service broad access to read and interact with your screen. During hands-free sessions, navigation and opening apps work across your phone. Only apps you select can be read, scrolled, tapped or typed in.\n\n" +
-                "Visible control labels stay on this phone. No screenshots. Anyone nearby can give commands. Avoid banking and private apps."
+                "Routine navigation, searches and typing into an empty field can run immediately. Visible control labels stay on this phone. No screenshots. Anyone nearby can give commands. Avoid banking and private apps."
         }
         AlertDialog.Builder(activity).setTitle("Phone control").setMessage(message)
             .setPositiveButton(if (!active) "Choose apps" else if (!available) "Accessibility" else "Start floating voice") { _,_ ->

@@ -122,6 +122,10 @@ class HandsFree(
         phone?.update(this, message)
     }
     private val connected = prefs.getBoolean("cloud", false)
+    private val memory = ConversationMemory()
+    private var restartAttempts = 0
+    private var streaming = false
+    private var lastAnswer = ""
     private var guidanceGiven = false
     private val stopToken = Regex("""(?<!\p{L})stop(?!\p{L})""", RegexOption.IGNORE_CASE)
     private val pauseToken = Regex("""(?<!\p{L})pause(?!\p{L})""", RegexOption.IGNORE_CASE)
@@ -154,7 +158,12 @@ class HandsFree(
         const val READBACK_TIMEOUT = "Readback timed out."
     }
 
-    private val readTimeout = Runnable { end(false, READBACK_TIMEOUT) }
+    private val readTimeout = Runnable {
+        if (floating && recoveryMessage == null) {
+            output.stop()
+            readyForNext()
+        } else end(false, READBACK_TIMEOUT)
+    }
     private val timeout = Runnable {
         // An idle engine may go silent without a terminal callback. Never replay a pending
         // command after a timeout. A repeatedly unresponsive provider must be restarted manually.
@@ -163,6 +172,10 @@ class HandsFree(
             ready = false
             input.stop()
             scheduleArm(80)
+        } else if (floating && !ready && !pendingSpeech && restartAttempts++ < 2 && allowed()) {
+            armGeneration++
+            input.stop()
+            scheduleArm(210)
         } else end(false, SPEECH_TIMEOUT)
     }
     private val listen = Runnable { arm() }
@@ -172,6 +185,8 @@ class HandsFree(
         !prefs.getBoolean("paused", true) && prefs.getBoolean("cloud", false) == connected && !accessLost.get()
 
     private fun supersede() {
+        if (streaming) bubble?.clearReply()
+        streaming = false
         speechRevision++
         action?.let {
             if (BuildConfig.SCREEN_CONTROL) CalculatorAccess.connected?.clicks?.revoke()
@@ -199,6 +214,8 @@ class HandsFree(
         interrupted = false
         busy = false
         lastReadback = ""
+        memory.clear()
+        lastAnswer = ""
         if (recoveryMessage != null) { finishRecovery(); return }
         announce("Paused")
     }
@@ -210,6 +227,7 @@ class HandsFree(
         failures = 0
         rapidSilences = 0
         idleRestarts = 0
+        restartAttempts = 0
         announce("Starting voice controls")
         arm()
     }
@@ -243,7 +261,7 @@ class HandsFree(
         screenOff.start(context)
         input.onSpeech = speech@{
             if (held || !scope.isActive || accessLost.get()) return@speech
-            if (action != null) interrupted = true
+            if (action != null && !floating) interrupted = true
             supersede()
             pendingSpeech = true
             ready = false
@@ -284,6 +302,7 @@ class HandsFree(
             finished = true
             idleRestarts = 0
             rapidSilences = 0
+            restartAttempts = 0
             val correcting = interrupted || action != null
             // A recognizer can deliver a final transcript without onset or partials.
             supersede()
@@ -292,7 +311,7 @@ class HandsFree(
             handler.removeCallbacks(timeout)
             failures = 0
             interrupted = false
-            if (control(phrase) || finishRecovery() || !checkAccess()) return@listen
+            if (control(if (floating) LiveRequest.normalize(phrase) else phrase) || finishRecovery() || !checkAccess()) return@listen
             if (!busy && echoesReadback(phrase)) {
                 monitor?.cancel()
                 return@listen scheduleArm(100)
@@ -307,7 +326,7 @@ class HandsFree(
                     withTimeoutOrNull(6500) { while (!ready) delay(if (floating) 10 else 25) }
                     if (!ready || !allowed()) return@launch end(true, "Voice controls unavailable")
                     if (request != speechRevision) return@launch
-                    execute(phrase, request, correcting)
+                    execute(if (floating) LiveRequest.normalize(phrase) else phrase, request, correcting)
                 }
                 action?.start()
             }
@@ -322,6 +341,7 @@ class HandsFree(
             handler.removeCallbacks(timeout)
             if (reason == Voice.SILENCE) {
                 failures = 0
+                restartAttempts = 0
                 idleRestarts = 0
                 val listeningMs = readyAt?.let { SystemClock.elapsedRealtime() - it } ?: 0L
                 rapidSilences = if (listeningMs < 1000) rapidSilences + 1 else 0
@@ -330,7 +350,8 @@ class HandsFree(
                     return@listen end(true, "Speech keeps ending early. Check the microphone and choose Resume.")
                 }
             } else failures++
-            if (reason == Voice.LANGUAGE || reason == Voice.UNAVAILABLE || reason == Voice.PERMISSION || failures >= 3) end(reason == Voice.PERMISSION, reason)
+            if (reason == Voice.LANGUAGE || reason == Voice.PERMISSION || failures >= 3 ||
+                reason == Voice.UNAVAILABLE && !floating) end(reason == Voice.PERMISSION, reason)
             else scheduleArm(if (floating && reason == Voice.SILENCE && rapidSilences == 0) 65L else 250L * (failures + 1))
         })
     }
@@ -355,6 +376,7 @@ class HandsFree(
 
     // Imperfect echoes can look unrelated. Only a complete request earns another prompt.
     private suspend fun guide(message: String, prompt: Boolean = false) {
+        if (floating) bubble?.displayReply(message)
         if (!guidanceGiven) {
             guidanceGiven = true
             return speak(message, prompt)
@@ -412,13 +434,51 @@ class HandsFree(
         if (device == null && PhoneCommand.inAppSearch(text)) {
             return guide("Say search here for, then a short search term.")
         }
-        if (device is PhoneCommand.Ask) {
+        val icon = bubble
+        val live = if (floating) LiveRequest.parse(text) else null
+        if (live == LiveRequest.Incomplete) return guide("Say the app name and a short search term.")
+        if (live != null && phone == null && (live as? LiveRequest.Search)?.app != "Google")
+            return guide("In-app search needs Tapwing Control with Phone control enabled.")
+        if (icon != null && phone != null) {
+            val launch = (device as? PhoneCommand.Launch)?.command as? Command.Open
+            val dictation = (device as? PhoneCommand.Type)?.text
+            if (live is LiveRequest.Search || launch != null || dictation != null) {
+                val failure = phone.live(this,launch?.app,live as? LiveRequest.Search,dictation) {
+                    request == speechRevision && ready && !pendingSpeech && allowed() && icon.available()
+                }
+                currentCoroutineContext().ensureActive()
+                if (request != speechRevision) return
+                if (failure != null) return guide(failure)
+                return readyForNext()
+            }
+        }
+        if (icon != null && text.lowercase().trimEnd('.', '!') in setOf("read that","read it aloud","say that again")) {
+            if (lastAnswer.isEmpty()) return guide("There isn't an answer to read yet.")
+            return speak(lastAnswer)
+        }
+        if (icon != null && text.lowercase().trimEnd('.', '!') in setOf("clear answer","hide answer")) {
+            lastAnswer = ""
+            memory.clear()
+            icon.clearReply()
+            return readyForNext()
+        }
+        val question = (device as? PhoneCommand.Ask)?.question ?: text.takeIf {
+            floating && device == null && prefs.getBoolean("spokenQuestions",false) &&
+                LiveRequest.isQuestion(it) && TaskPlan.parse(it) == null && Calculation.parse(it) == null
+        }
+        if (question != null) {
             if (!connected || model == null) return guide("Connect ChatGPT and select a model first.")
             guidanceGiven = false
             announce("Asking ChatGPT")
+            streaming = true
             val result = try {
                 withTimeoutOrNull(25000) {
-                    chat.ask(model,device.question,null,null,null,voiceAnswer = true) {}
+                    chat.ask(model,question,null,null,if (floating) memory.previous else null,voiceAnswer = true) { partial ->
+                        if (floating) handler.post {
+                            if (streaming && request == speechRevision && allowed())
+                                icon?.displayReply(partial.take(180),stream = true)
+                        }
+                    }
                 } ?: "ChatGPT timed out."
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -426,12 +486,16 @@ class HandsFree(
                 return recoveryPrompt(issue)
             } catch (_: Exception) {
                 "Could not reach ChatGPT."
+            } finally {
+                if (request == speechRevision) streaming = false
             }
             currentCoroutineContext().ensureActive()
-            if (request == speechRevision && allowed()) speak(result.take(180))
+            if (request == speechRevision && allowed()) {
+                if (floating) memory.remember(question,result)
+                answer(result.take(180))
+            }
             return
         }
-        val icon = bubble
         if (icon != null && device == PhoneCommand.MoveBar) {
             icon.move()
             return readyForNext()
@@ -459,14 +523,14 @@ class HandsFree(
                 if (icon != null && device is PhoneCommand.Navigate && !icon.prepare(device)) {
                     return guide("Navigation canceled.")
                 }
-                phone.runCommand(this,device) {
+                phone.runCommand(this,device,fast = floating) {
                     request == speechRevision && ready && !pendingSpeech && allowed()
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: RuntimeException) {
                 phone.discard(this)
-                "Could not finish. Check the current app."
+                "The control disappeared. I stopped."
             }
             currentCoroutineContext().ensureActive()
             if (request == speechRevision) {
@@ -528,7 +592,16 @@ class HandsFree(
         } catch (_: Exception) {
             "No result verified. Check Calculator for possible input."
         }
-        if (request == speechRevision) speak(message)
+        if (request == speechRevision) answer(message)
+    }
+
+    private suspend fun answer(message: String) {
+        if (floating) {
+            lastAnswer = message
+            bubble?.displayReply(message)
+            if (!prefs.getBoolean("readAnswers",false)) return readyForNext()
+        }
+        speak(message)
     }
 
     private fun finishRecovery(): Boolean {
@@ -568,9 +641,16 @@ class HandsFree(
         if (held) return
         if (!allowed()) return end(true, "Access ended")
         announce(message)
+        bubble?.displayReply(message)
         handler.postDelayed(readTimeout, 15000)
         lastReadback = words(message)
-        output.read(message, {
+        val reader = output
+        fun read(done: () -> Unit, failed: () -> Unit) {
+            if (reader is Voice && message.any { it in 'अ'..'ॿ' })
+                reader.readIn(java.util.Locale.forLanguageTag("hi-IN"),message,done,failed)
+            else reader.read(message,done,failed)
+        }
+        read({
             if (!pendingSpeech) monitor?.cancel()
             handler.removeCallbacks(readTimeout)
             if (prompt) {
@@ -608,6 +688,8 @@ class HandsFree(
         ++armGeneration
         supersede()
         scope.cancel()
+        memory.clear()
+        lastAnswer = ""
         bubble?.close()
         bubble = null
         phone?.detach(this)

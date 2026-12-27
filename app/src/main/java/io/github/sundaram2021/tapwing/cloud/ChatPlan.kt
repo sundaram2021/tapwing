@@ -37,7 +37,7 @@ class ChatPlan(private val login: ChatLogin, private val network: Transport) {
         val payload = JSONObject().put("model", model.id).put("stream", true).put("store", false)
             .put("instructions", when {
                 calculator -> CALCULATOR
-                voiceAnswer -> "Answer a spoken question in one short sentence under 160 characters. You cannot see the screen or control the phone. Do not output commands or ask for secrets."
+                voiceAnswer -> "Answer in the user's language in one short sentence under 160 characters. You cannot see the screen or control the phone. Do not output commands or ask for secrets."
                 else -> INSTRUCTIONS
             })
             .put("input", JSONArray().put(JSONObject().put("role", "user").put("content",content)))

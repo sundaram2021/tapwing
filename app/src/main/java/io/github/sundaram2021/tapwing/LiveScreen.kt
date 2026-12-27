@@ -1,0 +1,350 @@
+package io.github.sundaram2021.tapwing
+
+import android.content.Intent
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo as Node
+import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.TextView
+import io.github.sundaram2021.tapwing.core.*
+import kotlinx.coroutines.*
+import kotlin.math.roundToInt
+
+/**
+ * A single user-directed operation. No screen content is passed to the model.
+ * Package, window and node identity are rechecked at dispatch. Never retry a mutation.
+ */
+internal class LiveScreen(
+    private val service: PhoneAccess,
+    private val cursor: ControlOverlay,
+    private val actions: AndroidActions,
+    private val enabled: () -> Boolean,
+    private val approved: (String) -> Boolean
+) {
+    private companion object {
+        const val YOUTUBE = "com.google.android.youtube"
+        const val GOOGLE = "com.google.android.googlequicksearchbox"
+        const val CHANGED = "The screen changed. I stopped."
+        const val DENIED = "Choose this app in Phone control first."
+        val names = setOf("search","search youtube","search google","search videos","search books",
+            "खोजें","खोज","सर्च","youtube पर खोजें","सर्च करें")
+        val fieldIds = setOf("search_edit_text","search_box","search_src_text","search_field","search_input","search_text_field")
+        val ad = Regex("""\b(?:ads?|sponsored|shorts|promotion|buy|shop|subscribe|advertisement|download|install|playlist)\b""",RegexOption.IGNORE_CASE)
+        val videoMark = Regex("""\b(?:views?|watch later|minutes?|seconds?|video)\b|वीडियो|व्यू""",RegexOption.IGNORE_CASE)
+    }
+
+    private class Halt(val reason: String) : RuntimeException()
+    private fun requireLive() { if (!enabled()) throw Halt(CHANGED) }
+    private fun requireApp(pkg: String) {
+        requireLive()
+        if (!approved(pkg)) throw Halt(DENIED)
+    }
+    private var lastWindow = -1
+    private val wm = service.getSystemService(WindowManager::class.java)
+    private fun dp(n: Int) = (service.resources.displayMetrics.density * n).roundToInt()
+    private val validator = PhoneReview()
+
+    /** A temporary launcher with the installed app's real icon and a single activation listener. */
+    private suspend fun open(app: String, forSearch: Boolean): String {
+        requireLive()
+        val intent = withContext(Dispatchers.IO) { actions.intent(Command.Open(app)) }
+            ?: throw Halt("I couldn't find one app named $app.")
+        val pm = service.packageManager
+        val target = intent.component ?: intent.resolveActivity(pm) ?: throw Halt("I couldn't resolve $app.")
+        val pkg = target.packageName
+        if (forSearch) {
+            if (app == "YouTube" && pkg != YOUTUBE || app == "Google" && pkg != GOOGLE)
+                throw Halt("I couldn't verify the requested app.")
+            requireApp(pkg)
+        }
+        val icon = withContext(Dispatchers.IO) { runCatching { pm.getActivityIcon(target) }.getOrNull() }
+            ?: throw Halt("I couldn't load the app icon.")
+        requireLive()
+        val chip = TextView(service).apply {
+            text = app
+            contentDescription = "Open $app"
+            textSize = 16f
+            setTextColor(0xff162445.toInt())
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12),dp(10),dp(20),dp(10))
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            maxWidth = dp(276)
+            background = GradientDrawable().apply {
+                setColor(0xfff5f9ff.toInt())
+                setStroke(dp(2),0xff5388f5.toInt())
+                cornerRadius = dp(36).toFloat()
+            }
+            icon.setBounds(0,0,dp(44),dp(44))
+            setCompoundDrawables(icon,null,null,null)
+            compoundDrawablePadding = dp(11)
+            setOnClickListener {
+                requireLive()
+                if (forSearch) requireApp(pkg)
+                service.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+        val layout = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_SECURE,android.graphics.PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.CENTER
+            title = "Tapwing launcher"
+        }
+        try {
+            wm.addView(chip,layout)
+            await(900,"Launcher unavailable.") { chip.takeIf { it.isShown && it.width > 0 } }
+            val pos = IntArray(2)
+            chip.getLocationOnScreen(pos)
+            val targetIcon = Control("Open",null,pos[0]+dp(12),pos[1]+dp(10),pos[0]+dp(56),pos[1]+dp(54))
+            point(targetIcon)
+            val now = IntArray(2)
+            chip.getLocationOnScreen(now)
+            if (!chip.isShown || !pos.contentEquals(now) || !chip.performClick()) throw Halt(CHANGED)
+        } finally {
+            if (chip.parent != null) runCatching { wm.removeViewImmediate(chip) }
+        }
+        await(4800,"Android didn't bring $app to the front.") {
+            visibleRoot()?.takeIf { it.packageName?.toString() == pkg }
+        }
+        return pkg
+    }
+
+    private suspend fun <T:Any> await(ms: Long, failure: String, probe: suspend () -> T?): T {
+        val start = SystemClock.uptimeMillis()
+        do {
+            currentCoroutineContext().ensureActive()
+            requireLive()
+            probe()?.let { return it }
+            delay(if (SystemClock.uptimeMillis() - start < 300) 32 else 85)
+        } while (SystemClock.uptimeMillis() - start < ms)
+        throw Halt(failure)
+    }
+
+    private suspend fun point(control: Control) {
+        requireLive()
+        if (!cursor.reach(control,hold = true)) throw Halt("The pointer couldn't reach the target.")
+        currentCoroutineContext().ensureActive()
+        requireLive()
+    }
+
+    private fun visibleRoot(): Node? {
+        val node = service.rootInActiveWindow ?: return null
+        val window = node.window ?: return null
+        return node.takeIf { window.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+            window.isActive && window.isFocused }
+    }
+
+    private fun root(pkg: String): Node? {
+        requireApp(pkg)
+        if (Build.VERSION.SDK_INT >= 33) service.clearCache()
+        val root = visibleRoot() ?: return null
+        if (root.packageName?.toString() != pkg) throw Halt(CHANGED)
+        return root
+    }
+
+    private fun Node.safe(pkg: String) = windowId == lastWindow && packageName?.toString() == pkg &&
+        !isPassword && !(Build.VERSION.SDK_INT >= 34 && isAccessibilityDataSensitive)
+    private fun Node.bounds() = Rect().also { getBoundsInScreen(it) }
+    private fun Node.key() = viewIdResourceName?.substringAfterLast('/').orEmpty()
+    private fun Node.label() = (if (isEditable) hintText ?: contentDescription else contentDescription ?: text)
+        ?.toString()?.trim().orEmpty()
+    private fun Node.empty() = isShowingHintText || text.isNullOrEmpty()
+    private fun Node.editor() = isEditable && (label().lowercase() in names ||
+        label().startsWith("Search ",true) || key() in fieldIds)
+    private fun Node.searchButton() = !isEditable && isClickable && !isCheckable && label().lowercase() in names
+    private fun Node.control(): Control {
+        val b = bounds()
+        if (b.isEmpty) throw Halt(CHANGED)
+        return Control(label(),viewIdResourceName,b.left,b.top,b.right,b.bottom,isEditable,isEditable && empty())
+    }
+
+    // Limit inspection to the current app. Stop before reading password or sensitive content.
+    private suspend fun scan(pkg: String): List<Node> = withContext(Dispatchers.IO) {
+        val parent = root(pkg) ?: return@withContext emptyList()
+        lastWindow = parent.windowId
+        val queue = java.util.ArrayDeque<Node>()
+        val found = ArrayList<Node>()
+        queue.add(parent)
+        var count = 0
+        while (queue.isNotEmpty()) {
+            ensureActive()
+            if (++count > 384) throw Halt("This screen has too many controls.")
+            if (count % 20 == 0) requireApp(pkg)
+            val node = queue.removeFirst()
+            if (!node.safe(pkg)) throw Halt("I stopped at a protected screen.")
+            if (node.isVisibleToUser && node.isEnabled && !node.bounds().isEmpty) found.add(node)
+            if (node.childCount > 384 - count - queue.size) throw Halt("This screen has too many controls.")
+            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+        }
+        found
+    }
+
+    private fun checkNode(pkg: String,node: Node,control: Control) {
+        requireApp(pkg)
+        if (!node.refresh() || !node.safe(pkg) || !node.isEnabled || !node.isVisibleToUser ||
+            node.control() != control || visibleRoot()?.windowId != node.windowId) throw Halt(CHANGED)
+    }
+
+    private suspend fun tap(pkg: String,node: Node) {
+        val target = node.control()
+        point(target)
+        checkNode(pkg,node,target)
+        if (node.isCheckable || !node.isClickable || !node.performAction(Node.ACTION_CLICK))
+            throw Halt("This control didn't accept the tap.")
+    }
+
+    private suspend fun type(pkg: String,node: Node,query: String) {
+        if (query.length !in 1..300 || !PhoneCommand.safeText(query) || !node.isFocused ||
+            !node.isEditable || !node.empty()) throw Halt("I need an empty, focused field.")
+        val initial = node.control()
+        point(initial)
+        val glyphs = java.text.BreakIterator.getCharacterInstance().apply { setText(query) }
+        var previous = ""
+        val step = (query.length + 5) / 6
+        // A bounded number of real field updates. Leave any user edits untouched.
+        while (previous != query) {
+            currentCoroutineContext().ensureActive()
+            val until = glyphs.following((previous.length + step - 1).coerceAtMost(query.lastIndex))
+            val part = if (until < 0) query else query.substring(0,until)
+            checkNode(pkg,node,initial.copy(empty = previous.isEmpty()))
+            if (!node.isFocused || !node.isEditable || previous.isNotEmpty() && node.text?.toString() != previous)
+                throw Halt(CHANGED)
+            val args = Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,part) }
+            if (!node.performAction(Node.ACTION_SET_TEXT,args)) throw Halt("This field didn't accept typing.")
+            previous = part
+            delay(26)
+            if (!node.refresh() || !node.safe(pkg) || node.text?.toString() != previous)
+                throw Halt("Typing interrupted. I left the draft in place.")
+        }
+    }
+
+    private fun one(nodes: List<Node>): Node? {
+        if (nodes.size > 1) throw Halt("More than one match. Say “show numbers”.")
+        return nodes.singleOrNull()
+    }
+
+    private suspend fun search(request: LiveRequest.Search) {
+        val pkg = request.app?.let { open(it,true) }
+            ?: visibleRoot()?.packageName?.toString() ?: throw Halt("I can't see an active app.")
+        requireApp(pkg)
+        val entry = await(4200,"I couldn't identify a Search button or field.") {
+            val nodes = scan(pkg)
+            one(nodes.filter { it.editor() }) ?: one(nodes.filter { it.searchButton() })
+        }
+        if (!entry.isEditable) {
+            tap(pkg,entry)
+        } else if (!entry.isFocused) {
+            if (!entry.empty()) throw Halt("The search field already contains text.")
+            if (entry.isClickable) tap(pkg,entry)
+            else {
+                val target = entry.control()
+                point(target)
+                checkNode(pkg,entry,target)
+                if (!entry.performAction(Node.ACTION_FOCUS)) throw Halt("I couldn't focus Search.")
+            }
+        }
+        val field = await(3200,"The search field didn't open.") {
+            one(scan(pkg).filter { it.editor() && it.isFocused })
+        }
+        if (!field.empty()) throw Halt("The search field already contains text.")
+        // Let Android finish resizing for the keyboard before committing the first character.
+        val before = field.bounds()
+        delay(35)
+        val current = if (field.refresh() && field.bounds() == before) field else
+            await(900,CHANGED) { one(scan(pkg).filter { it.editor() && it.isFocused && it.empty() }) }
+        if (current != field || !current.editor() || !current.isFocused) throw Halt(CHANGED)
+        val window = current.windowId
+        type(pkg,current,request.query)
+        val draft = "The query is in place. I couldn't verify a Search action."
+        val nodes = scan(pkg)
+        val editor = one(nodes.filter { it.editor() && it.isFocused }) ?: throw Halt(draft)
+        if (lastWindow != window || editor != current || editor.text?.toString() != request.query) throw Halt(draft)
+        val button = one(nodes.filter { it.searchButton() })
+        val target = editor.control()
+        fun verifyDraft() {
+            checkNode(pkg,editor,target)
+            if (!editor.isFocused || !editor.isEditable || editor.text?.toString() != request.query) throw Halt(draft)
+        }
+        val beforeResults = nodes.filter { it.isClickable }.map { it.label() }.toSet()
+        if (button != null) {
+            val key = button.control()
+            point(key)
+            verifyDraft()
+            checkNode(pkg,button,key)
+            if (!button.searchButton() || !button.performAction(Node.ACTION_CLICK)) throw Halt(draft)
+        } else {
+            // The unnamed Enter action can also mean Send. Restrict it to known search editors.
+            if (Build.VERSION.SDK_INT < 30 || pkg !in setOf(YOUTUBE,GOOGLE) || editor.key() !in fieldIds)
+                throw Halt(draft)
+            val ime = Node.AccessibilityAction.ACTION_IME_ENTER.id
+            point(target)
+            verifyDraft()
+            if (editor.actionList.none { it.id == ime } || !editor.performAction(ime)) throw Halt(draft)
+        }
+        val waiting = "Search was pressed. I couldn't verify a results screen."
+        val results = await(5200,waiting) {
+            val screen = scan(pkg)
+            val newItems = screen.filter { it.isClickable && it.label().isNotBlank() && it.label() !in beforeResults }
+            val matching = screen.any { it.text?.toString().equals(request.query,true) ||
+                it.contentDescription?.toString().equals(request.query,true) }
+            val transitioned = screen.none { it.editor() && it.isFocused } || button != null &&
+                screen.none { it.searchButton() && it.control() == button.control() }
+            screen.takeIf { matching && newItems.isNotEmpty() && transitioned }
+        }
+        if (request.playFirst) {
+            if (pkg != YOUTUBE) throw Halt("Playback is available in YouTube.")
+            val first = results.filter { it.isClickable && !it.isCheckable && !it.isEditable &&
+                it.label().length in 4..500 && videoMark.containsMatchIn(it.label()) &&
+                !ad.containsMatchIn(it.label()) && it.bounds().width() > service.resources.displayMetrics.widthPixels / 2 }
+                .minByOrNull { it.bounds().top } ?: throw Halt("I couldn't identify a video result.")
+            tap(pkg,first)
+            await(3900,"I couldn't verify video playback.") {
+                scan(pkg).firstOrNull { it.label().equals("Pause",true) || it.label() == "रोकें" }
+            }
+        }
+    }
+
+    private suspend fun dictate(text: String) {
+        val pkg = visibleRoot()?.packageName?.toString() ?: throw Halt(CHANGED)
+        val field = one(scan(pkg).filter { it.isEditable && it.isFocused })
+            ?: throw Halt("Focus an empty text field first.")
+        val hint = field.label().ifBlank { "Text field" }
+        val input = field.inputType
+        if (!validator.permitted(hint) || !field.empty() ||
+            (input and android.text.InputType.TYPE_MASK_CLASS) != android.text.InputType.TYPE_CLASS_TEXT ||
+            (input and android.text.InputType.TYPE_MASK_VARIATION) in setOf(
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+                android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD))
+            throw Halt("I need an empty, non-sensitive text field.")
+        type(pkg,field,text)
+    }
+
+    /** A null result means all the requested observable steps were verified. */
+    suspend fun run(app: String?, request: LiveRequest.Search?, text: String?): String? {
+        return try {
+            withTimeout(19000) {
+                when {
+                    request != null -> search(request)
+                    text != null -> dictate(text)
+                    else -> open(requireNotNull(app),false)
+                }
+            }
+            null
+        } catch (e: Halt) {
+            e.reason
+        } catch (_: TimeoutCancellationException) {
+            "The app took too long. I stopped."
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: RuntimeException) {
+            "I couldn't continue on this screen."
+        } finally { cursor.hide() }
+    }
+}

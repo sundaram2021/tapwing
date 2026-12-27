@@ -203,7 +203,6 @@ class Home(private val ctx: Context) {
             field = value
             updateControls()
         }
-    val handsFree = control(ctx.getString(R.string.hands_free), R.drawable.ic_voice)
     val model = text("", 14, ACCENT, true)
     private val details = lazy(LazyThreadSafetyMode.NONE) { Tools() }
     val preview get() = details.value.preview
@@ -288,18 +287,7 @@ class Home(private val ctx: Context) {
         result.pad(10, 10)
         result.visibility = View.GONE
 
-        handsFree.apply {
-            textSize = 17f
-            background = ripple(INK,32)
-            setTextColor(color(WHITE))
-            minHeight = 56.dp()
-            setCompoundDrawablesRelativeWithIntrinsicBounds(ctx.getDrawable(R.drawable.ic_voice)!!.mutate().apply {
-                setTint(color(WHITE))
-            },null,null,null)
-            pad(22,12)
-        }
         tray.addView(floating,0,LayoutParams(MATCH,FIT))
-        tray.addView(handsFree,1,LayoutParams(MATCH,FIT).apply { topMargin = 8.dp() })
         phone.setCompoundDrawables(null,null,null,null)
         phone.setTextColor(color(ACCENT))
         phone.textSize = 15f
@@ -460,7 +448,7 @@ class Home(private val ctx: Context) {
             "To end listening, tap Stop in the Tapwing notification. Choose Not now to listen only in Tapwing. " +
             (if (BuildConfig.SCREEN_CONTROL) "Phone control adds app navigation, taps and typing. "
              else "While another app is open, you can ask for the time, date, arithmetic or ChatGPT. Use Floating voice to open apps and search without returning. ") +
-            "Say “Ask ChatGPT” before a question to send it to OpenAI when connected. Say Pause to close the microphone. Tap the floating mic or use Resume in Tapwing to listen again.",
+            "Say “Ask ChatGPT” before a question to send it to OpenAI when connected. Routine searches and navigation in allowed apps can run immediately. Tap the mic to pause or resume. Tap × or say Stop to finish.",
         onAccept, onDecline)
 
     private fun offer(title: String, message: String, onAccept: () -> Unit, onDecline: () -> Unit): AlertDialog =
@@ -569,7 +557,7 @@ class Home(private val ctx: Context) {
             voicePaused -> "Choose Resume when you’re ready."
             voiceActive -> "Say “pause” for a break or “stop” to finish."
             busy -> "Use Stop to cancel this request."
-            else -> "Choose Floating voice to keep listening while you use other apps."
+            else -> "Start floating voice, then say “Open YouTube and search for cooking”."
         }
         result.visibility = if (normal && hasResult && (expanded || !state.stopped && (!voiceActive ||
                 phase == Feedback.QUESTION || phase == Feedback.GUIDE || phase == Feedback.ERROR))) View.VISIBLE else View.GONE
@@ -577,7 +565,7 @@ class Home(private val ctx: Context) {
             Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
         modelSlot.visibility = if (normal && !voiceActive) View.VISIBLE else View.GONE
         header.visibility = if (safetyOnly && !state.minimized) View.GONE else View.VISIBLE
-        minimize.visibility = if (state.minimized || expanded || busy) View.GONE else View.VISIBLE
+        minimize.visibility = if (!state.minimized && !expanded && !busy && voiceActive) View.VISIBLE else View.GONE
         options.visibility = if (normal && !busy) View.VISIBLE else View.GONE
         quit.visibility = if (expanded && !active) View.VISIBLE else View.GONE
         scroll.visibility = if (!state.minimized && !awaitingStop) View.VISIBLE else View.GONE
@@ -643,8 +631,8 @@ class Home(private val ctx: Context) {
         }
         mute.visibility = if (showMute) View.VISIBLE else View.GONE
         updateInput()
-        handsFree.isEnabled = !state.muted
-        handsFree.alpha = if (state.muted) 0.5f else 1f
+        floating.isEnabled = !state.muted
+        floating.alpha = if (state.muted) 0.5f else 1f
     }
 
     private fun updateInput() {
@@ -666,7 +654,7 @@ class Home(private val ctx: Context) {
     private var hasResult = false
 
     fun showHandoff(previous: String) {
-        val guidance = "Check the result in the other app."
+        val guidance = "Ready for another request."
         show(if (previous.isEmpty()) guidance else "$previous\n$guidance")
         if (previous.isNotEmpty()) status(guidance)
     }

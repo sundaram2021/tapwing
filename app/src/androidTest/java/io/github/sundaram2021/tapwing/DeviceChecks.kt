@@ -505,7 +505,7 @@ class DeviceChecks : Instrumentation() {
                 runOnMainSync {
                     runCatching {
                         fun find(title: String) = root.items().filterIsInstance<TextView>().first { it.text.toString() == title }
-                        check(find("Sign in with ChatGPT").isShown && find("Hands-free").isShown)
+                        check(find("Sign in with ChatGPT").isShown && find("Floating voice").isShown)
                         check(find("Phone control").isShown && find("Voice commands").isShown)
                         check(root.items().single { it.contentDescription == "Speak" }.isShown)
                         root.items().single { it.contentDescription == "Tapwing tools and sign-in" }.performClick()
@@ -514,7 +514,7 @@ class DeviceChecks : Instrumentation() {
                         }
                         check(signIns.single().text.toString() == "Sign in with ChatGPT")
                         results.putString("chatgpt_only", "PASS")
-                        check(find("Hands-free").isShown)
+                        check(find("Floating voice").isShown)
                         check(root.items().none { it is ScreenPreview })
                         check(root.items().filterIsInstance<TextView>().none { it.text.toString() == "Current task" })
                         val editor = root.items().filterIsInstance<EditText>().single()
@@ -1205,7 +1205,7 @@ class DeviceChecks : Instrumentation() {
         home.renderSession(idle)
         check(home.mic.visibility == View.VISIBLE && home.stop.visibility == View.GONE)
         capture(home, "synthetic", 360)
-        check(home.bar.height <= 80 * density && home.handsFree.height >= 48 * density && home.send.visibility == View.GONE)
+        check(home.bar.height <= 80 * density && home.floating.height >= 48 * density && home.send.visibility == View.GONE)
         check(home.entry.height >= 48 * density && home.mic.width >= 48 * density)
         home.root.items().single { it.contentDescription == "Tapwing tools and sign-in" }.performClick()
         capture(home, "tools", 320)
@@ -1216,7 +1216,7 @@ class DeviceChecks : Instrumentation() {
         home.entry.setText("create poster")
         capture(home, "handoff", 296)
         val handoff = home.root.items().filterIsInstance<TextView>().single {
-            it.visibility == View.VISIBLE && it.text.toString() == "Check the result in the other app."
+            it.visibility == View.VISIBLE && it.text.toString() == "Ready for another request."
         }
         check(handoff.layout.getEllipsisCount(0) == 0)
         check(home.send.visibility == View.VISIBLE && home.stop.visibility == View.VISIBLE)

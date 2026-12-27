@@ -14,30 +14,30 @@ go_offline() {
 go_offline
 (cd control && sha256sum -c SHA256SUMS)
 adb install -r control/app-control.apk
-adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app.control/$app.MainActivity" | tee control.log
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app.live/$app.MainActivity" | tee control.log
 grep -Fq 'Status: ok' control.log
 sleep 1
-adb shell pidof "$app.control"
-adb shell pm path "$app.control"
-adb shell am force-stop "$app.control"
+adb shell pidof "$app.live"
+adb shell pm path "$app.live"
+adb shell am force-stop "$app.live"
 sha256sum -c SHA256SUMS
 adb install -r app-preview.apk
 for sample in 1 2 3 4 5; do
-  adb shell am force-stop "$app.floating"
-  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app.floating/$app.MainActivity" | tee launch.log
+  adb shell am force-stop "$app.voiceonly"
+  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app.voiceonly/$app.MainActivity" | tee launch.log
   grep -Fq 'Status: ok' launch.log
   grep -Fq 'LaunchState: COLD' launch.log
   sleep 1
-  adb shell pidof "$app.floating"
+  adb shell pidof "$app.voiceonly"
 done
-adb shell dumpsys meminfo "$app.floating" | grep 'TOTAL PSS' || true
+adb shell dumpsys meminfo "$app.voiceonly" | grep 'TOTAL PSS' || true
 failed=0
 adb install -r debug/app-debug.apk
 adb install -r androidTest/debug/app-debug-androidTest.apk
 adb shell settings put global animator_duration_scale 1
 python3 tools/check-preview.py || failed=1
 adb shell settings put global animator_duration_scale 0
-adb shell am force-stop "$app.floating"
+adb shell am force-stop "$app.voiceonly"
 adb shell am force-stop "$app.test"
 mkdir -p previews
 run_fixture() {
@@ -76,6 +76,8 @@ adb shell settings put global animator_duration_scale 1
 run_fixture phone_stop -e phoneOnly true
 wait
 grep -Fq "continuous_floating_search=PASS" fixture.log || failed=1
+grep -Fq "one_command_visible_search=PASS" fixture.log || failed=1
+grep -Fq "floating_answer=PASS" fixture.log || failed=1
 grep -Fq "floating_back=PASS" fixture.log || failed=1
 grep -Fq "minimized_voice_and_background_launch=PASS" fixture.log || failed=1
 grep -Fq "cursor_before_dispatch=PASS" fixture.log || failed=1

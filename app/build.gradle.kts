@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.sundaram2021.tapwing"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.6.0"
+        versionCode = 8
+        versionName = "0.7.0"
         buildConfigField("boolean", "SCREEN_CONTROL", "true")
         testInstrumentationRunner = "io.github.sundaram2021.tapwing.DeviceChecks"
     }
@@ -31,7 +31,7 @@ android {
         }
         create("control") {
             initWith(getByName("release"))
-            applicationIdSuffix = ".control"
+            applicationIdSuffix = ".live"
             versionNameSuffix = "-control"
             signingConfig = signingConfigs.getByName("debug")
             isDebuggable = false
@@ -39,7 +39,7 @@ android {
         }
         create("preview") {
             initWith(getByName("release"))
-            applicationIdSuffix = ".floating"
+            applicationIdSuffix = ".voiceonly"
             versionNameSuffix = "-float"
             buildConfigField("boolean", "SCREEN_CONTROL", "false")
             signingConfig = signingConfigs.getByName("debug")

@@ -121,7 +121,7 @@ internal class ControlOverlay(private val service: AccessibilityService) {
             if (left >= right || top >= bottom) return
             val x = left + (right - left) * .58f
             val y = top + (bottom - top) * .52f
-            val duration = if (gesture != 0) 174f else if (actionOnly) 96f else 165f
+            val duration = if (gesture != 0) 174f else if (actionOnly) 83f else 128f
             val time = android.os.SystemClock.uptimeMillis()
             if (start == 0L) start = time
             val t = if (android.animation.ValueAnimator.areAnimatorsEnabled())
@@ -133,8 +133,17 @@ internal class ControlOverlay(private val service: AccessibilityService) {
             lastX = if (gesture != 0) x else startX + (x - startX) * phase
             lastY = if (gesture != 0) y + gesture * (bottom-top) * (.30f - .60f * phase)
                 else startY + (y - startY) * phase
-            pointer.draw(canvas,lastX,lastY,4 * t * (1 - t))
-            if (t < 1f) postInvalidateOnAnimation()
+            // Keep the press visible on the target, including for a zero-distance hop.
+            val landing = if (actionOnly) ((time-start-duration)/62f).coerceIn(0f,1f) else 1f
+            if (actionOnly && t == 1f && landing < 1f) {
+                brush.style = Paint.Style.STROKE
+                brush.strokeWidth = dp(3).toFloat()
+                brush.color = Color.argb(((1f-landing)*240).toInt(),12,111,255)
+                canvas.drawCircle(lastX,lastY,dp(12) + dp(17)*landing,brush)
+                brush.style = Paint.Style.FILL
+            }
+            pointer.draw(canvas,lastX,lastY,if (t == 1f) 1f-landing else 4 * t * (1 - t))
+            if (t < 1f || (landing < 1f && android.animation.ValueAnimator.areAnimatorsEnabled())) postInvalidateOnAnimation()
             else if (actionOnly && arrival != null) {
                 // Complete on the next frame so the target has actually been drawn.
                 val pending = arrival
@@ -144,17 +153,19 @@ internal class ControlOverlay(private val service: AccessibilityService) {
     }
 
     /** Gate dispatch on a rendered, current target. A detached window or expired frame fails closed. */
-    suspend fun reach(target: Control, direction: Int = 0): Boolean {
-        hide()
+    suspend fun reach(target: Control, direction: Int = 0, hold: Boolean = false): Boolean {
+        if (!hold || arrival != null) hide() else badges.removeCallbacks(expire)
         gesture = direction
-        return try {
-            withTimeoutOrNull(850) {
+        var drawn = false
+        try {
+            drawn = withTimeoutOrNull(1050) {
                 suspendCancellableCoroutine<Boolean> { continuation ->
                     arrival = continuation
                     present(listOf(target),0,true)
                 }
             } == true
-        } finally { hide() }
+            return drawn
+        } finally { if (!hold || !drawn) hide() }
     }
 
     private val expire = Runnable { hide() }
@@ -195,7 +206,7 @@ internal class ControlOverlay(private val service: AccessibilityService) {
         badges.start = 0L
         badges.fromBottom = pillParams.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.BOTTOM
         badges.targets = controls
-        wm.addView(badges,params(false))
+        if (badges.parent == null) wm.addView(badges,params(false))
         badges.invalidate()
         badges.postDelayed(expire,30000)
     }

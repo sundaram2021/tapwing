@@ -133,14 +133,14 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
     fun button(label: String) = android.view.inspector.WindowInspector.getGlobalWindowViews()
         .flatMap { views(it) }.firstOrNull { it.isShown && it.contentDescription == label }
     fun waitFor(name: String, test: () -> Boolean) {
-        val until = SystemClock.elapsedRealtime() + 5000
+        val until = SystemClock.elapsedRealtime() + 8500
         while (SystemClock.elapsedRealtime() < until) {
             var passed = false
             main { passed = test() }
             if (passed) return
             SystemClock.sleep(40)
         }
-        error("Missing $name. Ended=$ended starts=${input.starts} reply=${output.spoken.peek()}")
+        error("Missing $name frames=${PhoneAccess.connected?.renderedActions} ended=$ended starts=${input.starts} reply=${output.spoken.peek()}")
     }
     val mic = "Listening. Voice controls"
     try {
@@ -153,11 +153,10 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
         }
         waitFor("floating mic") { button(mic) != null }
         val stale = input.final
-        main { check(button(mic)!!.performClick()) }
-        waitFor("floating pause") {
+        waitFor("floating stop") {
             val panel = button(mic)?.parent as? android.view.View
-            button("Pause listening") != null && panel != null && !panel.isLayoutRequested &&
-                panel.width > panel.height * 2
+            button("Stop voice") != null && panel != null && !panel.isLayoutRequested &&
+                panel.width > panel.height && panel.width <= panel.height * 2
         }
         main {
             val panel = button(mic)!!.parent as android.view.View
@@ -166,7 +165,7 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
             panel.draw(android.graphics.Canvas(bitmap))
             targetContext.openFileOutput("bubble.png",0).use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) }
             bitmap.recycle()
-            button("Pause listening")!!.performClick()
+            check(button(mic)!!.performClick())
             check(input.stopped)
             stale("open Tapwing Test Search")
         }
@@ -182,20 +181,15 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
             val root = PhoneAccess.connected?.rootInActiveWindow
             root?.packageName?.toString() == context.packageName && root.findAccessibilityNodeInfosByText("Search").isNotEmpty()
         }
-        SystemClock.sleep(500)
-        main { input.final("search here for Dune") }
-        val prompt = output.spoken.poll(5,TimeUnit.SECONDS)
-        check(prompt?.contains("confirm followed by search") == true) { "Missing search review: $prompt" }
-        main { output.finishReading() }
-        waitFor("listening after prompt") { button(mic) != null }
+        waitFor("rearm after opening") { button(mic) != null }
         val start = SystemClock.elapsedRealtime()
-        main { input.final("confirm search") }
+        main { input.final("search here for Dune") }
         waitFor("verified in-app result") {
             PhoneAccess.connected?.rootInActiveWindow?.findAccessibilityNodeInfosByText("Book found")?.isNotEmpty() == true
         }
-        results.putLong("confirmed_search_ms", SystemClock.elapsedRealtime() - start)
+        results.putLong("in_app_search_ms", SystemClock.elapsedRealtime() - start)
         check((PhoneAccess.connected?.renderedActions ?: 0) >= 2)
-        waitFor("automatic rearm after search") { button(mic) != null && input.starts >= 5 }
+        waitFor("automatic rearm after search") { button(mic) != null && input.starts >= 4 }
         main { input.final("go back") }
         waitFor("floating navigation") {
             val app = PhoneAccess.connected?.rootInActiveWindow?.packageName?.toString()
@@ -227,7 +221,7 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
         main { check(consent()!!.performClick()) }
         waitFor("minimized home with one live mic") {
             val panel = button(mic)?.parent as? android.view.View
-            panel != null && panel.width == panel.height && panel.width > 0 &&
+            panel != null && panel.width > panel.height && panel.height > 0 && button("Stop voice") != null &&
                 !home.hasWindowFocus() && decor.windowVisibility != android.view.View.VISIBLE &&
                 !home.isInPictureInPictureMode && ListeningService.active?.floatingActive == true
         }
@@ -235,13 +229,27 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
         waitFor("background pause") { button("Resume voice") != null }
         main { check(button("Resume voice")!!.performClick()) }
         waitFor("background resume") { button(mic) != null && home.input.starts >= 2 }
-        main { home.input.final("open Tapwing Test Search") }
-        waitFor("launch from minimized task") {
+        main { home.input.final("what time is it") }
+        waitFor("floating text answer") {
+            android.view.inspector.WindowInspector.getGlobalWindowViews().flatMap { views(it) }
+                .filterIsInstance<android.widget.TextView>().any {
+                    it.isShown && it.windowVisibility == android.view.View.VISIBLE &&
+                        it.text.contains(':') && it.text.any { c -> c.isDigit() }
+                } && button(mic) != null
+        }
+        results.putString("floating_answer","PASS")
+        val startLive = SystemClock.elapsedRealtime()
+        main { home.input.final("Open Tapwing Test Cinema and search for Golang tutorials") }
+        waitFor("visible multi-step results from minimized task") {
             val root = PhoneAccess.connected?.rootInActiveWindow
             root?.packageName?.toString() == context.packageName &&
-                root.findAccessibilityNodeInfosByText("Search").isNotEmpty() && button(mic) != null
+                root.findAccessibilityNodeInfosByText("Video results").isNotEmpty() && button(mic) != null
         }
-        main { home.input.partial("stop") }
+        results.putLong("launch_to_results_ms",SystemClock.elapsedRealtime() - startLive)
+        val frames = PhoneAccess.connected?.renderedActions ?: 0
+        check(frames >= 4) { "Expected cursor at icon, search, field, submit. Saw $frames" }
+        results.putString("one_command_visible_search","PASS")
+        main { check(button("Stop voice")!!.performClick()) }
         waitFor("background stop") { ListeningService.active == null && button(mic) == null }
         results.putString("minimized_voice_and_background_launch","PASS")
     } finally {

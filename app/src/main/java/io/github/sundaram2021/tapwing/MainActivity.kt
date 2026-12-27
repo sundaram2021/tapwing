@@ -213,16 +213,6 @@ open class MainActivity : Activity() {
             phoneOptions()
         }
         ui.examples.setOnClickListener { endTalk(); commandHelp() }
-        ui.handsFree.setOnClickListener {
-            when {
-                BuildConfig.SCREEN_CONTROL && prefs.getBoolean(PhoneAccess.ENABLED,false) &&
-                    PhoneAccess.connected == null -> phoneOptions()
-                BuildConfig.SCREEN_CONTROL && prefs.getBoolean(PhoneAccess.ENABLED,false) -> startAcrossApps()
-                automatic -> Unit
-                prefs.getBoolean("enabled",false) && !session.state.muted -> resumeVoice()
-                else -> askHandsFree()
-            }
-        }
         ui.voicePause.setOnClickListener {
             if (bubblePaused) ListeningService.active?.resumeBubble()
             else if (paused) resumeVoice() else pauseHandsFree()
@@ -480,7 +470,7 @@ open class MainActivity : Activity() {
 
     private fun commandHelp() = info("Voice commands",
         "On this phone\n“Open Camera”\n“Timer five minutes”\n“Set volume to 30 percent”\n“Maps coffee nearby”\n“Text 5551234 On my way”\n\n" +
-        (if (BuildConfig.SCREEN_CONTROL) "With Phone control and hands-free\n“Go home” · “Go back” · “Recent apps”\n“Show numbers” · “Tap two” · “Confirm tap”\n“Point to Search” · “Read controls”\n“Scroll down” · “Scroll up” · “Move bar”\n“Search here for cats” · “Confirm search”\n“Type hello” · “Confirm typing”\n\n" else "In Tapwing Float\n“18 times 7” · “What time is it?”\nOpen apps from Tapwing. This edition can’t tap or type in them.\n\n") +
+        (if (BuildConfig.SCREEN_CONTROL) "With Phone control and hands-free\n“Go home” · “Go back” · “Recent apps”\n“Show numbers” · “Tap two” · “Confirm tap”\n“Point to Search” · “Read controls”\n“Scroll down” · “Scroll up” · “Move bar”\n“Open YouTube and search for cats”\n“Type hello” · “Read that” · “Clear answer”\n\n" else "In Tapwing Float\n“18 times 7” · “What time is it?”\nFloat cannot tap or type in other apps.\n\n") +
         "With a connected model\n“Ask ChatGPT why the sky is blue”\n\nSay “pause” to close the mic or “stop” to end the session.")
 
     private fun startFloating() {
@@ -533,12 +523,12 @@ open class MainActivity : Activity() {
             "Commands and examples", "Privacy and data", "Forget ChatGPT connection", "Add Quick Settings tile", "Clear current task",
             if (session.state.muted) "Unmute" else "Mute",
             "Set up optional access",
-            if (BuildConfig.SCREEN_CONTROL) "Phone control" else "About Tapwing Float", "Hands-free setup", "Pointer and mini window",
+            if (BuildConfig.SCREEN_CONTROL) "Phone control" else "About Tapwing Float", "Hands-free setup", "Pointer and mini window", "Voice and replies",
             if (selected != null || prefs.getBoolean("cloud", false)) "Use offline commands only" else null
         )
         AlertDialog.Builder(this).setTitle("Tapwing").setItems(items.toTypedArray()) { _, i ->
             when (i) {
-                0 -> info("Try a command", "Open Camera\nOpen Calculator\nWi-Fi settings\nOpen Bluetooth\nTimer 5 minutes\nAlarm 7:30 am\nMaps coffee nearby\nSearch for sunset times\nSet media volume to 30%\nCalendar Lunch with Sam\nMove Lunch with Sam to tomorrow\nDial 5551234\nText 5551234 See you soon\n\nVoice uses the offline language installed on your phone. Commands are in English. For other questions, choose ChatGPT.")
+                0 -> info("Try a command", "Open Camera\nOpen Calculator\nWi-Fi settings\nOpen Bluetooth\nTimer 5 minutes\nAlarm 7:30 am\nMaps coffee nearby\nSearch for sunset times\nSet media volume to 30%\nCalendar Lunch with Sam\nMove Lunch with Sam to tomorrow\nDial 5551234\nText 5551234 See you soon\n\nVoice uses the offline language installed on your phone. Choose English, Hindi or Hinglish under Voice and replies. For other questions, choose ChatGPT.")
                 1 -> info("Your data", "Tapwing has no account server, analytics or saved task history. Offline voice uses your device. Calculator controls and results stay on the phone. Authorized local changes run immediately.\n\nChatGPT requests go to OpenAI. External apps and your keyboard have their own privacy rules. Forgetting a connection clears local credentials. Revoke provider access separately in ChatGPT settings.")
                 2 -> confirm("Forget ChatGPT?", "Remove this phone’s encrypted sign-in details and return to local commands. To revoke access, also disconnect in ChatGPT settings.", "Forget") {
                     clear()
@@ -565,9 +555,39 @@ open class MainActivity : Activity() {
                 7 -> phoneOptions()
                 8 -> askHandsFree()
                 9 -> launchOptions()
-                10 -> useLocalMode()
+                10 -> voiceOptions()
+                11 -> useLocalMode()
             }
         }.show()
+    }
+
+    private fun voiceOptions() {
+        val options = arrayOf("English","हिन्दी","Hinglish · English and Hindi","Read answers aloud",
+            "Also send spoken questions to ChatGPT")
+        val active = prefs.getInt("speechLanguage",0).coerceIn(0,2)
+        val values = booleanArrayOf(active == 0,active == 1,active == 2,
+            prefs.getBoolean("readAnswers",false),prefs.getBoolean("spokenQuestions",false))
+        AlertDialog.Builder(this).setTitle("Voice and replies")
+            .setMultiChoiceItems(options,values) { dialog,index,selected ->
+                if (index < 3) {
+                    for (i in 0..2) {
+                        values[i] = i == index
+                        (dialog as AlertDialog).listView.setItemChecked(i,i == index)
+                    }
+                } else values[index] = selected
+            }.setNegativeButton("Cancel",null)
+            .setPositiveButton("Save") { _,_ ->
+                fun save() {
+                    prefs.edit().putInt("speechLanguage",values.indexOf(true).coerceIn(0,2))
+                        .putBoolean("readAnswers",values[3]).putBoolean("spokenQuestions",values[4]).apply()
+                    toast("Saved. Start floating voice to use these settings.")
+                }
+                if (values[4] && !prefs.getBoolean("spokenQuestions",false)) {
+                    confirm("Send spoken questions?", "When connected, questions like “Why is the sky blue?” can go to OpenAI without saying “Ask ChatGPT”. The previous eligible question and reply can go too. Anyone nearby can speak. Leave off for explicit requests only.", "Enable") { save() }
+                } else save()
+            }.setNeutralButton("Speech packs") { _,_ ->
+                info("Offline speech","Use an installed on-device language. Hinglish asks Android 14 and later to switch between English (India) and Hindi. Support varies by device. Install both offline packs in Android voice settings.")
+            }.show()
     }
 
     private fun addTile() {
@@ -1069,6 +1089,28 @@ open class MainActivity : Activity() {
             }
         }
         if (guideControl(request)) return
+        val live = LiveRequest.parse(request)
+        if (live != null && (live as? LiveRequest.Search)?.app != "Google") {
+            if (live !is LiveRequest.Search) return ui.show("Say the app and a short search term.")
+            if (!BuildConfig.SCREEN_CONTROL) return ui.show("In-app search needs Tapwing Control.")
+            if (live.app == null) return ui.show("Use floating voice in the app you want to search.")
+            val access = PhoneAccess.connected
+            if (access == null || !prefs.getBoolean(PhoneAccess.ENABLED,false)) {
+                return ui.show("Choose an app and enable Phone control.",button = "Phone control") { phoneOptions() }
+            }
+            if (!foreground || this is SelectionActivity) return ui.show("Open Tapwing to start this request.")
+            work("Searching…","In the selected app") { ticket ->
+                val owner = Any()
+                if (!access.attach(owner,::stop,::stop)) return@work ui.show("Stop the active session first.")
+                try {
+                    val result = access.live(owner,null,live,null) {
+                        revision.valid(ticket) && !isFinishing && !isDestroyed
+                    }
+                    if (revision.valid(ticket)) ui.show(result ?: "Search results opened.")
+                } finally { access.detach(owner) }
+            }
+            return
+        }
         val phoneCommand = PhoneCommand.parse(request)
         if (PhoneCommand.inAppSearch(request) ||
             phoneCommand != null && phoneCommand !is PhoneCommand.Launch && phoneCommand !is PhoneCommand.Ask) {
@@ -1377,7 +1419,7 @@ open class MainActivity : Activity() {
     private fun guideControl(request: String): Boolean {
         val (target,hint) = when (request.trimEnd('?', '.').lowercase()) {
             "where is phone control" -> ui.phone to if (BuildConfig.SCREEN_CONTROL) "Choose apps here" else "See what Float supports"
-            "where is hands free", "where is hands-free" -> ui.handsFree to "Set up voice here"
+            "where is hands free", "where is hands-free" -> ui.floating to "Set up voice here"
             "where do i type", "how do i switch to typing" -> ui.entry to "Tap here to type"
             else -> return false
         }
@@ -1652,7 +1694,7 @@ open class MainActivity : Activity() {
                 "On-device recognition needs Android 12 or later. Check System update in Settings or use a supported phone."
             } else {
                 "In Android Settings, open Voice input and enable an on-device speech service. " +
-                    "Under Offline speech recognition, install ${Voice.commandLocale.displayName} if available. " +
+                    "Under Offline speech recognition, install ${Voice.language(this).displayName} if available. " +
                     "Return to Tapwing and choose Retry. Tapwing won’t download anything."
             }
             setupDialog = AlertDialog.Builder(this).setTitle("Offline speech")

@@ -62,7 +62,19 @@ class PhoneAccess : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    internal val renderedActions get() = bar?.renderedActions ?: 0
+    private var liveCursor: ControlOverlay? = null
+    internal val renderedActions get() = (bar?.renderedActions ?: 0) + (liveCursor?.renderedActions ?: 0)
+
+    internal suspend fun live(session: Any, app: String?, search: LiveRequest.Search?, text: String?,
+                              allowed: () -> Boolean): String? {
+        fun current() = owner === session && connected === this && preferences.getBoolean(ENABLED,false) &&
+            allowed() && unlocked()
+        if (!current()) return "Control interrupted."
+        reset()
+        val cursor = liveCursor ?: ControlOverlay(this).also { liveCursor = it }
+        return LiveScreen(this,cursor,actions,::current,::approved).run(app,search,text)
+    }
+
     internal fun attach(session: Any, pause: () -> Unit, stop: () -> Unit, floating: Boolean = false): Boolean {
         if (connected !== this || owner != null || !preferences.getBoolean(ENABLED,false)) return false
         val overlay = ControlOverlay(this)
@@ -84,6 +96,8 @@ class PhoneAccess : AccessibilityService() {
         owner = null
         epoch++
         reset()
+        liveCursor?.close()
+        liveCursor = null
         bar?.close()
         bar = null
     }
@@ -153,7 +167,7 @@ class PhoneAccess : AccessibilityService() {
         Surface(PhoneScreen(pkg,root.windowId,ordered.map { it.first }),ordered.map { it.second },scrolling)
     }
 
-    internal suspend fun runCommand(session: Any, command: PhoneCommand, allowed: () -> Boolean): String {
+    internal suspend fun runCommand(session: Any, command: PhoneCommand, fast: Boolean = false, allowed: () -> Boolean): String {
         val stamp = epoch
         fun valid() = owner === session && connected === this && epoch == stamp &&
             preferences.getBoolean(ENABLED,false) && allowed() && unlocked()
@@ -280,6 +294,14 @@ class PhoneAccess : AccessibilityService() {
                 }
                 if (!review.stage(screen,index,text,now,search)) {
                     return if (search) "Use an empty Search field with one Search button." else REFUSED
+                }
+                // Only unambiguous navigation labels are eligible for a one-step tap.
+                if (fast && text == null && label.lowercase() in setOf("home","library","books","notes",
+                        "search","search youtube","search google","back","next page","previous page","history",
+                        "explore","videos","play","pause","खोजें","वापस","होम")) {
+                    val button = surface.nodes[index]
+                    if (button.isClickable && !button.isCheckable && valid())
+                        return runCommand(session,PhoneCommand.Confirm(false),false,allowed)
                 }
                 confirmationCue = when {
                     search -> "Say “confirm search”"
