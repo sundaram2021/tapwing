@@ -5,7 +5,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-APP = "io.github.sundaram2021.tapwing.mini"
+APP = "io.github.sundaram2021.tapwing.floating"
 
 
 def shell(*args):

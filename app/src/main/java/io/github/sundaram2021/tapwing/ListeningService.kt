@@ -15,7 +15,8 @@ class ListeningService : Service() {
     private var handsFree: HandsFree? = null
     private val monitor = object : Runnable {
         override fun run() {
-            if (available(this@ListeningService)) handler.postDelayed(this, 500)
+            if (available(this@ListeningService) && (handsFree?.floatingActive != true ||
+                    BuildConfig.SCREEN_CONTROL || android.provider.Settings.canDrawOverlays(this@ListeningService))) handler.postDelayed(this, 500)
             else finish(PAUSED)
         }
     }
@@ -54,6 +55,7 @@ class ListeningService : Service() {
                 }
             fun notification(state: Int): Notification {
                 val (title, detail) = when (state) {
+                    SUSPENDED -> "Voice paused" to "Tap the floating mic to resume. Stop ends the session."
                     READY -> "Hands-free session" to "May use the microphone between tasks. Tap for status."
                     WAITING -> "Between voice requests" to "Microphone may restart. Tap to return."
                     else -> "Starting voice" to "Waiting for speech recognition. Tap to return."
@@ -89,6 +91,9 @@ class ListeningService : Service() {
         handsFree = session
         session.start()
     }
+
+    internal val floatingActive get() = handsFree?.floatingActive == true
+    internal fun resumeBubble() = handsFree?.resumeBubble()
 
     private fun release() {
         if (active === this) active = null
@@ -127,6 +132,7 @@ class ListeningService : Service() {
         const val STARTING = 4
         const val WAITING = 5
         const val PAUSED = 6
+        const val SUSPENDED = 7
         private const val CHANNEL = "listening"
         private const val STOP = "stop"
         @Suppress("DEPRECATION")

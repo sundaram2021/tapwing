@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <!-- The downloadable voice edition cannot inspect or operate another app's UI. -->
+    <!-- Optional user grant for the floating microphone in the voice-only edition. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <application>
         <service android:name=".PhoneAccess" tools:node="remove" />
         <service android:name=".CalculatorAccess" tools:node="remove" />

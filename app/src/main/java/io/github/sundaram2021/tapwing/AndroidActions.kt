@@ -75,7 +75,7 @@ class AndroidActions(private val context: Context) {
             expires = now + 60_000
         }
         val updated = HashMap<LabelKey,String>()
-        var match: String? = null
+        var match: ComponentName? = null
         @Suppress("DEPRECATION")
         val candidates = pm.queryIntentActivities(query, 0)
         for (candidate in candidates) {
@@ -86,10 +86,10 @@ class AndroidActions(private val context: Context) {
             val label = if (old == null || old.equals(app,true)) candidate.loadLabel(pm).toString() else old
             updated[key] = label
             if (!label.equals(app,true)) continue
-            if (match != null && match != info.packageName) return null
-            match = info.packageName
+            if (match != null && match != key.component) return null
+            match = key.component
         }
         labels = updated
-        return pm.getLaunchIntentForPackage(match ?: return null)
+        return Intent.makeMainActivity(match ?: return null)
     }
 }

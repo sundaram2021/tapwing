@@ -10,6 +10,22 @@ class PhoneCommandTest {
     private val screen = PhoneScreen("example.app",42,listOf(search,editor))
     private val review = PhoneReview()
 
+    @Test fun inAppSearchRequiresTheExactReviewedControlPair() {
+        val field = editor.copy(name = "Search books")
+        val form = screen.copy(controls = listOf(search,field))
+        assertEquals(PhoneCommand.SearchHere("Dune & Us"),PhoneCommand.parse("Search here for Dune & Us"))
+        assertEquals(PhoneCommand.Confirm(true,true),PhoneCommand.parse("confirm search"))
+        assertFalse(review.stage(screen,1,"Dune",0,true))
+        assertFalse(review.stage(form.copy(controls = listOf(search,field,search)),1,"Dune",0,true))
+        assertTrue(review.stage(form,1,"Dune",0,true))
+        assertNull(review.take(form,1,true))
+        assertTrue(review.stage(form,1,"Dune",2,true))
+        assertNull(review.take(form.copy(window = 8),3,true,true))
+        assertTrue(review.stage(form,1,"Dune",4,true))
+        assertEquals(PhoneReview.Approved(1,"Dune",0),review.take(form,5,true,true))
+        assertNull(review.take(form,6,true,true))
+    }
+
     @Test fun onlyCompleteCommandsAreAccepted() {
         assertEquals(PhoneCommand.Navigate.HOME, PhoneCommand.parse("Please go home."))
         assertEquals(PhoneCommand.Navigate.BACK, PhoneCommand.parse("Go back!"))

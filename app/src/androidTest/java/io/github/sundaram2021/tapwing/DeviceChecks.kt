@@ -1146,7 +1146,7 @@ class DeviceChecks : Instrumentation() {
         val cmd = Command.Search(query)
         val sent = mutableListOf<Command>()
         var stopped = false
-        fun newStage() = MiniLaunch(activity,cmd,{ stopped = true }) { sent.add(it) }
+        fun newStage() = MiniLaunch(activity,cmd,{ stopped = true },{ sent.add(it) })
         val stage = newStage()
         val field = stage.items().filterIsInstance<EditText>().single()
         val submit = stage.items().filterIsInstance<android.widget.ImageButton>().single()
@@ -1157,7 +1157,7 @@ class DeviceChecks : Instrumentation() {
             stage.renderAt(ms)
             check(field.text.lastOrNull()?.isHighSurrogate() != true)
         }
-        stage.renderAt(348)
+        stage.renderAt(260)
         snapshot(stage,"pointer",340,370)
         stage.renderAt(500)
         check(field.text.toString() == query)

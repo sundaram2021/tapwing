@@ -58,7 +58,7 @@ internal fun Command.miniTitle() = when (this) {
 @android.annotation.SuppressLint("ViewConstructor") // Programmatic only. Each request must supply its own callbacks.
 internal class MiniLaunch(
     context: Context, private val command: Command,
-    stop: () -> Unit, private val send: (Command) -> Unit
+    stop: () -> Unit, private val send: (Command) -> Unit, private val compact: Boolean = false
 ) : FrameLayout(context) {
     private val density = resources.displayMetrics.density
     private fun dp(n: Int) = (density * n).roundToInt()
@@ -68,8 +68,8 @@ internal class MiniLaunch(
         is Command.Maps -> command.query
         else -> null
     }
-    private val typing = if (query == null) 0 else (110 + query.length * 4).coerceAtMost(198)
-    private val travel = 118
+    private val typing = if (query == null) 0 else (72 + query.length * 3).coerceAtMost(132)
+    private val travel = 94
     private val duration = travel + typing + 78
     private var elapsed = 0
     private var started = 0L
@@ -124,8 +124,8 @@ internal class MiniLaunch(
     init {
         isClickable = true
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-        setBackgroundColor(0xfff6f8ff.toInt())
-        addView(TextView(context).apply {
+        if (!compact) setBackgroundColor(0xfff6f8ff.toInt())
+        if (!compact) addView(TextView(context).apply {
             text = command.miniTitle()
             textSize = 15f
             typeface = Typeface.create("sans-serif-medium",Typeface.NORMAL)
@@ -139,7 +139,7 @@ internal class MiniLaunch(
         row.addView(field,LinearLayout.LayoutParams(0,dp(50),1f))
         row.addView(submit,dp(50),dp(50))
         addView(row,LayoutParams(-1,-2,Gravity.CENTER))
-        addView(Button(context).apply {
+        if (!compact) addView(Button(context).apply {
             setText(R.string.stop_launch)
             isAllCaps = false
             textSize = 16f
@@ -199,9 +199,9 @@ internal class MiniLaunch(
         }
         val arrive = ease(elapsed.toFloat() / travel)
         val glide = ease((elapsed - typing).toFloat() / travel)
-        val x = width * .27f * (1 - arrive) + start * (arrive - glide) + buttonX * glide
+        val x = width * .20f * (1 - arrive) + start * (arrive - glide) + buttonX * glide
         val end = ease((elapsed - travel - typing) / 78f)
-        pointer.draw(canvas,x,y + dp(82) * (1 - arrive) + dp(8) * (arrive - glide),
+        pointer.draw(canvas,x,y + dp(if (compact) 20 else 82) * (1 - arrive) + dp(8) * (arrive - glide),
             4 * end * (1 - end))
     }
 }

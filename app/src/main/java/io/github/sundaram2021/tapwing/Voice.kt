@@ -43,6 +43,8 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var generation = 0L
+    // Only an orderly terminal result can leave a recognizer available for the next turn.
+    private var reusable = false
     override var onSpeech: () -> Unit = {}
     override var onReady: () -> Unit = {}
     private var tts: TextToSpeech? = null
@@ -59,7 +61,7 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE, commandLocale.toLanguageTag())
         .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 420L)
         .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
 
     internal fun directTurn(): DirectTurn = Turn(this)
@@ -115,9 +117,15 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
                 failed(UNAVAILABLE)
                 return
             }
+            val warm = if (probe == null && owner.reusable) owner.recognizer else null
+            if (warm != null) owner.recognizer = null
             owner.stop()
             try {
-                val mic = probe ?: create()
+                val mic = warm ?: probe ?: create()
+                if (warm != null) {
+                    probe = warm
+                    mic.setRecognitionListener(this)
+                }
                 this.partial = partial
                 this.final = final
                 this.failed = failed
@@ -143,7 +151,8 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
 
         override fun onResults(results: Bundle?) {
             if (!active) return
-            owner.stop()
+            owner.generation++
+            owner.reusable = true
             val value = result(results)
             if (value.isBlank()) failed(SILENCE) else final(value)
         }
@@ -155,7 +164,10 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
                 return
             }
             if (!active) return
-            owner.stop()
+            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                owner.generation++
+                owner.reusable = true
+            } else owner.stop()
             failed(when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> SILENCE
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> LANGUAGE
@@ -245,6 +257,7 @@ class Voice(private val context: Context, private val readLocale: Locale = Local
 
     override fun stop() {
         ++generation
+        reusable = false
         tts?.setOnUtteranceProgressListener(null)
         runCatching { recognizer?.cancel() }
         runCatching { recognizer?.destroy() }

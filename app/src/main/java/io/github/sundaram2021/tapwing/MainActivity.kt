@@ -73,6 +73,7 @@ open class MainActivity : Activity() {
     private fun voiceIfReady() = if (voiceHolder.isInitialized()) voice else null
     private val prefs by lazy { getSharedPreferences("voice-setup",MODE_PRIVATE) }
     private var automatic = false
+    private var bubblePaused = false
     private var paused = false
     private var setup = false
     private var voiceRequested = false
@@ -189,7 +190,11 @@ open class MainActivity : Activity() {
             ui.holdStop(true)
         }
         ui.mute.setOnClickListener { toggleMute() }
-        ui.minimize.setOnClickListener { minimize() }
+        ui.floating.visibility = if (this is SelectionActivity) View.GONE else View.VISIBLE
+        ui.floating.setOnClickListener { startFloating() }
+        ui.minimize.setOnClickListener {
+            if (this is SelectionActivity) minimize() else startFloating()
+        }
         ui.restore.setOnClickListener { restore() }
         ui.quit.setOnClickListener { quit() }
         ui.renderSession(session.state)
@@ -219,7 +224,8 @@ open class MainActivity : Activity() {
             }
         }
         ui.voicePause.setOnClickListener {
-            if (paused) resumeVoice() else pauseHandsFree()
+            if (bubblePaused) ListeningService.active?.resumeBubble()
+            else if (paused) resumeVoice() else pauseHandsFree()
         }
         ui.entry.setOnFocusChangeListener { _, focused -> if (focused) {
             if (microphoneLease || startingLease) pauseHandsFree() else interruptAudio()
@@ -232,7 +238,10 @@ open class MainActivity : Activity() {
             if (speaking && volumeQuestion != null) {
                 interruptAudio()
                 microphone()
-            } else if (voiceBusy()) stop() else microphone()
+            } else if (voiceBusy()) stop()
+            else if (!reviewingSuggestion && volumeQuestion == null && prefs.getBoolean("enabled",false) &&
+                prefs.getBoolean("cross",false) && prefs.getBoolean(VoiceBubble.ENABLED,false)) startFloating()
+            else microphone()
         }
         ui.send.setOnClickListener { submit(ui.entry.text.toString()) }
         ui.entry.setOnEditorActionListener { _, id, _ ->
@@ -466,18 +475,48 @@ open class MainActivity : Activity() {
     private fun phoneOptions() {
         if (BuildConfig.SCREEN_CONTROL) {
             phoneSetup?.open { startAcrossApps() }
-        } else info("Tapwing Mini", "Use your voice to open apps, start timers, draft messages or ask ChatGPT. Try “Open Google and search for lakes”. The pointer uses Tapwing’s own search field. Android opens the result and keeps a small window on supported phones. Expand it to return.\n\nThis edition has no Accessibility service. It can’t inspect, tap, type or scroll inside other apps. Calculator answers are worked out here.")
+        } else info("Tapwing Float", "Tap Floating voice, allow display over other apps, then tap Floating voice again. Drag the mic to move it. Say “Open Clock” or “Search for lakes”. Say “Pause” and tap the mic to resume. Say “Stop” to remove it.\n\nThis edition has no Accessibility service. It can’t inspect, tap, type or scroll inside other apps. Calculator answers are worked out here.")
     }
 
     private fun commandHelp() = info("Voice commands",
         "On this phone\n“Open Camera”\n“Timer five minutes”\n“Set volume to 30 percent”\n“Maps coffee nearby”\n“Text 5551234 On my way”\n\n" +
-        (if (BuildConfig.SCREEN_CONTROL) "With Phone control and hands-free\n“Go home” · “Go back” · “Recent apps”\n“Show numbers” · “Tap two” · “Confirm tap”\n“Point to Search” · “Read controls”\n“Scroll down” · “Scroll up” · “Move bar”\n“Type hello” · “Confirm typing”\n\n" else "In Tapwing Mini\n“18 times 7” · “What time is it?”\nOpen apps from Tapwing. This edition can’t tap or type in them.\n\n") +
+        (if (BuildConfig.SCREEN_CONTROL) "With Phone control and hands-free\n“Go home” · “Go back” · “Recent apps”\n“Show numbers” · “Tap two” · “Confirm tap”\n“Point to Search” · “Read controls”\n“Scroll down” · “Scroll up” · “Move bar”\n“Search here for cats” · “Confirm search”\n“Type hello” · “Confirm typing”\n\n" else "In Tapwing Float\n“18 times 7” · “What time is it?”\nOpen apps from Tapwing. This edition can’t tap or type in them.\n\n") +
         "With a connected model\n“Ask ChatGPT why the sky is blue”\n\nSay “pause” to close the mic or “stop” to end the session.")
+
+    private fun startFloating() {
+        if (this is SelectionActivity || setup || startingLease || !foreground) return
+        if (session.state.muted) return toast("Unmute to start voice.")
+        if (microphoneLease && ListeningService.active?.floatingActive == true) {
+            if (bubblePaused) ListeningService.active?.resumeBubble()
+            moveTaskToBack(true)
+            return
+        }
+        cancelSession()
+        if (BuildConfig.SCREEN_CONTROL) {
+            if (PhoneAccess.connected == null || !prefs.getBoolean(PhoneAccess.ENABLED,false)) {
+                phoneOptions()
+                return
+            }
+        } else if (!android.provider.Settings.canDrawOverlays(this)) {
+            return confirm("Show a floating mic?", "Allow Tapwing Float to display a movable microphone and search controls above other apps. It cannot see or operate their screens. Return here and tap Floating voice when ready.", "Open settings") {
+                val settings = android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION
+                runCatching { startActivity(Intent(settings,Uri.parse("package:$packageName"))) }
+                    .recoverCatching { startActivity(Intent(settings)) }
+                    .onFailure { ui.show("Open Display over other apps in Android settings.") }
+            }
+        }
+        startAcrossApps()
+    }
 
     private fun startAcrossApps() {
         if (session.state.muted) return toast("Unmute to start hands-free.")
-        if (prefs.getBoolean("enabled",false) && prefs.getBoolean("cross",false)) resumeVoice()
-        else setupDialog = ui.offerBackgroundListening({ configureAccess(true,true) }, { ui.status() })
+        if (prefs.getBoolean("enabled",false) && prefs.getBoolean("cross",false) &&
+            prefs.getBoolean(VoiceBubble.ENABLED,false)) resumeVoice()
+        else setupDialog = ui.offerBackgroundListening({
+            prefs.edit().putBoolean(VoiceBubble.ENABLED,true).putBoolean("enabled",true)
+                .putBoolean("cross",true).apply()
+            resumeVoice()
+        }, { ui.status() })
     }
 
     private fun launchOptions() {
@@ -494,7 +533,7 @@ open class MainActivity : Activity() {
             "Commands and examples", "Privacy and data", "Forget ChatGPT connection", "Add Quick Settings tile", "Clear current task",
             if (session.state.muted) "Unmute" else "Mute",
             "Set up optional access",
-            if (BuildConfig.SCREEN_CONTROL) "Phone control" else "About Tapwing Mini", "Hands-free setup", "Pointer and mini window",
+            if (BuildConfig.SCREEN_CONTROL) "Phone control" else "About Tapwing Float", "Hands-free setup", "Pointer and mini window",
             if (selected != null || prefs.getBoolean("cloud", false)) "Use offline commands only" else null
         )
         AlertDialog.Builder(this).setTitle("Tapwing").setItems(items.toTypedArray()) { _, i ->
@@ -601,7 +640,7 @@ open class MainActivity : Activity() {
         foreground = true
         browserReturn?.invoke()
         ui.phone.text = when {
-            !BuildConfig.SCREEN_CONTROL -> "About Mini"
+            !BuildConfig.SCREEN_CONTROL -> "About Float"
             !prefs.getBoolean(PhoneAccess.ENABLED,false) -> "Phone control"
             PhoneAccess.connected == null -> "Finish setup"
             else -> "Phone control ✓"
@@ -1033,7 +1072,7 @@ open class MainActivity : Activity() {
         val phoneCommand = PhoneCommand.parse(request)
         if (phoneCommand != null && phoneCommand !is PhoneCommand.Launch && phoneCommand !is PhoneCommand.Ask) {
             if (!BuildConfig.SCREEN_CONTROL) {
-                val hint = "Tapwing Mini can open apps but can’t control their screens."
+                val hint = "Tapwing Float can open apps but can’t control their screens."
                 ui.show(hint,button = "Voice commands") { commandHelp() }
                 return feedback(Feedback.QUESTION,hint)
             }
@@ -1247,9 +1286,9 @@ open class MainActivity : Activity() {
             return command
         }
         val stage = suspendCancellableCoroutine<Command> { continuation ->
-            val view = MiniLaunch(this,command,::stop) { result ->
+            val view = MiniLaunch(this,command,::stop,{ result ->
                 if (continuation.isActive) continuation.resumeWith(Result.success(result))
-            }
+            })
             mini = view
             ui.root.visibility = View.INVISIBLE
             ui.windowContent.addView(view,android.widget.FrameLayout.LayoutParams(-1,-1))
@@ -1336,7 +1375,7 @@ open class MainActivity : Activity() {
 
     private fun guideControl(request: String): Boolean {
         val (target,hint) = when (request.trimEnd('?', '.').lowercase()) {
-            "where is phone control" -> ui.phone to if (BuildConfig.SCREEN_CONTROL) "Choose apps here" else "See what Mini supports"
+            "where is phone control" -> ui.phone to if (BuildConfig.SCREEN_CONTROL) "Choose apps here" else "See what Float supports"
             "where is hands free", "where is hands-free" -> ui.handsFree to "Set up voice here"
             "where do i type", "how do i switch to typing" -> ui.entry to "Tap here to type"
             else -> return false
@@ -1372,7 +1411,10 @@ open class MainActivity : Activity() {
         endTalk()
         invalidate()
         setupDialog = ui.offerHandsFree({
-            setupDialog = ui.offerBackgroundListening({ configureAccess(true,true) }, { configureAccess(true,false) })
+            setupDialog = ui.offerBackgroundListening({
+                prefs.edit().remove(VoiceBubble.ENABLED).apply()
+                configureAccess(true,true)
+            }, { configureAccess(true,false) })
         }, {
             prefs.edit().putBoolean("enabled",false).putBoolean("cross",false).apply()
             paused = false
@@ -1527,10 +1569,27 @@ open class MainActivity : Activity() {
             val service = ListeningService.active ?: return stop()
             val model = selected.takeIf { cloudConsent }
             val id = leaseGeneration
+            val floating = prefs.getBoolean(VoiceBubble.ENABLED,false)
+            var firstReady = floating
             service.begin(HandsFree(applicationContext, chat, model, { message ->
                 if (leaseGeneration == id) {
-                    readiness?.send(if (message == "Listening") ListeningService.READY else ListeningService.WAITING, null)
-                    ui.status(message, "Say Stop or Pause", true)
+                    val previous = bubblePaused
+                    bubblePaused = floating && message == "Paused"
+                    if (previous != bubblePaused) ui.voiceMode(true,bubblePaused)
+                    readiness?.send(when {
+                        bubblePaused -> ListeningService.SUSPENDED
+                        message == "Listening" -> ListeningService.READY
+                        else -> ListeningService.WAITING
+                    }, null)
+                    ui.status(message, "Say Stop or Pause", !bubblePaused)
+                    if (firstReady && message == "Listening") {
+                        firstReady = false
+                        ui.root.post {
+                            if (leaseGeneration == id && !bubblePaused && foreground && service.floatingActive) {
+                                moveTaskToBack(true)
+                            }
+                        }
+                    }
                 }
             }, { pause, message ->
                 if (leaseGeneration == id) {
@@ -1557,7 +1616,7 @@ open class MainActivity : Activity() {
                 if (leaseGeneration == id) {
                     voiceRecovery(issue)
                 }
-            }, foregroundLaunch = launch@{ command, valid ->
+            }, floating = floating, foregroundLaunch = launch@{ command, valid ->
                 // This recognizer can outlive focus. Never open an app from the background.
                 fun allowed() = leaseGeneration == id && foreground && hasWindowFocus() &&
                     canExecute() && !ui.entry.hasFocus() && ui.entry.text.isEmpty() && valid()
@@ -1640,6 +1699,7 @@ open class MainActivity : Activity() {
     }
 
     private fun endTalk() {
+        bubblePaused = false
         recoveryHint = null
         automatic = false
         setup = false

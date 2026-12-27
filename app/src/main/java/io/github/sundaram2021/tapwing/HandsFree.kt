@@ -57,6 +57,7 @@ class HandsFree(
     },
     private val calculator: (suspend (Calculation, () -> Boolean) -> String)? = null,
     private val recover: (ConnectionIssue) -> Unit = {},
+    private val floating: Boolean = false,
     private val foregroundLaunch: suspend (Command, () -> Boolean) -> Boolean = { _,_ -> false }
 ) {
     internal val screenOff = ScreenOff(::loseAccess) {
@@ -109,7 +110,14 @@ class HandsFree(
 
     private val phone = if (BuildConfig.SCREEN_CONTROL && prefs.getBoolean(PhoneAccess.ENABLED,false))
         PhoneAccess.connected else null
+    private var bubble: VoiceBubble? = null
+    private var held = false
+    private var armGeneration = 0L
+    private var idleRestarts = 0
+    private val launchers by lazy { AndroidActions(context) }
+
     private fun announce(message: String) {
+        bubble?.update(message)
         status(message)
         phone?.update(this, message)
     }
@@ -147,10 +155,19 @@ class HandsFree(
     }
 
     private val readTimeout = Runnable { end(false, READBACK_TIMEOUT) }
-    private val timeout = Runnable { end(false, SPEECH_TIMEOUT) }
+    private val timeout = Runnable {
+        // An idle engine may go silent without a terminal callback. Never replay a pending
+        // command after a timeout. A repeatedly unresponsive provider must be restarted manually.
+        if (floating && ready && !busy && !pendingSpeech && idleRestarts++ < 2 && allowed()) {
+            armGeneration++
+            ready = false
+            input.stop()
+            scheduleArm(80)
+        } else end(false, SPEECH_TIMEOUT)
+    }
     private val listen = Runnable { arm() }
 
-    private fun allowed() = scope.isActive && checkAccess() && ListeningService.notificationsAvailable(context) &&
+    private fun allowed() = !held && scope.isActive && checkAccess() && ListeningService.notificationsAvailable(context) &&
         prefs.getBoolean("enabled", false) && prefs.getBoolean("cross", false) &&
         !prefs.getBoolean("paused", true) && prefs.getBoolean("cloud", false) == connected && !accessLost.get()
 
@@ -164,6 +181,41 @@ class HandsFree(
         }
     }
 
+    internal fun pauseBubble() {
+        if (held || !scope.isActive || bubble == null) return
+        held = true
+        ++armGeneration
+        supersede()
+        monitor?.cancel()
+        handler.removeCallbacks(listen)
+        handler.removeCallbacks(timeout)
+        handler.removeCallbacks(readTimeout)
+        handler.removeCallbacks(recoveryDeadline)
+        input.stop()
+        output.stop()
+        phone?.discard(this)
+        ready = false
+        pendingSpeech = false
+        interrupted = false
+        busy = false
+        lastReadback = ""
+        if (recoveryMessage != null) { finishRecovery(); return }
+        announce("Paused")
+    }
+
+    internal fun resumeBubble() {
+        if (!held || !scope.isActive || bubble == null) return
+        held = false
+        if (!allowed() || bubble?.available() != true) return end(true,"Access ended")
+        failures = 0
+        rapidSilences = 0
+        idleRestarts = 0
+        announce("Starting voice controls")
+        arm()
+    }
+
+    internal val floatingActive get() = bubble != null && scope.isActive
+
     fun start() {
         if (!scope.isActive) return
         try {
@@ -174,12 +226,23 @@ class HandsFree(
         }
         if (BuildConfig.SCREEN_CONTROL && prefs.getBoolean(PhoneAccess.ENABLED,false) && phone?.attach(this,
                 { if (scope.isActive) end(true, "Paused") },
-                { if (scope.isActive) end(false, "Stopped") }) != true) {
+                { if (scope.isActive) end(false, "Stopped") },floating) != true) {
             return end(true, "Enable Tapwing Phone control in Android Accessibility, then resume.")
+        }
+        if (floating) {
+            if (BuildConfig.SCREEN_CONTROL && phone == null) return end(true,"Enable Phone control first.")
+            try {
+                bubble = VoiceBubble(phone ?: context,::pauseBubble,::resumeBubble) {
+                    if (scope.isActive) end(false,"Stopped")
+                }
+                bubble?.open()
+            } catch (_: RuntimeException) {
+                return end(true,"Floating voice unavailable. Check access and try again.")
+            }
         }
         screenOff.start(context)
         input.onSpeech = speech@{
-            if (!scope.isActive || accessLost.get()) return@speech
+            if (held || !scope.isActive || accessLost.get()) return@speech
             if (action != null) interrupted = true
             supersede()
             pendingSpeech = true
@@ -190,19 +253,21 @@ class HandsFree(
     }
 
     private fun scheduleArm(delayMs: Long) {
-        if (!scope.isActive || accessLost.get() || recoveryMessage != null) return
+        if (held || !scope.isActive || accessLost.get() || recoveryMessage != null) return
         handler.removeCallbacks(listen)
         handler.postDelayed(listen, delayMs)
     }
 
     private fun arm() {
-        if (!scope.isActive || accessLost.get() || recoveryMessage != null) return
+        if (held || !scope.isActive || accessLost.get() || recoveryMessage != null) return
         if (!allowed()) return end(true, "Access ended")
         ready = false
+        val cycle = ++armGeneration
+        fun live() = !held && scope.isActive && cycle == armGeneration
         var finished = false
         var readyAt: Long? = null
         input.onReady = ready@{
-            if (finished || readyAt != null || !scope.isActive || accessLost.get()) return@ready
+            if (finished || readyAt != null || !live() || accessLost.get()) return@ready
             readyAt = SystemClock.elapsedRealtime()
             ready = true
             handler.removeCallbacks(timeout)
@@ -214,9 +279,10 @@ class HandsFree(
             } else if (!busy) announce("Listening")
         }
         handler.postDelayed(timeout, 6000)
-        input.listen({ if (!finished && scope.isActive) { input.onSpeech(); control(it) } }, { phrase ->
-            if (finished || !scope.isActive) return@listen
+        input.listen({ if (!finished && live()) { input.onSpeech(); control(it) } }, { phrase ->
+            if (finished || !live()) return@listen
             finished = true
+            idleRestarts = 0
             rapidSilences = 0
             val correcting = interrupted || action != null
             // A recognizer can deliver a final transcript without onset or partials.
@@ -238,16 +304,16 @@ class HandsFree(
                 val request = speechRevision
                 action = scope.launch(start = CoroutineStart.LAZY) {
                     // Do not begin a new action until interruption is armed.
-                    withTimeoutOrNull(6500) { while (!ready) delay(25) }
+                    withTimeoutOrNull(6500) { while (!ready) delay(if (floating) 10 else 25) }
                     if (!ready || !allowed()) return@launch end(true, "Voice controls unavailable")
                     if (request != speechRevision) return@launch
                     execute(phrase, request, correcting)
                 }
                 action?.start()
             }
-            scheduleArm(100)
+            scheduleArm(if (floating) 24 else 100)
         }, { reason ->
-            if (finished || !scope.isActive) return@listen
+            if (finished || !live()) return@listen
             finished = true
             ready = false
             if (finishRecovery() || !checkAccess()) return@listen
@@ -256,6 +322,7 @@ class HandsFree(
             handler.removeCallbacks(timeout)
             if (reason == Voice.SILENCE) {
                 failures = 0
+                idleRestarts = 0
                 val listeningMs = readyAt?.let { SystemClock.elapsedRealtime() - it } ?: 0L
                 rapidSilences = if (listeningMs < 1000) rapidSilences + 1 else 0
                 if (rapidSilences >= 4) {
@@ -264,7 +331,7 @@ class HandsFree(
                 }
             } else failures++
             if (reason == Voice.LANGUAGE || reason == Voice.UNAVAILABLE || reason == Voice.PERMISSION || failures >= 3) end(reason == Voice.PERMISSION, reason)
-            else scheduleArm(250L * (failures + 1))
+            else scheduleArm(if (floating && reason == Voice.SILENCE && rapidSilences == 0) 65L else 250L * (failures + 1))
         })
     }
 
@@ -275,7 +342,7 @@ class HandsFree(
             return true
         }
         if (pauseToken.containsMatchIn(text)) {
-            end(true, "Paused")
+            if (floating) pauseBubble() else end(true, "Paused")
             return true
         }
         val command = text.lowercase().replace(Regex("[.,!?]+"), " ").trim()
@@ -296,6 +363,36 @@ class HandsFree(
         busy = false
         monitor?.cancel()
         if (ready && !pendingSpeech) announce("Listening")
+    }
+
+    private fun readyForNext() {
+        action = null
+        busy = false
+        guidanceGiven = false
+        monitor?.cancel()
+        if (ready && !pendingSpeech && !held) announce("Listening")
+    }
+
+    private suspend fun openFromBubble(command: Command, request: Long, icon: VoiceBubble) {
+        fun current() = request == speechRevision && allowed() && ready && !pendingSpeech && icon.available() &&
+            (!BuildConfig.SCREEN_CONTROL || (phone != null && PhoneAccess.connected === phone &&
+                prefs.getBoolean(PhoneAccess.ENABLED,false)))
+        val message = try {
+            coroutineScope {
+                val destination = async(Dispatchers.IO) { launchers.intent(command) }
+                if (!icon.prepare(command)) return@coroutineScope "Launch canceled."
+                val intent = destination.await() ?: return@coroutineScope "No unique app found."
+                ensureActive()
+                if (!current()) return@coroutineScope "Launch canceled."
+                (phone ?: context).startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                null
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: RuntimeException) { "Could not open that app." }
+        currentCoroutineContext().ensureActive()
+        if (request != speechRevision) return
+        if (message == null) readyForNext() else speak(message)
     }
 
     private suspend fun execute(text: String, request: Long, correcting: Boolean) {
@@ -331,6 +428,14 @@ class HandsFree(
             if (request == speechRevision && allowed()) speak(result.take(180))
             return
         }
+        val icon = bubble
+        if (icon != null && device == PhoneCommand.MoveBar) {
+            icon.move()
+            return readyForNext()
+        }
+        if (icon != null && device is PhoneCommand.Launch && device.command.miniTitle() != null) {
+            return openFromBubble(device.command,request,icon)
+        }
         if (device is PhoneCommand.Launch && phone == null && device.command.miniTitle() != null) {
             val opened = try {
                 foregroundLaunch(device.command) {
@@ -358,7 +463,11 @@ class HandsFree(
                 "Could not finish. Check the current app."
             }
             currentCoroutineContext().ensureActive()
-            if (request == speechRevision) speak(result)
+            if (request == speechRevision) {
+                if (floating && result in listOf("Scrolled.","Action requested.","Opening.","Done.","Hidden.")) {
+                    readyForNext()
+                } else speak(result)
+            }
             return
         }
         val calculation = Calculation.parse(text)
@@ -395,7 +504,7 @@ class HandsFree(
                 correcting || text.contains("meant", ignoreCase = true) -> return guide(correction, prompt = true)
                 phone != null -> return guide("Try opening an app or numbering its buttons.")
                 !BuildConfig.SCREEN_CONTROL && device is PhoneCommand.Launch -> return guide("Return to Tapwing to open an app.")
-                !BuildConfig.SCREEN_CONTROL && device != null -> return guide("Tapwing Mini can’t control another app’s screen.")
+                !BuildConfig.SCREEN_CONTROL && device != null -> return guide("Tapwing Float can’t control another app’s screen.")
                 device != null -> return guide("Turn on Phone control to use this command.")
                 else -> return guide("Ask for a calculation, time or date.")
             }
@@ -450,6 +559,7 @@ class HandsFree(
         currentCoroutineContext().ensureActive()
         action = null
         while (pendingSpeech) delay(25)
+        if (held) return
         if (!allowed()) return end(true, "Access ended")
         announce(message)
         handler.postDelayed(readTimeout, 15000)
@@ -465,7 +575,8 @@ class HandsFree(
             }
             // Keep the recognizer alive until any overlapping Stop has a final result.
             scope.launch {
-                delay(350)
+                delay(if (floating) 80 else 350)
+                if (held) return@launch
                 while (pendingSpeech) delay(25)
                 monitor?.cancel()
                 busy = false
@@ -473,7 +584,11 @@ class HandsFree(
             }
         }, {
             if (!scope.isActive) return@read
-            if (output.readbackMuted) {
+            if (bubble != null) {
+                handler.removeCallbacks(readTimeout)
+                readyForNext()
+                bubble?.displayReply(message)
+            } else if (output.readbackMuted) {
                 handler.removeCallbacks(readTimeout)
                 handler.removeCallbacks(listen)
                 recoveryMessage = "$message ${Voice.MUTED}"
@@ -484,8 +599,11 @@ class HandsFree(
 
     fun close() {
         if (!scope.isActive) return
+        ++armGeneration
         supersede()
         scope.cancel()
+        bubble?.close()
+        bubble = null
         phone?.detach(this)
         handler.removeCallbacksAndMessages(null)
         if (input is Voice) input.close() else input.stop()

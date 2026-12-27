@@ -9,6 +9,9 @@ import android.view.WindowManager
 import android.widget.*
 import io.github.sundaram2021.tapwing.core.Control
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Only the pill takes touch input. The label layer never receives gestures or keyboard focus. */
 internal class ControlOverlay(private val service: AccessibilityService) {
@@ -59,12 +62,29 @@ internal class ControlOverlay(private val service: AccessibilityService) {
         }
     }
     private var highlighted = -1
+    private var arrival: CancellableContinuation<Boolean>? = null
+    private var gesture = 0
+    private var lastX = -1f
+    private var lastY = -1f
+    internal var renderedActions = 0
+        private set
+    private fun completeFrame() {
+        val waiting = arrival ?: return
+        arrival = null
+        if (waiting.isActive) {
+            renderedActions++
+            waiting.resumeWith(Result.success(true))
+        }
+    }
     private val badges = object : View(service) {
         var targets = emptyList<Control>()
         private val origin = IntArray(2)
         private val pointer = MiniPointer(resources.displayMetrics.density)
         var start = 0L
         var fromBottom = false
+        var originX = -1f
+        var originY = -1f
+        var actionOnly = false
         private val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = dp(14).toFloat()
             textAlign = Paint.Align.CENTER
@@ -85,6 +105,7 @@ internal class ControlOverlay(private val service: AccessibilityService) {
                         (item.right-origin[0]).toFloat(),(item.bottom-origin[1]).toFloat(),radius,radius,brush)
                     brush.style = Paint.Style.FILL
                 }
+                if (actionOnly) return@forEachIndexed
                 brush.color = Color.WHITE
                 canvas.drawCircle(x,y,radius,brush)
                 brush.color = 0xff1647c6.toInt()
@@ -93,19 +114,49 @@ internal class ControlOverlay(private val service: AccessibilityService) {
                 canvas.drawText((i + 1).toString(),x,y - (brush.descent() + brush.ascent()) / 2,brush)
             }
             val target = targets.getOrNull(highlighted) ?: return
-            // The visual arrow is anchored in the selected control, never used for hit testing.
-            val x = (target.left - origin[0]) + (target.right - target.left) * .67f
-            val y = (target.top - origin[1]) + (target.bottom - target.top) * .56f
-            if (x < 0 || x >= width || y < 0 || y >= height) return
+            val left = (target.left - origin[0]).coerceAtLeast(0)
+            val top = (target.top - origin[1]).coerceAtLeast(0)
+            val right = (target.right - origin[0]).coerceAtMost(width)
+            val bottom = (target.bottom - origin[1]).coerceAtMost(height)
+            if (left >= right || top >= bottom) return
+            val x = left + (right - left) * .58f
+            val y = top + (bottom - top) * .52f
+            val duration = if (gesture != 0) 174f else if (actionOnly) 96f else 165f
+            val time = android.os.SystemClock.uptimeMillis()
+            if (start == 0L) start = time
             val t = if (android.animation.ValueAnimator.areAnimatorsEnabled())
-                ((android.os.SystemClock.uptimeMillis() - start) / 210f).coerceIn(0f,1f) else 1f
+                ((time - start) / duration).coerceIn(0f,1f) else 1f
             val phase = t * t * (3 - 2 * t)
-            val startY = if (fromBottom) height - dp(64) else dp(64)
-            pointer.draw(canvas, width * .5f * (1-phase) + x * phase,
-                startY * (1-phase) + y * phase,4 * t * (1-t))
+            val startX = if (originX in 0f..width.toFloat()) originX else width * .5f
+            val startY = if (originY in 0f..height.toFloat()) originY else
+                (if (fromBottom) height - dp(64) else dp(64)).toFloat()
+            lastX = if (gesture != 0) x else startX + (x - startX) * phase
+            lastY = if (gesture != 0) y + gesture * (bottom-top) * (.30f - .60f * phase)
+                else startY + (y - startY) * phase
+            pointer.draw(canvas,lastX,lastY,4 * t * (1 - t))
             if (t < 1f) postInvalidateOnAnimation()
+            else if (actionOnly && arrival != null) {
+                // Complete on the next frame so the target has actually been drawn.
+                val pending = arrival
+                postOnAnimation { if (pending === arrival) completeFrame() }
+            }
         }
     }
+
+    /** Gate dispatch on a rendered, current target. A detached window or expired frame fails closed. */
+    suspend fun reach(target: Control, direction: Int = 0): Boolean {
+        hide()
+        gesture = direction
+        return try {
+            withTimeoutOrNull(850) {
+                suspendCancellableCoroutine<Boolean> { continuation ->
+                    arrival = continuation
+                    present(listOf(target),0,true)
+                }
+            } == true
+        } finally { hide() }
+    }
+
     private val expire = Runnable { hide() }
     fun open(pause: () -> Unit, stop: () -> Unit) {
         pill.addView(status, dp(152), dp(48))
@@ -134,8 +185,14 @@ internal class ControlOverlay(private val service: AccessibilityService) {
     }
     fun show(controls: List<Control>, focus: Int = -1) {
         hide()
+        present(controls,focus,false)
+    }
+    private fun present(controls: List<Control>, focus: Int, action: Boolean) {
         highlighted = focus
-        badges.start = android.os.SystemClock.uptimeMillis()
+        badges.actionOnly = action
+        badges.originX = lastX
+        badges.originY = lastY
+        badges.start = 0L
         badges.fromBottom = pillParams.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.BOTTOM
         badges.targets = controls
         wm.addView(badges,params(false))
@@ -143,9 +200,13 @@ internal class ControlOverlay(private val service: AccessibilityService) {
         badges.postDelayed(expire,30000)
     }
     fun hide() {
+        val pending = arrival
+        arrival = null
+        gesture = 0
         badges.removeCallbacks(expire)
         if (badges.parent != null) runCatching { wm.removeViewImmediate(badges) }
         badges.targets = emptyList()
+        if (pending?.isActive == true) pending.resumeWith(Result.success(false))
     }
     fun close() {
         hide()

@@ -98,6 +98,8 @@ internal fun Instrumentation.checkPhone(activity: Activity, results: Bundle) {
         say("scroll up","Scrolled")
         SystemClock.sleep(500)
         say("read controls","Chapter")
+        check((PhoneAccess.connected?.renderedActions ?: 0) >= 6)
+        results.putString("cursor_before_dispatch","PASS")
         results.putString("cross_app_scroll","PASS")
         say("go back","Done")
         say("show numbers","allowed app")
@@ -108,8 +110,96 @@ internal fun Instrumentation.checkPhone(activity: Activity, results: Bundle) {
             input.final("go home")
         }
         results.putString("phone_stop","PASS")
+        checkFloatingActions(activity,plan,results)
     } finally {
         main { session.close() }
         prefs.edit().clear().commit()
+    }
+}
+
+@android.annotation.TargetApi(29)
+private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatPlan, results: Bundle) {
+    val input = ControlledSpeech()
+    val output = ControlledSpeech()
+    lateinit var session: HandsFree
+    var ended = false
+    fun main(block: () -> Unit) {
+        var failure: Throwable? = null
+        runOnMainSync { failure = runCatching(block).exceptionOrNull() }
+        failure?.let { throw it }
+    }
+    fun views(v: android.view.View): List<android.view.View> = listOf(v) +
+        if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { views(v.getChildAt(it)) } else emptyList()
+    fun button(label: String) = android.view.inspector.WindowInspector.getGlobalWindowViews()
+        .flatMap { views(it) }.firstOrNull { it.isShown && it.contentDescription == label }
+    fun waitFor(name: String, test: () -> Boolean) {
+        val until = SystemClock.elapsedRealtime() + 5000
+        while (SystemClock.elapsedRealtime() < until) {
+            var passed = false
+            main { passed = test() }
+            if (passed) return
+            SystemClock.sleep(40)
+        }
+        error("Missing $name. Ended=$ended starts=${input.starts} reply=${output.spoken.peek()}")
+    }
+    val mic = "Listening. Voice controls"
+    try {
+        main {
+            session = HandsFree(activity,plan,null,{}, { _, _ ->
+                ended = true
+                session.close()
+            },input,output,floating = true)
+            session.start()
+        }
+        waitFor("floating mic") { button(mic) != null }
+        val stale = input.final
+        main { check(button(mic)!!.performClick()) }
+        waitFor("floating pause") { button("Pause listening") != null }
+        main {
+            val panel = button(mic)!!.parent as android.view.View
+            check(panel.width > 0 && panel.height > 0)
+            val bitmap = android.graphics.Bitmap.createBitmap(panel.width,panel.height,android.graphics.Bitmap.Config.ARGB_8888)
+            panel.draw(android.graphics.Canvas(bitmap))
+            targetContext.openFileOutput("bubble.png",0).use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) }
+            bitmap.recycle()
+            button("Pause listening")!!.performClick()
+            check(input.stopped)
+            stale("open Tapwing Test Search")
+        }
+        waitFor("resume mic") { button("Resume voice") != null }
+        main { button("Resume voice")!!.performClick() }
+        waitFor("rearmed") { button(mic) != null && input.starts == 2 }
+        main {
+            stale("stop")
+            check(!ended)
+            input.final("open Tapwing Test Search")
+        }
+        waitFor("second app screen") {
+            val root = PhoneAccess.connected?.rootInActiveWindow
+            root?.packageName?.toString() == context.packageName && root.findAccessibilityNodeInfosByText("Search").isNotEmpty()
+        }
+        SystemClock.sleep(500)
+        main { input.final("search here for Dune") }
+        val prompt = output.spoken.poll(5,TimeUnit.SECONDS)
+        check(prompt?.contains("confirm followed by search") == true) { "Missing search review: $prompt" }
+        main { output.finishReading() }
+        waitFor("listening after prompt") { button(mic) != null }
+        val start = SystemClock.elapsedRealtime()
+        main { input.final("confirm search") }
+        waitFor("verified in-app result") {
+            PhoneAccess.connected?.rootInActiveWindow?.findAccessibilityNodeInfosByText("Book found")?.isNotEmpty() == true
+        }
+        results.putLong("confirmed_search_ms", SystemClock.elapsedRealtime() - start)
+        check((PhoneAccess.connected?.renderedActions ?: 0) >= 2)
+        waitFor("automatic rearm after search") { button(mic) != null && input.starts >= 5 }
+        main { input.final("pause") }
+        waitFor("spoken pause") { button("Resume voice") != null }
+        main { button("Resume voice")!!.performClick() }
+        waitFor("tap to resume") { button(mic) != null }
+        main { input.partial("stop") }
+        waitFor("stop removes mic") { ended && button(mic) == null && !session.floatingActive }
+        results.putString("continuous_floating_search","PASS")
+    } finally {
+        main { session.close() }
     }
 }

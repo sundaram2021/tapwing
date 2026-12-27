@@ -30,7 +30,7 @@ jobs:
       - name: Install SDK
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"'
       - name: Compile and run regression tests
-        run: ./gradlew --no-daemon --continue testDebugUnitTest assembleDebug assembleDebugAndroidTest lintDebug assemblePreview bundleRelease
+        run: ./gradlew --no-daemon --continue testDebugUnitTest assembleDebug assembleDebugAndroidTest lintDebug assemblePreview assembleControl bundleRelease
       - name: Verify permissions in the packaged apps
         run: |
           set -eu
@@ -42,14 +42,26 @@ jobs:
             echo "::error::Unexpected sensitive service or permission in the voice APK"
             exit 1
           fi
+          "$tools/aapt" dump xmltree app/build/outputs/apk/control/app-control.apk AndroidManifest.xml > control-manifest.txt
+          grep -q 'tapwing.PhoneAccess' control-manifest.txt
+          grep -q 'android.permission.SYSTEM_ALERT_WINDOW' voice-manifest.txt
+          ! grep -q 'android.permission.SYSTEM_ALERT_WINDOW' control-manifest.txt
           grep -q 'tapwing.PhoneAccess' full-manifest.txt
           grep -q 'tapwing.CalculatorAccess' full-manifest.txt
           echo "Voice permission check passed. Both control services remain in the full app."
       - name: Check APK signature and checksum
         run: |
-          cd app/build/outputs/apk/preview
+          cd app/build/outputs/apk/control
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app-control.apk
+          sha256sum app-control.apk | tee SHA256SUMS
+          cd ../preview
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app-preview.apk
           sha256sum app-preview.apk | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tapwing-Control
+          path: app/build/outputs/apk/control/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: Tapwing-preview
@@ -85,6 +97,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: test-apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: Tapwing-Control
+          path: control
       - name: Enable KVM on disposable runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

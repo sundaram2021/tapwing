@@ -10,13 +10,15 @@ sealed interface PhoneCommand {
     data object Hide : PhoneCommand
     data object MoveBar : PhoneCommand
     data object Read : PhoneCommand
-    data class Confirm(val typing: Boolean) : PhoneCommand
+    data class Confirm(val typing: Boolean, val search: Boolean = false) : PhoneCommand
     data class Target(val label: String, val pointOnly: Boolean) : PhoneCommand
+    data class SearchHere(val query: String) : PhoneCommand
     data class Type(val text: String) : PhoneCommand
     data class Launch(val command: Command) : PhoneCommand
     data class Ask(val question: String) : PhoneCommand
 
     companion object {
+        private val here = Regex("""^(?:please )?search (?:here|in this app)(?: for)? +(.+)$""",RegexOption.IGNORE_CASE)
         private val target = Regex("""(tap|press|point to|show me where) (.{1,80})""")
         private val ask = Regex("""ask (?:chat ?gpt|chat g p t)[:,]? +(.+)""", RegexOption.IGNORE_CASE)
         private val compound = Regex("""\b(?:then|and (?:tap|press|go|open|launch|type|scroll))\b""")
@@ -24,6 +26,9 @@ sealed interface PhoneCommand {
             if (raw.length !in 1..512 || !safeText(raw)) return null
             val value = raw.trim()
             ask.matchEntire(value)?.let { return Ask(it.groupValues[1]) }
+            here.matchEntire(value)?.let {
+                return it.groupValues[1].trim().takeIf { q -> q.length in 1..300 }?.let(::SearchHere)
+            }
             if (value.startsWith("type ", true)) {
                 return value.drop(5).trim().takeIf { it.length in 1..300 }?.let(::Type)
             }
@@ -41,6 +46,7 @@ sealed interface PhoneCommand {
                 "hide numbers", "clear pointer", "dismiss numbers" -> Hide
                 "read screen", "read the screen", "read controls" -> Read
                 "confirm tap", "confirm typing" -> Confirm(key == "confirm typing")
+                "confirm search" -> Confirm(true,true)
                 else -> {
                     if (compound.containsMatchIn(key)) {
                         val one = TaskPlan.parse(value)?.singleOrNull() as? Step.Handoff ?: return null
@@ -70,8 +76,8 @@ data class PhoneScreen(val app: String, val window: Int, val controls: List<Cont
 /** Short-lived numbered labels and one-use confirmation, scoped to the whole visible layout. */
 class PhoneReview {
     private data class Snapshot(val screen: PhoneScreen, val until: Long)
-    private data class Proposal(val snapshot: Snapshot, val index: Int, val text: String?)
-    data class Approved(val index: Int, val text: String?)
+    private data class Proposal(val snapshot: Snapshot, val index: Int, val text: String?, val search: Int?)
+    data class Approved(val index: Int, val text: String?, val search: Int? = null)
     private var numbers: Snapshot? = null
     private var pending: Proposal? = null
     private val spoken = ("zero one two three four five six seven eight nine ten eleven twelve thirteen " +
@@ -103,21 +109,27 @@ class PhoneReview {
         return screen.controls.indices.singleOrNull { screen.controls[it].name.equals(label, true) }
     }
 
-    fun stage(screen: PhoneScreen, index: Int, text: String?, now: Long): Boolean {
+    fun stage(screen: PhoneScreen, index: Int, text: String?, now: Long, search: Boolean = false): Boolean {
         pending = null
         val control = screen.controls.getOrNull(index) ?: return false
         if (!permitted(control.name)) return false
         if (text != null && (!control.editor || !control.empty || text.isBlank() ||
                 text.length > 300 || !PhoneCommand.safeText(text))) return false
-        pending = Proposal(Snapshot(screen, now + 15000), index, text)
+        val button = if (search) {
+            if (text == null || !control.name.substringBefore(' ').equals("search",true)) return false
+            screen.controls.indices.singleOrNull { i ->
+                i != index && !screen.controls[i].editor && screen.controls[i].name.equals("search",true)
+            } ?: return false
+        } else null
+        pending = Proposal(Snapshot(screen, now + 15000), index, text,button)
         return true
     }
 
-    fun take(screen: PhoneScreen, now: Long, typing: Boolean): Approved? {
+    fun take(screen: PhoneScreen, now: Long, typing: Boolean, search: Boolean = false): Approved? {
         val proposal = pending
         clear()
         if (proposal == null || now >= proposal.snapshot.until || screen != proposal.snapshot.screen ||
-            typing != (proposal.text != null)) return null
-        return Approved(proposal.index, proposal.text)
+            typing != (proposal.text != null) || search != (proposal.search != null)) return null
+        return Approved(proposal.index, proposal.text,proposal.search)
     }
 }
