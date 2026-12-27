@@ -78,8 +78,10 @@ class PhoneAccess : AccessibilityService() {
     }
 
     internal suspend fun route(session: Any, route: ScreenRoute, allowed: () -> Boolean): String? {
+        val version = epoch
+        val confirming = route.steps.singleOrNull() is ScreenRoute.Approve
         fun current() = owner === session && connected === this && preferences.getBoolean(ENABLED,false) &&
-            allowed() && unlocked()
+            (!confirming || epoch == version) && allowed() && unlocked()
         val ticket = guarded
         reset()
         if (!current()) return "Control interrupted."
@@ -159,7 +161,6 @@ class PhoneAccess : AccessibilityService() {
 
     private fun describe(node: Node): Control? {
         if (!node.isEnabled || !node.isVisibleToUser || node.isPrivateControl()) return null
-        if (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive) return null
         val editor = node.isEditable && node.isFocused
         if (!node.isClickable && !editor) return null
         val rect = Rect()
@@ -228,6 +229,10 @@ class PhoneAccess : AccessibilityService() {
             reset()
             val intent = withContext(Dispatchers.IO) { actions.intent(command.command) }
                 ?: return "No unique app found."
+            if (command.command is Command.Open) {
+                val pkg = intent.component?.packageName ?: intent.resolveActivity(packageManager)?.packageName
+                if (pkg == null || !approved(pkg)) return BLOCKED
+            }
             if (!valid()) return "Launch canceled."
             startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return "Opening."
@@ -242,6 +247,7 @@ class PhoneAccess : AccessibilityService() {
             } else first
         }
             ?: return BLOCKED.also { reset() }
+        if (!valid()) return CHANGED.also { reset() }
         if (command is PhoneCommand.Grid) {
             val cell = command.cell
             val snapshot = grid

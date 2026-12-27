@@ -1,8 +1,10 @@
 # Verification and performance
 
-## 0.7.0 floating voice
+## 0.8.0 floating voice
 
-CI verifies the signatures and hashes of two optimized APKs and launches them on API 35. The Float smoke test opens a separate application from the main screen and checks the picture-in-picture fallback. A separate Control fixture uses debug instrumentation with the real Accessibility service, operating system windows and an offline test package.
+CI verifies the signatures and hashes of two optimized APKs and launches them on Android 15 and 16 (API 35 and 36). The Float smoke test opens a separate application from the main screen and checks the picture-in-picture fallback. A separate Control fixture uses debug instrumentation with the real Accessibility service, operating system windows and an offline test package.
+
+The phone test opts into ordinary apps through the setup dialog. It opens the emulator’s system Clock app from the minimized voice service and checks the selected Stopwatch tab and two cursor arrivals. It then excludes Clock, verifies that the next command stops before a click, and exercises a multi-step edit and voice grid in a separate test app. A disposable Delete button changes only a label. The test requires a mismatched approval to fail, a matching approval to work once and a replay to fail. Timing starts at a supplied final transcript. It excludes recognition, the physical microphone and network work.
 
 The Live fixture exercises typed fields, scrolling, an actual Accessibility service and separate test activities. Speech callbacks are synthetic. It checks tap-to-pause, stale callbacks, spoken pause and stop, Go back, microphone rearming and background launch. The home-screen test accepts the listening disclosure and verifies the full activity becomes invisible outside picture-in-picture. It asks for the time and verifies the on-screen text, then sends one completed utterance to open Test Cinema and search for Golang tutorials. The separate test APK exposes Search after a delay, creates an editor on the first tap, counts real text changes and rejects duplicate submission. At least four cursor arrivals are required. The × must stop the service. No real Google, YouTube, microphone or ChatGPT session is used.
 

@@ -389,7 +389,6 @@ internal class LiveScreen(
 
     private suspend fun press(pkg: String, step: ScreenRoute.Tap, pending: GuardedTap?,
                               stage: (GuardedTap) -> Unit): String? {
-        val guarded = step.label in ScreenRoute.consequential
         if (pending != null && (pending.app != pkg || !pending.valid(step.label))) throw Halt(CHANGED)
         val (nodes,hit) = await(if (pending == null) 3000L else 0L,"Which control? Say “show numbers” or “show grid”.") {
             val tree = scan(pkg)
@@ -399,9 +398,10 @@ internal class LiveScreen(
         }
         safeTarget(hit,step)
         val node = hit.control
+        val guarded = step.label in ScreenRoute.consequential || node.isCheckable || pending != null
         val anchor = node.control().copy(name = hit.label.label())
         if (guarded && pending == null) {
-            if (step.hold || node.isEditable || node.isCheckable) throw Halt(DENIED)
+            if (step.hold || node.isEditable) throw Halt(DENIED)
             val snapshot = GuardedTap.fingerprint(nodes)
             point(anchor)
             checkNode(pkg,node)
@@ -414,8 +414,9 @@ internal class LiveScreen(
         }
         if (guarded && (pending == null || pending.window != lastWindow || pending.target != anchor ||
                 pending.node != node || pending.snapshot != GuardedTap.fingerprint(nodes))) throw Halt(CHANGED)
-        val before = node.control()
-        point(anchor)
+        // A newly launched activity may still be sliding into place. Only follow the same
+        // node on an ordinary tap. An approval must keep its original geometry exactly.
+        val before = if (guarded) node.control().also { point(anchor) } else follow(pkg,node,node.control())
         val fresh = scan(pkg)
         if (lastWindow != node.windowId || targets(fresh,step).singleOrNull() != hit) throw Halt(CHANGED)
         if (guarded && (pending == null || !pending.valid(step.label) ||
@@ -423,6 +424,7 @@ internal class LiveScreen(
         checkNode(pkg,hit.label)
         checkNode(pkg,node,before)
         safeTarget(hit,step)
+        if (node.isCheckable && !guarded) throw Halt(CHANGED)
         val action = when {
             step.hold -> Node.ACTION_LONG_CLICK
             node.isEditable && !node.isFocused && node.actionList.any { it.id == Node.ACTION_FOCUS } -> Node.ACTION_FOCUS
@@ -458,6 +460,31 @@ internal class LiveScreen(
             throw Halt("Can't scroll further.")
     }
 
+    /** A tap on a tab can take focus from an editor. Focus only the one unambiguous
+     * empty plain-text field, and keep the same node and window through the edit. */
+    private suspend fun enterDraft(pkg: String, text: String) {
+        val field = await(2300,"Which text field? Say its label first.") {
+            val editors = scan(pkg).filter { it.isEditable }
+            one(editors.filter { it.isFocused }) ?: one(editors)
+        }
+        if (!field.ordinaryInput() || !field.empty() || field.inputType == 0)
+            throw Halt("I need an empty, ordinary text field.")
+        if (!field.isFocused) {
+            follow(pkg,field,field.control())
+            val focus = if (field.actionList.any { it.id == Node.ACTION_FOCUS }) Node.ACTION_FOCUS
+                else if (field.isClickable) Node.ACTION_CLICK else throw Halt("Tap the field by name first.")
+            if (!field.empty() || !field.ordinaryInput() || !field.performAction(focus))
+                throw Halt("I couldn't focus this field.")
+            await(1400,"The field didn't receive focus.") {
+                val fresh = scan(pkg)
+                if (field.windowId != lastWindow) throw Halt(CHANGED)
+                fresh.singleOrNull { it == field && it.isEditable && it.isFocused }
+            }
+            checkNode(pkg,field)
+        }
+        type(pkg,field,text)
+    }
+
     suspend fun followRoute(route: ScreenRoute, pending: GuardedTap?, stage: (GuardedTap) -> Unit): String? {
         return try {
             withTimeout(18000) {
@@ -474,13 +501,7 @@ internal class LiveScreen(
                         }
                         is ScreenRoute.Tap -> press(pkg,step,null,stage)?.let { return@withTimeout it }
                         is ScreenRoute.Scroll -> scroll(pkg,step)
-                        is ScreenRoute.Edit -> {
-                            val field = await(2300,"Focus an empty field first.") {
-                                one(scan(pkg).filter { it.isEditable && it.isFocused })
-                            }
-                            if (!field.ordinaryInput() || field.inputType == 0) throw Halt(DENIED)
-                            type(pkg,field,step.text)
-                        }
+                        is ScreenRoute.Edit -> enterDraft(pkg,step.text)
                     }
                     if (before != null) {
                         await(2200,"The screen didn't change. I stopped before the next step.") {

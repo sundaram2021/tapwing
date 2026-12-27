@@ -90,7 +90,7 @@ class PhoneReview {
     private var pending: Proposal? = null
     private val spoken = ("zero one two three four five six seven eight nine ten eleven twelve thirteen " +
         "fourteen fifteen sixteen seventeen eighteen nineteen twenty").split(' ')
-    private val risky = Regex("""\b(?:save|archive|trash|email|forward message|report|unsubscribe|block|join|follow|like|record|accept|reply|upload|download|donate|order|refund|withdraw|वॉलेट|हटाएँ|हटाएं|भेजें|पोस्ट|कॉल|भुगतान|खरीदें|इंस्टॉल|अनुमति|सेव|send|submit|post|publish|share|pay|transfer|checkout|buy|purchase|order|subscribe|accept|install|allow|grant|approve|confirm|agree|unlock|delete|erase|remove|clear|reset|sign|log|password|passcode|pin|otp|verify|verification|call|dial|emergency|disable|permission|uninstall|enable)\b""")
+    private val risky = Regex("""\b(?:done|yes|ok|save|archive|trash|email|forward|unfollow|leave|report|unsubscribe|block|join|follow|like|record|accept|reply|upload|download|donate|order|refund|withdraw|वॉलेट|हटाएँ|हटाएं|भेजें|पोस्ट|कॉल|भुगतान|खरीदें|इंस्टॉल|अनुमति|सेव|send|submit|post|publish|share|pay|transfer|checkout|buy|purchase|order|subscribe|accept|install|allow|grant|approve|confirm|agree|unlock|delete|erase|remove|clear|reset|sign|log|password|passcode|pin|otp|verify|verification|call|dial|emergency|disable|permission|uninstall|enable)\b""")
     private val digits = Regex("""\d{4}""")
     fun permitted(label: String): Boolean {
         val clean = label.trim().lowercase(Locale.ROOT)

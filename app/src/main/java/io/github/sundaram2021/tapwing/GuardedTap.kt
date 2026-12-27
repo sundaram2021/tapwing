@@ -27,7 +27,7 @@ internal data class GuardedTap(
     val snapshot: List<Byte>, val until: Long
 ) {
     fun valid(label: String) = SystemClock.elapsedRealtime() < until &&
-        label in ScreenRoute.consequential && label.equals(target.name,true)
+        label.equals(target.name,true) && (label in ScreenRoute.consequential || node.isCheckable)
 
     companion object {
         fun fingerprint(nodes: List<Node>): List<Byte> {
@@ -45,6 +45,7 @@ internal data class GuardedTap(
                 add(item.className)
                 add(item.text)
                 add(item.contentDescription)
+                add(item.isCheckable)
                 add(item.isChecked)
                 add(item.isSelected)
                 add(item.isFocused)

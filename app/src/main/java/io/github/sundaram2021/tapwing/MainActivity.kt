@@ -1089,24 +1089,32 @@ open class MainActivity : Activity() {
             }
         }
         if (guideControl(request)) return
-        val live = LiveRequest.parse(request)
-        if (live != null && (live as? LiveRequest.Search)?.app != "Google") {
-            if (live !is LiveRequest.Search) return ui.show("Say the app and a short search term.")
-            if (!BuildConfig.SCREEN_CONTROL) return ui.show("In-app search needs Tapwing Control.")
-            if (live.app == null) return ui.show("Use floating voice in the app you want to search.")
+        val route = ScreenRoute.parse(request)
+        val live = if (route == null) LiveRequest.parse(request) else null
+        if (route != null && (route.app == null || route.steps.any {
+                it is ScreenRoute.Approve || it is ScreenRoute.Tap && it.label in ScreenRoute.consequential
+            })) {
+            return ui.show("Use floating voice in the app to review and control its screen.",button = "Phone control") { phoneOptions() }
+        }
+        val phoneReady = BuildConfig.SCREEN_CONTROL && PhoneAccess.connected != null && prefs.getBoolean(PhoneAccess.ENABLED,false)
+        if (route != null || live != null && (phoneReady || (live as? LiveRequest.Search)?.app != "Google")) {
+            if (route == null && live !is LiveRequest.Search) return ui.show("Say the app and a short search term.")
+            if (!BuildConfig.SCREEN_CONTROL) return ui.show("In-app actions need Tapwing Phone control.")
+            if (route == null && (live as? LiveRequest.Search)?.app == null)
+                return ui.show("Use floating voice in the app you want to search.")
             val access = PhoneAccess.connected
             if (access == null || !prefs.getBoolean(PhoneAccess.ENABLED,false)) {
                 return ui.show("Enable Phone control for ordinary apps.",button = "Phone control") { phoneOptions() }
             }
             if (!foreground || this is SelectionActivity) return ui.show("Open Tapwing to start this request.")
-            work("Searching…","In the selected app") { ticket ->
+            work("Opening…","Following your instructions") { ticket ->
                 val owner = Any()
                 if (!access.attach(owner,::stop,::stop)) return@work ui.show("Stop the active session first.")
                 try {
-                    val result = access.live(owner,null,live,null) {
-                        revision.valid(ticket) && !isFinishing && !isDestroyed
-                    }
-                    if (revision.valid(ticket)) ui.show(result ?: "Search results opened.")
+                    fun valid() = revision.valid(ticket) && !isFinishing && !isDestroyed
+                    val result = if (route != null) access.route(owner,route,::valid)
+                        else access.live(owner,null,live as LiveRequest.Search,null,::valid)
+                    if (revision.valid(ticket) && result != null) ui.show(result)
                 } finally { access.detach(owner) }
             }
             return

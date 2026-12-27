@@ -76,7 +76,7 @@ adb shell settings put global animator_duration_scale 1
 adb shell getprop ro.build.version.release
 adb shell pm list packages | grep -E 'clock|calculator|contacts' || true
 run_fixture phone_stop -e phoneOnly true
-for check in ordinary_app_consent system_clock_navigation exclusions ordinary_app_chain voice_grid one_time_consent; do
+for check in ordinary_app_consent system_clock_navigation exclusions ordinary_app_chain voice_grid changed_draft_rejected one_time_consent; do
   grep -Fq "$check=PASS" fixture.log || failed=1
 done
 wait

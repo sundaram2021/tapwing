@@ -9,6 +9,7 @@ import android.provider.CalendarContract
 import android.provider.MediaStore
 import android.provider.Settings
 import io.github.sundaram2021.tapwing.core.Command
+import io.github.sundaram2021.tapwing.core.AppNames
 
 /** Only resolves local capabilities. The Activity owns the final launch and consent boundary. */
 class AndroidActions(private val context: Context) {
@@ -83,9 +84,9 @@ class AndroidActions(private val context: Context) {
             if (!info.exported || info.packageName == context.packageName) continue
             val key = LabelKey(ComponentName(info.packageName,info.name), info.applicationInfo.sourceDir, candidate.labelRes)
             val old = labels[key]
-            val label = if (old == null || old.equals(app,true)) candidate.loadLabel(pm).toString() else old
+            val label = if (old == null || AppNames.matches(old,app)) candidate.loadLabel(pm).toString() else old
             updated[key] = label
-            if (!label.equals(app,true)) continue
+            if (!AppNames.matches(label,app)) continue
             if (match != null && match != key.component) return null
             match = key.component
         }

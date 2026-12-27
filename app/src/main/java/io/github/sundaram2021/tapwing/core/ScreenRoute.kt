@@ -20,6 +20,7 @@ internal data class ScreenRoute(val app: String?, val steps: List<Action>) {
         private val numbers = Regex("""(?:number )?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)""")
         val consequential = setOf("send","send message","send email","post","publish","share","call","dial",
             "delete","delete message","delete photo","remove","save","archive","move to trash","submit",
+            "like","follow","unfollow","reply","forward","record","upload","download","join","leave","done","ok","yes",
             "भेजें","पोस्ट करें","हटाएं","हटाएँ","कॉल करें","सेव करें")
         private val review = PhoneReview()
 
@@ -27,8 +28,11 @@ internal data class ScreenRoute(val app: String?, val steps: List<Action>) {
             if (raw.length !in 1..512 || !PhoneCommand.safeText(raw)) return null
             var rest = raw.trim().replaceFirst(start,"")
             val approval = rest.lowercase(Locale.ROOT).trimEnd('.','!','।').removePrefix("confirm ")
-            if (rest.startsWith("confirm ",true) && approval in consequential)
+            if (rest.startsWith("confirm ",true) && (approval in consequential ||
+                    approval !in setOf("tap","typing","search") && review.permitted(approval) && !invalid.containsMatchIn(approval)))
                 return ScreenRoute(null,listOf(Approve(approval)))
+            val direct = rest.lowercase(Locale.ROOT).trimEnd('.','!','।').removeSuffix(" it")
+            if (direct in consequential) return ScreenRoute(null,listOf(Tap(direct)))
             var app: String? = null
             val steps = mutableListOf<Action>()
             while (true) {
@@ -94,5 +98,16 @@ internal object VoiceGrid {
             val y = (c.top+c.bottom)/2 - bounds.top
             x in 0 until width && y in 0 until height && 1 + x*3/width + 3*(y*3/height) == cell
         }
+    }
+}
+
+/** Speech recognition often inserts spaces in compound app names. Never guess by substring. */
+internal object AppNames {
+    private val separators = Regex("""[ _-]+""")
+    fun matches(label: String, requested: String): Boolean {
+        if (label.isBlank() || requested.isBlank() || !PhoneCommand.safeText(label) || !PhoneCommand.safeText(requested))
+            return false
+        val key = requested.replace(separators,"")
+        return key.isNotEmpty() && label.replace(separators,"").equals(key,true)
     }
 }

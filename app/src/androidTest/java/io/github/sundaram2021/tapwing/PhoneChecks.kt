@@ -135,15 +135,24 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
         .flatMap { views(it) }.firstOrNull { it.isShown && it.contentDescription == label }
     fun waitFor(name: String, test: () -> Boolean) {
         val until = SystemClock.elapsedRealtime() + 8500
+        var guidance = ""
         while (SystemClock.elapsedRealtime() < until) {
             var passed = false
-            main { passed = test() }
+            main {
+                passed = test()
+                if (!passed) {
+                    android.view.inspector.WindowInspector.getGlobalWindowViews()
+                        .flatMap { views(it) }.filterIsInstance<android.widget.TextView>()
+                        .filter { it.isShown && it.windowVisibility == android.view.View.VISIBLE }
+                        .map { it.text.toString().take(120) }.firstOrNull { it.length > 8 }?.let { guidance = it }
+                }
+            }
             if (passed) return
             SystemClock.sleep(40)
         }
         val root = PhoneAccess.connected?.rootInActiveWindow
         val testState = if (root != null && root.packageName?.toString() == context.packageName) {
-            listOf("Cinema","Golang","Book found","Unexpected input","Video results","Search","New Delhi",
+            listOf("Library","Notes","Bluebird","Books","Delete","Removal approved","Cinema","Golang","Book found","Unexpected input","Video results","Search","New Delhi",
                 "Keyboard result","Dune").filter { root.findAccessibilityNodeInfosByText(it).isNotEmpty() }
         } else emptyList()
         var messages = emptyList<String>()
@@ -160,7 +169,7 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
                 }
             }
         } else emptyList()
-        error("Missing $name window="+root?.packageName+" clock="+clock+"  stage=$testState messages=$messages frames=${PhoneAccess.connected?.renderedActions} ended=$ended starts=${input.starts} reply=${output.spoken.peek()}")
+        error("Missing $name window="+root?.packageName+" clock="+clock+"  stage=$testState guidance=$guidance messages=$messages frames=${PhoneAccess.connected?.renderedActions} ended=$ended starts=${input.starts} reply=${output.spoken.peek()}")
 
     }
     val mic = "Listening. Voice controls"
@@ -320,6 +329,21 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
         issue("confirm send")
         waitFor("mismatched confirmation rejected") { replyContains("No current approval") && button(mic) != null }
         check(!visibleInProbe("Removal approved"))
+        // Change only the existing draft in the disposable package between request and approval.
+        issue("tap Delete")
+        waitFor("draft review") { replyContains("confirm delete") && button(mic) != null }
+        val window = PhoneAccess.connected!!.rootInActiveWindow
+        check(window.packageName?.toString() == context.packageName)
+        val draft = checkNotNull(window.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT))
+        check(draft.isEditable && draft.text.toString() == "Bluebird")
+        check(draft.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"Different")
+        }))
+        waitFor("changed draft") { draft.refresh() && draft.text.toString() == "Different" }
+        issue("confirm delete")
+        waitFor("changed draft rejected") { (replyContains("screen changed") || replyContains("No current approval")) && button(mic) != null }
+        check(!visibleInProbe("Removal approved"))
+        results.putString("changed_draft_rejected","PASS")
         issue("tap Delete")
         waitFor("fresh approval") { replyContains("confirm delete") && button(mic) != null }
         issue("confirm delete")

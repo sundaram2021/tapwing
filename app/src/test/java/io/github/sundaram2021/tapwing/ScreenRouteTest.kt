@@ -5,6 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ScreenRouteTest {
+    @Test fun spokenNamesAllowSpacingButNeverSubstrings() {
+        assertTrue(AppNames.matches("PodcastPlayer","podcast player"))
+        assertTrue(AppNames.matches("Pocket-Notes","Pocket Notes"))
+        assertFalse(AppNames.matches("Pocket Notes Pro","Pocket Notes"))
+        assertFalse(AppNames.matches("Notes",""))
+        assertFalse(AppNames.matches("My\u202eDocs","MyDocs"))
+    }
+
     @Test fun anyLauncherNameAndRealLabels() {
         assertEquals(ScreenRoute("Field Notes",listOf(ScreenRoute.Tap("journal"),ScreenRoute.Scroll("down"),
             ScreenRoute.Tap("title"),ScreenRoute.Edit("My day."))),
@@ -35,6 +43,9 @@ class ScreenRouteTest {
     }
 
     @Test fun consequentialActionsOnlyAtEndAndNeverInSameTurnAsApproval() {
+        assertEquals(ScreenRoute.parse("tap Send"),ScreenRoute.parse("Send it"))
+        assertEquals(ScreenRoute.parse("tap Delete"),ScreenRoute.parse("Delete"))
+        assertNull(ScreenRoute.parse("Send to Alex"))
         for (label in ScreenRoute.consequential) {
             assertEquals(ScreenRoute(null,listOf(ScreenRoute.Tap(label))),ScreenRoute.parse("tap $label"))
             assertEquals(ScreenRoute(null,listOf(ScreenRoute.Approve(label))),ScreenRoute.parse("confirm $label"))
