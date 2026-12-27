@@ -25,7 +25,7 @@ class ListeningService : Service() {
     @Suppress("DEPRECATION")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
-            CalculatorAccess.connected?.clicks?.revoke()
+            if (BuildConfig.SCREEN_CONTROL) CalculatorAccess.connected?.clicks?.revoke()
             finish()
             return START_NOT_STICKY
         }

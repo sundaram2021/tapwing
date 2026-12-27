@@ -83,7 +83,7 @@ class HandsFree(
 
     private fun loseAccess() {
         if (!scope.isActive || !accessLost.compareAndSet(false, true)) return
-        CalculatorAccess.connected?.clicks?.revoke()
+        if (BuildConfig.SCREEN_CONTROL) CalculatorAccess.connected?.clicks?.revoke()
         handler.post {
             if (scope.isActive) {
                 close()
@@ -106,7 +106,8 @@ class HandsFree(
         }
     }
 
-    private val phone = PhoneAccess.connected.takeIf { prefs.getBoolean(PhoneAccess.ENABLED,false) }
+    private val phone = if (BuildConfig.SCREEN_CONTROL && prefs.getBoolean(PhoneAccess.ENABLED,false))
+        PhoneAccess.connected else null
     private fun announce(message: String) {
         status(message)
         phone?.update(this, message)
@@ -155,7 +156,7 @@ class HandsFree(
     private fun supersede() {
         speechRevision++
         action?.let {
-            CalculatorAccess.connected?.clicks?.revoke()
+            if (BuildConfig.SCREEN_CONTROL) CalculatorAccess.connected?.clicks?.revoke()
             it.cancel()
             action = null
             busy = false
@@ -170,7 +171,7 @@ class HandsFree(
         } catch (_: RuntimeException) {
             return end(true, "Could not monitor microphone access.")
         }
-        if (prefs.getBoolean(PhoneAccess.ENABLED,false) && phone?.attach(this,
+        if (BuildConfig.SCREEN_CONTROL && prefs.getBoolean(PhoneAccess.ENABLED,false) && phone?.attach(this,
                 { if (scope.isActive) end(true, "Paused") },
                 { if (scope.isActive) end(false, "Stopped") }) != true) {
             return end(true, "Enable Tapwing Phone control in Android Accessibility, then resume.")
@@ -350,7 +351,8 @@ class HandsFree(
         if (calculation != null || step == Step.Time || step == Step.Date) guidanceGiven = false
         val message = try {
             when {
-                calculation != null && prefs.getBoolean("calculator",false) -> {
+                calculation != null && !BuildConfig.SCREEN_CONTROL -> "Local answer: ${calculation.answer}"
+                calculation != null && BuildConfig.SCREEN_CONTROL && prefs.getBoolean("calculator",false) -> {
                     if (connected && model == null) {
                         return recoveryPrompt(ConnectionIssue("Connect ChatGPT and choose a model before calculating."))
                     }
@@ -377,6 +379,8 @@ class HandsFree(
                 calculation != null -> "Allow Calculator in optional access first."
                 correcting || text.contains("meant", ignoreCase = true) -> return guide(correction, prompt = true)
                 phone != null -> return guide("Try opening an app or numbering its buttons.")
+                !BuildConfig.SCREEN_CONTROL && device is PhoneCommand.Launch -> return guide("Return to Tapwing to open an app.")
+                !BuildConfig.SCREEN_CONTROL && device != null -> return guide("Tapwing Voice can’t control another app’s screen.")
                 device != null -> return guide("Turn on Phone control to use this command.")
                 else -> return guide("Ask for a calculation, time or date.")
             }

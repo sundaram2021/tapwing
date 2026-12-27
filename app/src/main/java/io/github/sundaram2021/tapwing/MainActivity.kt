@@ -74,7 +74,7 @@ open class MainActivity : Activity() {
     private var paused = false
     private var setup = false
     private var voiceRequested = false
-    private val phoneSetup by lazy { PhoneSetup(this,tasks) }
+    private val phoneSetup by lazy { if (BuildConfig.SCREEN_CONTROL) PhoneSetup(this,tasks) else null }
     private var crossApp = false
     private var microphoneLease = false
     private var readiness: android.os.ResultReceiver? = null
@@ -203,14 +203,14 @@ open class MainActivity : Activity() {
         } }
         ui.phone.setOnClickListener {
             cancelSession()
-            phoneSetup.open { startAcrossApps() }
+            phoneOptions()
         }
         ui.examples.setOnClickListener { endTalk(); commandHelp() }
         ui.handsFree.setOnClickListener {
             when {
-                prefs.getBoolean(PhoneAccess.ENABLED,false) && PhoneAccess.connected == null ->
-                    phoneSetup.open { startAcrossApps() }
-                prefs.getBoolean(PhoneAccess.ENABLED,false) -> startAcrossApps()
+                BuildConfig.SCREEN_CONTROL && prefs.getBoolean(PhoneAccess.ENABLED,false) &&
+                    PhoneAccess.connected == null -> phoneOptions()
+                BuildConfig.SCREEN_CONTROL && prefs.getBoolean(PhoneAccess.ENABLED,false) -> startAcrossApps()
                 automatic -> Unit
                 prefs.getBoolean("enabled",false) && !session.state.muted -> resumeVoice()
                 else -> askHandsFree()
@@ -371,7 +371,7 @@ open class MainActivity : Activity() {
             d.dismiss()
             ui.root.post {
                 if (foreground && !cloudConsent) {
-                    confirm("Use your ChatGPT plan?", "New questions go to OpenAI with the previous eligible exchange and use your ChatGPT allowance or credits. Manage usage in ChatGPT settings. Phone control labels stay here.", "Enable") {
+                    confirm("Use your ChatGPT plan?", "New questions go to OpenAI with the previous eligible exchange and use your ChatGPT allowance or credits. Manage usage in ChatGPT settings. Local commands stay on this phone.", "Enable") {
                         prefs.edit().putBoolean("cloud",true).apply()
                         cloudConsent = true
                         ui.offerOffline = false
@@ -461,9 +461,15 @@ open class MainActivity : Activity() {
         }
     }
 
+    private fun phoneOptions() {
+        if (BuildConfig.SCREEN_CONTROL) {
+            phoneSetup?.open { startAcrossApps() }
+        } else info("Tapwing Voice", "Use your voice to open apps, start timers, draft messages or ask ChatGPT. Try “Open Camera” or “18 times 7”.\n\nThis edition has no Accessibility service. It can’t inspect, tap, type or scroll inside other apps. Calculator answers are worked out here.")
+    }
+
     private fun commandHelp() = info("Voice commands",
         "On this phone\n“Open Camera”\n“Timer five minutes”\n“Set volume to 30 percent”\n“Maps coffee nearby”\n“Text 5551234 On my way”\n\n" +
-        "With Phone control and hands-free\n“Go home” · “Go back” · “Recent apps”\n“Show numbers” · “Tap two” · “Confirm tap”\n“Point to Search” · “Read controls”\n“Scroll down” · “Scroll up” · “Move bar”\n“Type hello” · “Confirm typing”\n\n" +
+        (if (BuildConfig.SCREEN_CONTROL) "With Phone control and hands-free\n“Go home” · “Go back” · “Recent apps”\n“Show numbers” · “Tap two” · “Confirm tap”\n“Point to Search” · “Read controls”\n“Scroll down” · “Scroll up” · “Move bar”\n“Type hello” · “Confirm typing”\n\n" else "In Tapwing Voice\n“18 times 7” · “What time is it?”\nOpen apps from Tapwing. This edition can’t tap or type in them.\n\n") +
         "With a connected model\n“Ask ChatGPT why the sky is blue”\n\nSay “pause” to close the mic or “stop” to end the session.")
 
     private fun startAcrossApps() {
@@ -477,7 +483,7 @@ open class MainActivity : Activity() {
             "Commands and examples", "Privacy and data", "Forget ChatGPT connection", "Add Quick Settings tile", "Clear current task",
             if (session.state.muted) "Unmute" else "Mute",
             "Set up optional access",
-            "Phone control", "Hands-free setup",
+            if (BuildConfig.SCREEN_CONTROL) "Phone control" else "About Tapwing Voice", "Hands-free setup",
             if (selected != null || prefs.getBoolean("cloud", false)) "Use offline commands only" else null
         )
         AlertDialog.Builder(this).setTitle("Tapwing").setItems(items.toTypedArray()) { _, i ->
@@ -506,7 +512,7 @@ open class MainActivity : Activity() {
                 5 -> toggleMute()
                 6 -> configureAccess(prefs.getBoolean("enabled",false),prefs.getBoolean("cross",false),
                     startVoice = !prefs.getBoolean("paused",false))
-                7 -> phoneSetup.open { startAcrossApps() }
+                7 -> phoneOptions()
                 8 -> askHandsFree()
                 9 -> useLocalMode()
             }
@@ -583,6 +589,7 @@ open class MainActivity : Activity() {
         foreground = true
         browserReturn?.invoke()
         ui.phone.text = when {
+            !BuildConfig.SCREEN_CONTROL -> "About Voice"
             !prefs.getBoolean(PhoneAccess.ENABLED,false) -> "Phone control"
             PhoneAccess.connected == null -> "Finish setup"
             else -> "Phone control ✓"
@@ -959,6 +966,11 @@ open class MainActivity : Activity() {
             }
         }
         Calculation.parse(request)?.let { calculation ->
+            if (!BuildConfig.SCREEN_CONTROL) {
+                val answer = "Local answer: ${calculation.answer}"
+                ui.show(answer, true)
+                return feedback(Feedback.VERIFIED, answer)
+            }
             if (fromVoice) return feedback(Feedback.QUESTION, "Use hands-free in other apps for Calculator.")
             val connected = prefs.getBoolean("cloud", false)
             val model = selected
@@ -1000,8 +1012,13 @@ open class MainActivity : Activity() {
         if (guideControl(request)) return
         val phoneCommand = PhoneCommand.parse(request)
         if (phoneCommand != null && phoneCommand !is PhoneCommand.Launch && phoneCommand !is PhoneCommand.Ask) {
+            if (!BuildConfig.SCREEN_CONTROL) {
+                val hint = "Tapwing Voice can open apps but can’t control their screens."
+                ui.show(hint,button = "Voice commands") { commandHelp() }
+                return feedback(Feedback.QUESTION,hint)
+            }
             val message = "Use hands-free in other apps for that command."
-            ui.show(message,button = "Phone control") { endTalk(); phoneSetup.open { startAcrossApps() } }
+            ui.show(message,button = "Phone control") { endTalk(); phoneOptions() }
             return feedback(Feedback.QUESTION,message)
         }
         TaskPlan.parse(request)?.let { return runSteps(it) }
@@ -1245,7 +1262,7 @@ open class MainActivity : Activity() {
 
     private fun guideControl(request: String): Boolean {
         val (target,hint) = when (request.trimEnd('?', '.').lowercase()) {
-            "where is phone control" -> ui.phone to "Choose apps here"
+            "where is phone control" -> ui.phone to if (BuildConfig.SCREEN_CONTROL) "Choose apps here" else "See what Voice supports"
             "where is hands free", "where is hands-free" -> ui.handsFree to "Set up voice here"
             "where do i type", "how do i switch to typing" -> ui.entry to "Tap here to type"
             else -> return false
@@ -1294,17 +1311,22 @@ open class MainActivity : Activity() {
     internal fun configureAccess(withVoice: Boolean, background: Boolean, startVoice: Boolean = withVoice, offline: Boolean = false) {
         if (microphoneLease || startingLease) pauseHandsFree()
         val choices = booleanArrayOf(prefs.getBoolean("calendar",false),
-            prefs.getBoolean("calculator",false),prefs.getBoolean("cloud",false),prefs.getBoolean("voiceWrites",false))
+            BuildConfig.SCREEN_CONTROL && prefs.getBoolean("calculator",false),prefs.getBoolean("cloud",false),prefs.getBoolean("voiceWrites",false))
         val labels = arrayOf(
                 "Calendar: read local events and move exact matches by typing. Android grants access to all calendars.",
                 "Calculator: read and click system Calculator controls for arithmetic. Enable Tapwing Calculator in Accessibility.",
-                "ChatGPT: send questions and recent context to OpenAI. Connected arithmetic sends only the request.",
+                if (BuildConfig.SCREEN_CONTROL) "ChatGPT: send questions and recent context to OpenAI. Connected arithmetic sends only the request."
+                else "ChatGPT: send questions and recent context to OpenAI. Simple arithmetic stays local.",
                 "Voice Calendar writes (requires Calendar): anyone nearby can move events immediately. Android does not verify the speaker."
         )
+        // Project only supported settings into the dialog while preserving preference indices.
+        val visible = labels.indices.filter { (!offline || it < 2) && (it != 1 || BuildConfig.SCREEN_CONTROL) }
+        val names = visible.map { labels[it] }.toTypedArray()
+        val checkedItems = BooleanArray(visible.size) { choices[visible[it]] }
         val title = if (offline) "Offline setup" else "Optional access"
         val dialog = AlertDialog.Builder(this).setTitle("$title • Tab to Continue")
-            .setMultiChoiceItems(if (offline) labels.take(2).toTypedArray() else labels, choices) { _, index, checked ->
-                choices[index] = checked
+            .setMultiChoiceItems(names, checkedItems) { _, index, checked ->
+                choices[visible[index]] = checked
             }
             .setNegativeButton("Cancel",null)
             .setPositiveButton("Continue") { _,_ ->
@@ -1324,7 +1346,7 @@ open class MainActivity : Activity() {
                     memory.clear()
                     prefs.edit().remove("modelId").remove("modelLabel").apply()
                 }
-                if (choices[1] && CalculatorAccess.connected == null) {
+                if (BuildConfig.SCREEN_CONTROL && choices[1] && CalculatorAccess.connected == null) {
                     if (withVoice) {
                         paused = true
                         prefs.edit().putBoolean("paused", true).apply()

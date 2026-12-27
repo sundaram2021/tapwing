@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- The downloadable voice edition cannot inspect or operate another app's UI. -->
+    <application>
+        <service android:name=".PhoneAccess" tools:node="remove" />
+        <service android:name=".CalculatorAccess" tools:node="remove" />
+    </application>
+</manifest>

@@ -160,7 +160,7 @@ class Home(private val ctx: Context) {
     private val ribbon = VoiceRibbon(ctx)
     private val hero = text("What can I do?", 30, INK, true)
     private val hint = text("", 16, MUTED)
-    val phone = control("Phone control", R.drawable.ic_settings)
+    val phone = control(if (BuildConfig.SCREEN_CONTROL) "Phone control" else "About Voice", R.drawable.ic_settings)
     val examples = text("Voice commands", 15, ACCENT, true)
     private val shortcuts = stack(true)
     private val toolTitle = text("Your tools",22,INK,true)
@@ -427,14 +427,18 @@ class Home(private val ctx: Context) {
     fun offerHandsFree(onAccept: () -> Unit, onDecline: () -> Unit) = offer(
         "Enable hands-free voice?",
         "Tapwing listens again after each request and acts on authorized commands immediately. Use Pause to take a break or Stop to end the session. Anyone nearby can issue commands.\n\n" +
-            "Enable Calculator access separately for arithmetic. Other apps may still ask you to confirm.\n\n" +
+            (if (BuildConfig.SCREEN_CONTROL) "Enable Calculator access separately for arithmetic. Other apps may still ask you to confirm.\n\n"
+             else "Arithmetic runs on this phone. Tapwing Voice can open apps but cannot read or operate their screens.\n\n") +
             "Prefer typing or tapping the mic? You can enable hands-free later in Tapwing tools.",
         onAccept, onDecline)
 
     fun offerBackgroundListening(onAccept: () -> Unit, onDecline: () -> Unit) = offer(
         "Listen in other apps?",
         "During a hands-free session, Tapwing can keep using the microphone and acting on commands while other apps are open.\n\n" +
-            "To end listening, tap Stop in the Tapwing notification. Choose Not now to listen only in Tapwing. Phone control adds app navigation, taps and typing. Say “Ask ChatGPT” before a question to send it to OpenAI when connected. Say Pause to close the microphone. Return to Tapwing and use Resume to listen again.",
+            "To end listening, tap Stop in the Tapwing notification. Choose Not now to listen only in Tapwing. " +
+            (if (BuildConfig.SCREEN_CONTROL) "Phone control adds app navigation, taps and typing. "
+             else "While another app is open, you can ask for the time, date, arithmetic or ChatGPT. Return to Tapwing to launch an app. ") +
+            "Say “Ask ChatGPT” before a question to send it to OpenAI when connected. Say Pause to close the microphone. Return to Tapwing and use Resume to listen again.",
         onAccept, onDecline)
 
     private fun offer(title: String, message: String, onAccept: () -> Unit, onDecline: () -> Unit): AlertDialog =

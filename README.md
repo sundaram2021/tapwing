@@ -6,9 +6,22 @@ Tapwing helps people with limited hand mobility use an Android phone by voice. O
 
 **Android test preview.** Typed commands require Android 8 or later. Hands-free mode needs Android 12 or later, an installed on-device English speech recognizer and offline text-to-speech. Device support varies. Tapwing is independent of OpenAI. It does not run the desktop Skydive engine.
 
-## Start here
+## Choose a build
 
-1. Install **Tapwing Preview** from a verified [Android workflow run](https://github.com/sundaram2021/tapwing/actions/workflows/android.yml). The preview has a separate app ID and a temporary test signature. It can coexist with the original Tapwing app. Different CI runs may have different signing keys. Keep any installation containing data you need.
+| Build | How to test | What it supports |
+| --- | --- | --- |
+| **Tapwing Voice 0.4.1** | Download the signed APK in the `Tapwing-preview` artifact of a green [Android run](https://github.com/sundaram2021/tapwing/actions/workflows/android.yml). | ChatGPT, speech, local arithmetic, opening apps from Tapwing, timers, drafts and optional calendar access. No Accessibility service, screen reading, floating controls, or tapping and typing in other apps. |
+| **Tapwing with Phone control** | Use Google Play testing after signing the full app bundle, completing the relevant declarations and enrolling testers. | Includes phone navigation and control, screen labels and Calculator integration. |
+
+Keep Play Protect enabled. Google [explains why downloaded apps that declare Accessibility services can be blocked](https://developers.google.com/android/play-protect/warning-dev-guidance). The Voice edition removes both services. The CI bundle is unsigned and requires a developer upload key and Play Console setup. It cannot be installed as an APK.
+
+In **Tapwing Voice**, open **Hands-free** and choose **Not now** when asked about listening in other apps to keep listening inside Tapwing. Try “Open Camera”, “18 times 7” or “Set a timer for five minutes”. If you enable background listening, the notification provides Stop. While another app is open, you can ask for the time, date, arithmetic or ChatGPT.
+
+A previous preview installed with a different test key cannot be updated in place. Preserve any existing app data before changing installations.
+
+## Set up the full Phone control build
+
+1. Install the full Tapwing build from the Play test track when available. These Phone control steps require the full build.
 2. Choose **Use offline** for local commands or **Sign in with ChatGPT** for AI assistance. Try typing “Tell me the time” before enabling the microphone.
 3. Open **Phone control** and choose a non-sensitive app to practice with. Save your choice. Enable **Tapwing Phone control** in Android Accessibility and return. Android may restrict accessibility for sideloaded apps.
 4. Choose **Hands-free**, allow listening in other apps, and grant microphone and notification access. Keep media volume audible for spoken feedback. Other permissions are optional.
@@ -64,6 +77,6 @@ Use JDK 17, Android SDK 36 and Build Tools 35.0.0.
 adb install -r app/build/outputs/apk/preview/app-preview.apk
 ```
 
-Windows users can use `gradlew.bat`. The preview applies release shrinking and a development signature. It is not a production signing configuration.
+Windows users can use `gradlew.bat`. The Voice preview uses a separate app ID, release shrinking and a temporary development signature. Build the full bundle with `./gradlew bundleRelease`. Use a stable upload key for Play distribution. Keep signing keys private.
 
 The [test guide](docs/testing.md) covers JVM regressions, emulator fixtures and manual release checks. Live ChatGPT authorization, real speech, switch access, physical microphone shutdown and device compatibility need verification before a stable release.

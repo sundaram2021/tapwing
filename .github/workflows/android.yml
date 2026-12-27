@@ -30,7 +30,21 @@ jobs:
       - name: Install SDK
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"'
       - name: Compile and run regression tests
-        run: ./gradlew --no-daemon --continue testDebugUnitTest assembleDebug assembleDebugAndroidTest lintDebug assemblePreview
+        run: ./gradlew --no-daemon --continue testDebugUnitTest assembleDebug assembleDebugAndroidTest lintDebug assemblePreview bundleRelease
+      - name: Verify permissions in the packaged apps
+        run: |
+          set -eu
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump xmltree app/build/outputs/apk/preview/app-preview.apk AndroidManifest.xml > voice-manifest.txt
+          "$tools/aapt" dump xmltree app/build/outputs/apk/debug/app-debug.apk AndroidManifest.xml > full-manifest.txt
+          grep -q 'android.permission.RECORD_AUDIO' voice-manifest.txt
+          if grep -E 'BIND_ACCESSIBILITY_SERVICE|android.accessibilityservice.AccessibilityService|BIND_NOTIFICATION_LISTENER_SERVICE|android.permission.(READ_SMS|RECEIVE_SMS)' voice-manifest.txt; then
+            echo "::error::Unexpected sensitive service or permission in the voice APK"
+            exit 1
+          fi
+          grep -q 'tapwing.PhoneAccess' full-manifest.txt
+          grep -q 'tapwing.CalculatorAccess' full-manifest.txt
+          echo "Voice permission check passed. Both control services remain in the full app."
       - name: Check APK signature and checksum
         run: |
           cd app/build/outputs/apk/preview
@@ -40,6 +54,11 @@ jobs:
         with:
           name: Tapwing-preview
           path: app/build/outputs/apk/preview/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tapwing-full-unsigned-bundle
+          path: app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

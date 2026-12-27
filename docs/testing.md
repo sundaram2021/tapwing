@@ -1,6 +1,10 @@
 # Verification and performance
 
-## 0.4 preview
+## 0.4.1 Voice and full builds
+
+The Voice APK uses the preview build type. Its manifest removes both Accessibility services. CI checks the compiled APK for those services, notification listener access and SMS reading or receiving permissions. CI also verifies that the full debug app still includes both services. Voice must answer “18x7” locally, with no setup prompt or Calculator activation. Keep Play Protect on during real-device testing. Emulator installation does not test the security decision on a Play-enabled phone.
+
+The full bundle in CI is unsigned. For Play testing, sign it with the publisher’s upload key, complete applicable [accessibility declarations](https://support.google.com/googleplay/android-developer/answer/10964491) and distribute through a Play testing track. Keep the upload key outside this repository.
 
 The Android workflow verifies the preview signature and digest, installs the optimized, non-debuggable build side by side with the debug build, and sends a local help request through its visible controls. Instrumentation uses the **debug** build of the same revision. The separate test APK contains a disposable button and text field. Only the Actions emulator script changes system accessibility settings. Keep that script off personal devices.
 
