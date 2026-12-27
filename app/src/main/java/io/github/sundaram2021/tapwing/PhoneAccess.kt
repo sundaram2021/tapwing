@@ -17,19 +17,21 @@ class PhoneAccess : AccessibilityService() {
         @Volatile var connected: PhoneAccess? = null
             private set
         const val ENABLED = "phoneControl"
+        const val ALL = "ordinaryApps"
+        const val EXCLUDED = "excludedApps"
         const val APPS = "phoneApps"
         private const val CHANGED = "The screen changed. Show numbers again."
-        private const val BLOCKED = "Choose an allowed app in Phone control first."
+        private const val BLOCKED = "This is not an allowed app or the screen is protected."
         private const val REFUSED = "That control is unavailable. Nothing changed."
-        private val protected = Regex(
-            """(?:^|\.)(?:settings|systemui|permissioncontroller|packageinstaller|authenticator|keychain|passwordmanager|wallet|banking|payments|incallui|dialer|inputmethod|installer)(?:\.|$)""")
-        fun eligible(pkg: String) = pkg != "android" && !protected.containsMatchIn(pkg.lowercase())
     }
     private val preferences by lazy { getSharedPreferences("voice-setup",MODE_PRIVATE) }
     private val apps get() = preferences.getStringSet(APPS, emptySet()).orEmpty()
     private val review = PhoneReview()
     private val actions by lazy { AndroidActions(this) }
     private var bar: ControlOverlay? = null
+    private var guarded: GuardedTap? = null
+    private var grid: Pair<PhoneScreen,Control>? = null
+    private var selection: Pair<PhoneScreen,List<Int>>? = null
     private var confirmationCue: String? = null
     @Volatile private var owner: Any? = null
     @Volatile private var epoch = 0L
@@ -75,6 +77,20 @@ class PhoneAccess : AccessibilityService() {
         return LiveScreen(this,cursor,actions,::current,::approved).run(app,search,text)
     }
 
+    internal suspend fun route(session: Any, route: ScreenRoute, allowed: () -> Boolean): String? {
+        fun current() = owner === session && connected === this && preferences.getBoolean(ENABLED,false) &&
+            allowed() && unlocked()
+        val ticket = guarded
+        reset()
+        if (!current()) return "Control interrupted."
+        val cursor = liveCursor ?: ControlOverlay(this).also { liveCursor = it }
+        val screen = LiveScreen(this,cursor,actions,::current,::approved)
+        return screen.followRoute(route,ticket) { pending ->
+            guarded = pending
+            handler.postDelayed(expire,15000)
+        }
+    }
+
     internal fun attach(session: Any, pause: () -> Unit, stop: () -> Unit, floating: Boolean = false): Boolean {
         if (connected !== this || owner != null || !preferences.getBoolean(ENABLED,false)) return false
         val overlay = ControlOverlay(this)
@@ -93,6 +109,7 @@ class PhoneAccess : AccessibilityService() {
     }
     internal fun detach(session: Any?) {
         if (owner !== session) return
+        checkedApp = null
         owner = null
         epoch++
         reset()
@@ -103,6 +120,9 @@ class PhoneAccess : AccessibilityService() {
     }
     private fun reset() {
         handler.removeCallbacks(expire)
+        guarded = null
+        grid = null
+        selection = null
         review.clear()
         if (confirmationCue != null) bar?.update("Hands-free")
         confirmationCue = null
@@ -113,7 +133,21 @@ class PhoneAccess : AccessibilityService() {
     }
     private fun unlocked() = getSystemService(PowerManager::class.java).isInteractive &&
         !getSystemService(KeyguardManager::class.java).isKeyguardLocked
-    private fun approved(pkg: String) = pkg != packageName && eligible(pkg) && pkg in apps
+    private var checkedApp: String? = null
+    private fun approved(pkg: String): Boolean {
+        if (pkg == packageName || !AppAccess.permitted(pkg,preferences.getBoolean(ALL,false),apps,
+                preferences.getStringSet(EXCLUDED,emptySet()).orEmpty())) return false
+        if (checkedApp == pkg) return true
+        // Only user-launchable applications. Never treat an Android dialog as an ordinary app.
+        val ok = runCatching {
+            val target = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+            val info = target.resolveActivityInfo(packageManager,0) ?: return false
+            info.exported && info.packageName == pkg && AppAccess.ordinary(pkg,info.loadLabel(packageManager).toString()) &&
+                AppAccess.ordinary(pkg,info.applicationInfo.loadLabel(packageManager).toString())
+        }.getOrDefault(false)
+        if (ok) checkedApp = pkg
+        return ok
+    }
 
     private class Surface(val screen: PhoneScreen, val nodes: List<Node>, val scroll: List<Node>)
     private fun activeRoot(): Node? {
@@ -124,7 +158,7 @@ class PhoneAccess : AccessibilityService() {
     }
 
     private fun describe(node: Node): Control? {
-        if (!node.isEnabled || !node.isVisibleToUser || node.isPassword) return null
+        if (!node.isEnabled || !node.isVisibleToUser || node.isPrivateControl()) return null
         if (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive) return null
         val editor = node.isEditable && node.isFocused
         if (!node.isClickable && !editor) return null
@@ -152,18 +186,18 @@ class PhoneAccess : AccessibilityService() {
         var count = 0
         while (pending.isNotEmpty()) {
             ensureActive()
-            if (++count > 240 || count % 24 == 0 && !valid()) return@withContext null
+            if (++count > 512 || count % 24 == 0 && !valid()) return@withContext null
             val node = pending.removeFirst()
             if (!fresh && !node.refresh()) return@withContext null
-            if (node.windowId != root.windowId || node.packageName?.toString() != pkg) continue
-            if (node.isPassword || Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)
+            if (node.windowId != root.windowId || node.packageName?.toString() != pkg) return@withContext null
+            if (node.isPrivateControl())
                 return@withContext null
             if (node.isVisibleToUser && node.isEnabled && node.isScrollable) scrolling.add(node)
             describe(node)?.let { found.add(it to node) }
-            if (node.childCount > 240 - count - pending.size) return@withContext null
+            if (node.childCount > 512 - count - pending.size) return@withContext null
             for (i in 0 until node.childCount) node.getChild(i)?.let { pending.add(it) }
         }
-        val ordered = found.sortedWith(compareBy({ it.first.top }, { it.first.left })).take(20)
+        val ordered = found.sortedWith(compareBy({ it.first.top }, { it.first.left }))
         Surface(PhoneScreen(pkg,root.windowId,ordered.map { it.first }),ordered.map { it.second },scrolling)
     }
 
@@ -172,6 +206,7 @@ class PhoneAccess : AccessibilityService() {
         fun valid() = owner === session && connected === this && epoch == stamp &&
             preferences.getBoolean(ENABLED,false) && allowed() && unlocked()
         if (!valid()) return "Control interrupted."
+        guarded = null
         if (command !is PhoneCommand.Confirm) {
             review.cancelPending()
             confirmationCue = null
@@ -207,7 +242,32 @@ class PhoneAccess : AccessibilityService() {
             } else first
         }
             ?: return BLOCKED.also { reset() }
-        val screen = surface.screen
+        if (command is PhoneCommand.Grid) {
+            val cell = command.cell
+            val snapshot = grid
+            reset()
+            if (cell == null) {
+                val bounds = bar?.showGrid() ?: return REFUSED
+                grid = surface.screen to bounds
+                handler.postDelayed(expire,30000)
+                return "Grid open. Say grid and a cell number."
+            }
+            if (snapshot == null || snapshot.first != surface.screen) return "Say show grid again."
+            val indices = VoiceGrid.select(surface.screen.controls,snapshot.second,cell).take(20)
+            if (indices.isEmpty()) return "No identifiable controls in this cell. Which visible label should I use?"
+            selection = surface.screen to indices
+            val numbered = surface.screen.copy(controls = indices.map { surface.screen.controls[it] })
+            review.number(numbered,SystemClock.elapsedRealtime())
+            bar?.show(numbered.controls)
+            handler.postDelayed(expire,30000)
+            return "Choose a highlighted number to tap."
+        }
+        val chosen = selection
+        if (chosen != null && chosen.first != surface.screen) return CHANGED.also { reset() }
+        val indices = chosen?.second ?: surface.nodes.indices.take(20)
+        val visible = Surface(surface.screen.copy(controls = indices.map { surface.screen.controls[it] }),
+            indices.map { surface.nodes[it] },surface.scroll)
+        val screen = visible.screen
         if (!valid()) return CHANGED.also { reset() }
         val now = SystemClock.elapsedRealtime()
         if (command is PhoneCommand.Scroll) {
@@ -219,7 +279,7 @@ class PhoneAccess : AccessibilityService() {
             if (rect.isEmpty || bar?.reach(region,if (command.forward) 1 else -1) != true) return CHANGED
             val current = Rect()
             return if (scroll.refresh() && scroll.isVisibleToUser && scroll.isScrollable &&
-                !scroll.isPassword && (Build.VERSION.SDK_INT < 34 || !scroll.isAccessibilityDataSensitive) &&
+                !scroll.isPrivateControl() &&
                 current.also { scroll.getBoundsInScreen(it) } == rect &&
                 activeRoot()?.windowId == screen.window && valid() && scroll.performAction(move))
                 "Scrolled." else "Can't scroll further."
@@ -228,7 +288,7 @@ class PhoneAccess : AccessibilityService() {
             val approved = review.take(screen,now,command.typing,command.search)
             reset()
             if (approved == null) return CHANGED
-            val node = surface.nodes[approved.index]
+            val node = visible.nodes[approved.index]
             val old = screen.controls[approved.index]
             if (!valid() || bar?.reach(old) != true || !valid()) return CHANGED
             val params = approved.text?.let { Bundle().apply {
@@ -265,7 +325,7 @@ class PhoneAccess : AccessibilityService() {
                 activeRoot()?.windowId != screen.window || !valid()) return draft
             return if (button.performAction(Node.ACTION_CLICK)) "Action requested." else draft
         }
-        if (screen.controls.isEmpty()) return "No supported buttons here.".also { reset() }
+        if (screen.controls.isEmpty()) return "No identifiable controls here. Which label should I look for?".also { reset() }
         when (command) {
             PhoneCommand.Numbers, PhoneCommand.Read -> {
                 reset()
@@ -299,7 +359,7 @@ class PhoneAccess : AccessibilityService() {
                 if (fast && text == null && label.lowercase() in setOf("home","library","books","notes",
                         "search","search youtube","search google","back","next page","previous page","history",
                         "explore","videos","play","pause","खोजें","वापस","होम")) {
-                    val button = surface.nodes[index]
+                    val button = visible.nodes[index]
                     if (button.isClickable && !button.isCheckable && valid())
                         return runCommand(session,PhoneCommand.Confirm(false),false,allowed)
                 }

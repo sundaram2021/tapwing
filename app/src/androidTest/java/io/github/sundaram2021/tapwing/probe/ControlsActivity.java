@@ -30,6 +30,7 @@ public final class ControlsActivity extends Activity {
         panel.addView(editor);
         Button blocked = new Button(this);
         blocked.setText("Delete");
+        blocked.setOnClickListener(v -> button.setText("Removal approved"));
         panel.addView(blocked);
         setContentView(panel);
         editor.requestFocus();

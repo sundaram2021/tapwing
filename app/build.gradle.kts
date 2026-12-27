@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.sundaram2021.tapwing"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.7.0"
+        versionCode = 9
+        versionName = "0.8.0"
         buildConfigField("boolean", "SCREEN_CONTROL", "true")
         testInstrumentationRunner = "io.github.sundaram2021.tapwing.DeviceChecks"
     }

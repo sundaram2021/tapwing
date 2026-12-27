@@ -61,6 +61,7 @@ internal class ControlOverlay(private val service: AccessibilityService) {
             setStroke(dp(1),0xff505257.toInt())
         }
     }
+    private var gridBounds: Control? = null
     private var highlighted = -1
     private var arrival: CancellableContinuation<Boolean>? = null
     private var gesture = 0
@@ -94,6 +95,27 @@ internal class ControlOverlay(private val service: AccessibilityService) {
             getLocationOnScreen(origin)
             val radius = dp(13).toFloat()
             if (width < radius * 2 || height < radius * 2) return
+            val grid = gridBounds
+            if (grid != null) {
+                val w = (grid.right-grid.left)/3f
+                val h = (grid.bottom-grid.top)/3f
+                for (cell in 0..8) {
+                    val x = grid.left - origin[0] + cell%3*w
+                    val y = grid.top - origin[1] + cell/3*h
+                    brush.style = Paint.Style.STROKE
+                    brush.strokeWidth = dp(2).toFloat()
+                    brush.color = Color.WHITE
+                    canvas.drawRect(x,y,x+w,y+h,brush)
+                    brush.strokeWidth = dp(1).toFloat()
+                    brush.color = 0xff143ba6.toInt()
+                    canvas.drawRect(x,y,x+w,y+h,brush)
+                    brush.style = Paint.Style.FILL
+                    canvas.drawCircle(x+w/2,y+h/2,dp(17).toFloat(),brush)
+                    brush.color = Color.WHITE
+                    canvas.drawText((cell+1).toString(),x+w/2,y+h/2-(brush.descent()+brush.ascent())/2,brush)
+                }
+                return
+            }
             targets.forEachIndexed { i, item ->
                 val x = (item.left - origin[0] + radius).coerceIn(radius, width - radius)
                 val y = (item.top - origin[1] + radius).coerceIn(radius, height - radius)
@@ -130,9 +152,16 @@ internal class ControlOverlay(private val service: AccessibilityService) {
             val startX = if (originX in 0f..width.toFloat()) originX else width * .5f
             val startY = if (originY in 0f..height.toFloat()) originY else
                 (if (fromBottom) height - dp(64) else dp(64)).toFloat()
-            lastX = if (gesture != 0) x else startX + (x - startX) * phase
-            lastY = if (gesture != 0) y + gesture * (bottom-top) * (.30f - .60f * phase)
-                else startY + (y - startY) * phase
+            lastX = when (gesture) {
+                0 -> startX + (x - startX) * phase
+                -2, 2 -> x + gesture / 2f * (right-left) * (.30f - .60f * phase)
+                else -> x
+            }
+            lastY = when (gesture) {
+                0 -> startY + (y - startY) * phase
+                -1, 1 -> y + gesture * (bottom-top) * (.30f - .60f * phase)
+                else -> y
+            }
             // Keep the press visible on the target, including for a zero-distance hop.
             val landing = if (actionOnly) ((time-start-duration)/62f).coerceIn(0f,1f) else 1f
             if (actionOnly && t == 1f && landing < 1f) {
@@ -194,6 +223,15 @@ internal class ControlOverlay(private val service: AccessibilityService) {
         status.text = value
         status.contentDescription = "$value. Move voice bar"
     }
+    fun showGrid(): Control {
+        hide()
+        val b = if (android.os.Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds
+            else Rect(0,0,service.resources.displayMetrics.widthPixels,service.resources.displayMetrics.heightPixels)
+        val bounds = Control("Grid",null,b.left,b.top,b.right,b.bottom)
+        gridBounds = bounds
+        present(emptyList(),-1,false)
+        return bounds
+    }
     fun show(controls: List<Control>, focus: Int = -1) {
         hide()
         present(controls,focus,false)
@@ -214,6 +252,7 @@ internal class ControlOverlay(private val service: AccessibilityService) {
         val pending = arrival
         arrival = null
         gesture = 0
+        gridBounds = null
         badges.removeCallbacks(expire)
         if (badges.parent != null) runCatching { wm.removeViewImmediate(badges) }
         badges.targets = emptyList()

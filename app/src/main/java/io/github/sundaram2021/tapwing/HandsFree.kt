@@ -419,7 +419,22 @@ class HandsFree(
 
     private suspend fun execute(text: String, request: Long, correcting: Boolean) {
         val device = PhoneCommand.parse(text)
-        if (device !is PhoneCommand.Confirm && device !is PhoneCommand.Target && device != PhoneCommand.MoveBar)
+        val icon = bubble
+        val route = if (icon != null && phone != null) ScreenRoute.parse(text) else null
+        if (route != null && phone != null && icon != null) {
+            val failure = phone.route(this,route) {
+                request == speechRevision && ready && !pendingSpeech && allowed() && icon.available()
+            }
+            currentCoroutineContext().ensureActive()
+            if (request != speechRevision) return
+            if (failure != null) {
+                // Never feed the recognizer a spoken activation phrase from our own output.
+                icon.displayReply(failure)
+            }
+            return readyForNext()
+        }
+        if (device !is PhoneCommand.Confirm && device !is PhoneCommand.Grid &&
+            device !is PhoneCommand.Target && device != PhoneCommand.MoveBar)
             phone?.discard(this)
         Calculation.localReply(text)?.let {
             if (it == Calculation.LOCAL_HINT) return guide(it, prompt = true)
@@ -434,7 +449,6 @@ class HandsFree(
         if (device == null && PhoneCommand.inAppSearch(text)) {
             return guide("Say search here for, then a short search term.")
         }
-        val icon = bubble
         val live = if (floating) LiveRequest.parse(text) else null
         if (live == LiveRequest.Incomplete) return guide("Say the app name and a short search term.")
         if (live != null && phone == null && (live as? LiveRequest.Search)?.app != "Google")
@@ -534,6 +548,10 @@ class HandsFree(
             }
             currentCoroutineContext().ensureActive()
             if (request == speechRevision) {
+                if (icon != null && (device is PhoneCommand.Grid || device == PhoneCommand.Numbers)) {
+                    icon.displayReply(result)
+                    return readyForNext()
+                }
                 if (floating && result in listOf("Scrolled.","Action requested.","Opening.","Done.","Hidden.")) {
                     readyForNext()
                 } else speak(result)

@@ -31,7 +31,7 @@ internal class LiveScreen(
         const val YOUTUBE = "com.google.android.youtube"
         const val GOOGLE = "com.google.android.googlequicksearchbox"
         const val CHANGED = "The screen changed. I stopped."
-        const val DENIED = "Choose this app in Phone control first."
+        const val DENIED = "This app or control is protected or excluded."
         val names = setOf("search","search youtube","search google","search videos","search books",
             "खोजें","खोज","सर्च","youtube पर खोजें","सर्च करें")
         val fieldIds = setOf("search_edit_text","search_box","search_src_text","search_field","search_input","search_text_field")
@@ -51,7 +51,7 @@ internal class LiveScreen(
     private val validator = PhoneReview()
 
     /** A temporary launcher with the installed app's real icon and a single activation listener. */
-    private suspend fun open(app: String, forSearch: Boolean): String {
+    private suspend fun open(app: String): String {
         requireLive()
         val intent = withContext(Dispatchers.IO) {
             val known = when (app) {
@@ -65,11 +65,9 @@ internal class LiveScreen(
         val pm = service.packageManager
         val target = intent.component ?: intent.resolveActivity(pm) ?: throw Halt("I couldn't resolve $app.")
         val pkg = target.packageName
-        if (forSearch) {
-            if (app == "YouTube" && pkg != YOUTUBE || app == "Google" && pkg != GOOGLE)
-                throw Halt("I couldn't verify the requested app.")
-            requireApp(pkg)
-        }
+        if (app == "YouTube" && pkg != YOUTUBE || app == "Google" && pkg != GOOGLE)
+            throw Halt("I couldn't verify the requested app.")
+        requireApp(pkg)
         val icon = withContext(Dispatchers.IO) { runCatching { pm.getActivityIcon(target) }.getOrNull() }
             ?: throw Halt("I couldn't load the app icon.")
         requireLive()
@@ -93,7 +91,7 @@ internal class LiveScreen(
             compoundDrawablePadding = dp(11)
             setOnClickListener {
                 requireLive()
-                if (forSearch) requireApp(pkg)
+                requireApp(pkg)
                 service.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
@@ -159,7 +157,7 @@ internal class LiveScreen(
     }
 
     private fun Node.safe(pkg: String) = windowId == lastWindow && packageName?.toString() == pkg &&
-        !isPassword && !(Build.VERSION.SDK_INT >= 34 && isAccessibilityDataSensitive)
+        !isPrivateControl()
     private fun Node.bounds() = Rect().also { getBoundsInScreen(it) }
     private fun Node.key() = viewIdResourceName?.substringAfterLast('/').orEmpty()
     private fun Node.label() = (if (isEditable) hintText ?: contentDescription else contentDescription ?: text)
@@ -175,7 +173,9 @@ internal class LiveScreen(
     }
     private fun Node.editor() = isEditable && ordinaryInput() && (label().lowercase() in names ||
         label().startsWith("Search ",true) || key() in fieldIds)
-    private fun Node.searchButton() = !isEditable && isClickable && !isCheckable && label().lowercase() in names
+    private fun Node.searchButton() = !isEditable && isClickable && !isCheckable &&
+        (label().lowercase() in names || label().startsWith("Search ",true) &&
+            key() in setOf("search","search_button","action_search","menu_search") && validator.permitted(label()))
     private fun Node.control(): Control {
         val b = bounds()
         if (b.isEmpty) throw Halt(CHANGED)
@@ -192,12 +192,12 @@ internal class LiveScreen(
         var count = 0
         while (queue.isNotEmpty()) {
             ensureActive()
-            if (++count > 384) throw Halt("This screen has too many controls.")
+            if (++count > 512) throw Halt("This screen has too many controls.")
             if (count % 20 == 0) requireApp(pkg)
             val node = queue.removeFirst()
             if (!node.safe(pkg)) throw Halt("I stopped at a protected screen.")
             if (node.isVisibleToUser && node.isEnabled && !node.bounds().isEmpty) found.add(node)
-            if (node.childCount > 384 - count - queue.size) throw Halt("This screen has too many controls.")
+            if (node.childCount > 512 - count - queue.size) throw Halt("This screen has too many controls.")
             for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
         }
         found
@@ -269,7 +269,7 @@ internal class LiveScreen(
     }
 
     private suspend fun search(request: LiveRequest.Search) {
-        val pkg = request.app?.let { open(it,true) }
+        val pkg = request.app?.let { open(it) }
             ?: visibleRoot()?.packageName?.toString() ?: throw Halt("I can't see an active app.")
         requireApp(pkg)
         val entry = await(4200,"I couldn't identify a Search button or field.") {
@@ -317,7 +317,7 @@ internal class LiveScreen(
             fun searchIme(): Boolean {
                 val action = editor.actionList.singleOrNull { it.id == ime } ?: return false
                 val label = action.label?.toString()?.trim().orEmpty()
-                return if (label.isEmpty()) pkg in setOf(YOUTUBE,GOOGLE) && editor.key() in fieldIds
+                return if (label.isEmpty()) editor.key() in fieldIds && editor.label().startsWith("Search",true)
                     else label.lowercase() in names
             }
             if (!searchIme()) throw Halt(draft)
@@ -351,6 +351,152 @@ internal class LiveScreen(
         }
     }
 
+    private data class Hit(val label: Node, val control: Node)
+
+    /** Some frameworks expose a text child inside a tappable tab or list row. */
+    private fun targets(nodes: List<Node>, step: ScreenRoute.Tap): List<Hit> {
+        val result = linkedMapOf<Node,Hit>()
+        val visible = nodes.toHashSet()
+        for (label in nodes) {
+            if (!label.label().equals(step.label,true)) continue
+            var target = label
+            var depth = 0
+            while (!target.isClickable && !target.isEditable && !(step.hold && target.isLongClickable)) {
+                if (++depth > 3) break
+                val parent = target.parent ?: break
+                if (parent !in visible || parent.isScrollable) break
+                val title = parent.label()
+                if (title.isNotBlank() && !title.equals(step.label,true)) break
+                target = parent
+            }
+            if (target.isCheckable && step.hold) continue
+            val supported = when {
+                step.hold -> target.isLongClickable
+                else -> target.isClickable || target.isEditable
+            }
+            if (supported) result[target] = Hit(label,target)
+        }
+        return result.values.toList()
+    }
+
+    private fun safeTarget(hit: Hit, step: ScreenRoute.Tap) {
+        val title = hit.control.label()
+        if (!hit.label.label().equals(step.label,true) || title.isNotBlank() && !title.equals(step.label,true))
+            throw Halt(CHANGED)
+        if (step.label !in ScreenRoute.consequential && !validator.permitted(step.label)) throw Halt(DENIED)
+        if (hit.control.isEditable && !hit.control.ordinaryInput()) throw Halt(DENIED)
+    }
+
+    private suspend fun press(pkg: String, step: ScreenRoute.Tap, pending: GuardedTap?,
+                              stage: (GuardedTap) -> Unit): String? {
+        val guarded = step.label in ScreenRoute.consequential
+        if (pending != null && (pending.app != pkg || !pending.valid(step.label))) throw Halt(CHANGED)
+        val (nodes,hit) = await(if (pending == null) 3000L else 0L,"Which control? Say “show numbers” or “show grid”.") {
+            val tree = scan(pkg)
+            val matches = targets(tree,step)
+            if (matches.size > 1) throw Halt("I see multiple matches. Say “show numbers”.")
+            matches.singleOrNull()?.let { tree to it }
+        }
+        safeTarget(hit,step)
+        val node = hit.control
+        val anchor = node.control().copy(name = hit.label.label())
+        if (guarded && pending == null) {
+            if (step.hold || node.isEditable || node.isCheckable) throw Halt(DENIED)
+            val snapshot = GuardedTap.fingerprint(nodes)
+            point(anchor)
+            checkNode(pkg,node)
+            val current = scan(pkg)
+            if (node.windowId != lastWindow || snapshot != GuardedTap.fingerprint(current) ||
+                targets(current,step).singleOrNull() != hit) throw Halt(CHANGED)
+            requireApp(pkg)
+            stage(GuardedTap(pkg,node.windowId,anchor,node,snapshot,SystemClock.elapsedRealtime()+15000))
+            return "Review “" + anchor.name + "” on screen. Say “confirm " + step.label + "” within 15 seconds or “cancel”."
+        }
+        if (guarded && (pending == null || pending.window != lastWindow || pending.target != anchor ||
+                pending.node != node || pending.snapshot != GuardedTap.fingerprint(nodes))) throw Halt(CHANGED)
+        val before = node.control()
+        point(anchor)
+        val fresh = scan(pkg)
+        if (lastWindow != node.windowId || targets(fresh,step).singleOrNull() != hit) throw Halt(CHANGED)
+        if (guarded && (pending == null || !pending.valid(step.label) ||
+                pending.snapshot != GuardedTap.fingerprint(fresh))) throw Halt(CHANGED)
+        checkNode(pkg,hit.label)
+        checkNode(pkg,node,before)
+        safeTarget(hit,step)
+        val action = when {
+            step.hold -> Node.ACTION_LONG_CLICK
+            node.isEditable && !node.isFocused && node.actionList.any { it.id == Node.ACTION_FOCUS } -> Node.ACTION_FOCUS
+            else -> Node.ACTION_CLICK
+        }
+        requireApp(pkg)
+        if (node.actionList.none { it.id == action } || !node.performAction(action))
+            throw Halt("The app did not accept that action.")
+        return null
+    }
+
+    private suspend fun scroll(pkg: String, step: ScreenRoute.Scroll) {
+        val (action,direction) = when (step.direction) {
+            "left" -> Node.AccessibilityAction.ACTION_SCROLL_LEFT.id to -2
+            "right" -> Node.AccessibilityAction.ACTION_SCROLL_RIGHT.id to 2
+            "up" -> Node.AccessibilityAction.ACTION_SCROLL_UP.id to -1
+            else -> Node.AccessibilityAction.ACTION_SCROLL_DOWN.id to 1
+        }
+        val region = await(2000,"I can't find one scrollable area in that direction.") {
+            val regions = scan(pkg).filter { it.isScrollable }
+            val direct = regions.filter { n -> n.actionList.any { it.id == action } }
+            if (direct.size > 1) throw Halt("There are multiple scrollable areas.")
+            direct.singleOrNull()?.let { it to action } ?: if (direction == 1 || direction == -1) {
+                val id = if (direction == 1) Node.ACTION_SCROLL_FORWARD else Node.ACTION_SCROLL_BACKWARD
+                one(regions.filter { n -> n.actionList.any { it.id == id } })?.let { it to id }
+            } else null
+        }
+        val (node,id) = region
+        val anchor = node.control()
+        if (!cursor.reach(anchor,direction,true)) throw Halt(CHANGED)
+        checkNode(pkg,node,anchor)
+        if (!node.isScrollable || node.actionList.none { it.id == id } || !node.performAction(id))
+            throw Halt("Can't scroll further.")
+    }
+
+    suspend fun followRoute(route: ScreenRoute, pending: GuardedTap?, stage: (GuardedTap) -> Unit): String? {
+        return try {
+            withTimeout(18000) {
+                val pkg = route.app?.let { open(it) } ?: visibleRoot()?.packageName?.toString() ?: throw Halt(CHANGED)
+                requireApp(pkg)
+                for ((index,step) in route.steps.withIndex()) {
+                    currentCoroutineContext().ensureActive()
+                    requireApp(pkg)
+                    val before = if (index < route.steps.lastIndex) GuardedTap.fingerprint(scan(pkg)) else null
+                    when (step) {
+                        is ScreenRoute.Approve -> {
+                            if (pending == null || !pending.valid(step.label)) throw Halt("No current approval. Name the control again.")
+                            return@withTimeout press(pkg,ScreenRoute.Tap(step.label),pending,stage)
+                        }
+                        is ScreenRoute.Tap -> press(pkg,step,null,stage)?.let { return@withTimeout it }
+                        is ScreenRoute.Scroll -> scroll(pkg,step)
+                        is ScreenRoute.Edit -> {
+                            val field = await(2300,"Focus an empty field first.") {
+                                one(scan(pkg).filter { it.isEditable && it.isFocused })
+                            }
+                            if (!field.ordinaryInput() || field.inputType == 0) throw Halt(DENIED)
+                            type(pkg,field,step.text)
+                        }
+                    }
+                    if (before != null) {
+                        await(2200,"The screen didn't change. I stopped before the next step.") {
+                            scan(pkg).takeIf { it.isNotEmpty() && GuardedTap.fingerprint(it) != before }
+                        }
+                    }
+                }
+                null
+            }
+        } catch (e: Halt) { e.reason }
+        catch (_: TimeoutCancellationException) { "The screen took too long. I stopped." }
+        catch (e: CancellationException) { throw e }
+        catch (_: RuntimeException) { "I couldn't continue on this screen." }
+        finally { cursor.hide() }
+    }
+
     private suspend fun dictate(text: String) {
         val pkg = visibleRoot()?.packageName?.toString() ?: throw Halt(CHANGED)
         val field = one(scan(pkg).filter { it.isEditable && it.isFocused })
@@ -367,7 +513,7 @@ internal class LiveScreen(
                 when {
                     request != null -> search(request)
                     text != null -> dictate(text)
-                    else -> open(requireNotNull(app),false)
+                    else -> open(requireNotNull(app))
                 }
             }
             null

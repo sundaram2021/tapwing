@@ -7,6 +7,7 @@ sealed interface PhoneCommand {
     enum class Navigate : PhoneCommand { HOME, BACK, RECENTS, NOTIFICATIONS, QUICK_SETTINGS }
     data class Scroll(val forward: Boolean) : PhoneCommand
     data object Numbers : PhoneCommand
+    data class Grid(val cell: Int? = null) : PhoneCommand
     data object Hide : PhoneCommand
     data object MoveBar : PhoneCommand
     data object Read : PhoneCommand
@@ -21,7 +22,7 @@ sealed interface PhoneCommand {
         private val here = Regex("""^(?:please +)?search +(?:here|in +this +app)\b(?: +for\b)?""",RegexOption.IGNORE_CASE)
         // A malformed in-app request must never be forwarded to web search or a model.
         fun inAppSearch(raw: String) = here.containsMatchIn(raw.trimStart())
-        private val target = Regex("""(tap|press|point to|show me where) (.{1,80})""")
+        private val target = Regex("""(tap|press|click|point to|show me where) (.{1,80})""")
         private val ask = Regex("""ask (?:chat ?gpt|chat g p t)[:,]? +(.+)""", RegexOption.IGNORE_CASE)
         private val compound = Regex("""\b(?:then|and (?:tap|press|go|open|launch|type|scroll))\b""")
         fun parse(raw: String): PhoneCommand? {
@@ -47,17 +48,20 @@ sealed interface PhoneCommand {
                 "scroll down", "page down" -> Scroll(true)
                 "move bar", "move the bar", "move voice bar", "move the voice bar" -> MoveBar
                 "show numbers", "number buttons" -> Numbers
-                "hide numbers", "clear pointer", "dismiss numbers" -> Hide
+                "show grid", "grid", "show the grid", "grid dikhao", "ग्रिड दिखाओ" -> Grid()
+                "hide grid", "hide numbers", "clear pointer", "dismiss numbers" -> Hide
                 "read screen", "read the screen", "read controls" -> Read
                 "confirm tap", "confirm typing" -> Confirm(key == "confirm typing")
                 "confirm search" -> Confirm(true,true)
                 else -> {
+                    if (key.startsWith("grid ") || key.startsWith("zoom ") || key.startsWith("cell "))
+                        return VoiceGrid.cell(key.substringAfter(' '))?.let { Grid(it) }
                     if (compound.containsMatchIn(key)) {
                         val one = TaskPlan.parse(value)?.singleOrNull() as? Step.Handoff ?: return null
                         return (one.command as? Command.Search)?.let { Launch(it) }
                     }
                     target.matchEntire(key)?.let {
-                        return Target(it.groupValues[2].trim(), it.groupValues[1] !in listOf("tap","press"))
+                        return Target(it.groupValues[2].trim(), it.groupValues[1] !in listOf("tap","press","click"))
                     }
                     val step = TaskPlan.parse(value)?.singleOrNull() as? Step.Handoff ?: return null
                     Launch(step.command)
@@ -86,12 +90,12 @@ class PhoneReview {
     private var pending: Proposal? = null
     private val spoken = ("zero one two three four five six seven eight nine ten eleven twelve thirteen " +
         "fourteen fifteen sixteen seventeen eighteen nineteen twenty").split(' ')
-    private val risky = Regex("""\b(?:send|submit|post|publish|share|pay|transfer|checkout|buy|purchase|order|subscribe|accept|install|allow|grant|approve|confirm|agree|unlock|delete|erase|remove|clear|reset|sign|log|password|passcode|pin|otp|verify|verification|call|dial|emergency|disable|permission|uninstall|enable)\b""")
+    private val risky = Regex("""\b(?:save|archive|trash|email|forward message|report|unsubscribe|block|join|follow|like|record|accept|reply|upload|download|donate|order|refund|withdraw|वॉलेट|हटाएँ|हटाएं|भेजें|पोस्ट|कॉल|भुगतान|खरीदें|इंस्टॉल|अनुमति|सेव|send|submit|post|publish|share|pay|transfer|checkout|buy|purchase|order|subscribe|accept|install|allow|grant|approve|confirm|agree|unlock|delete|erase|remove|clear|reset|sign|log|password|passcode|pin|otp|verify|verification|call|dial|emergency|disable|permission|uninstall|enable)\b""")
     private val digits = Regex("""\d{4}""")
     fun permitted(label: String): Boolean {
         val clean = label.trim().lowercase(Locale.ROOT)
         return clean.length in 1..80 && PhoneCommand.safeText(clean) &&
-            !risky.containsMatchIn(clean) && !digits.containsMatchIn(clean)
+            !risky.containsMatchIn(clean) && !digits.containsMatchIn(clean) && !AppAccess.protectedField(clean,null)
     }
 
     fun clear() { numbers = null; pending = null }

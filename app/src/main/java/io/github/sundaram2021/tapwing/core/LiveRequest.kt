@@ -11,10 +11,11 @@ sealed interface LiveRequest {
         private fun pattern(s: String) = Regex(s,RegexOption.IGNORE_CASE)
         private val polite = pattern("""^(?:(?:please|can you|could you|would you|ज़रा|जरा) +)+""")
         private val openSearch = pattern("""^(?:open|launch|go to) (?:the )?(.{1,64}?)(?: app)?(?:,? (?:and then |and |then )?)(?:do (?:a )?)?search\b(?: (?:for|about)\b)? *(.*)$""")
+        private val explicit = pattern("""^search (?:in|on) (.{1,64}?) (?:for|about) (.+)$""")
         private val named = pattern("""^(?:search (?:on )?(you ?tube|google)(?: for| about)?|(you ?tube|google) search(?: for| about)?) +(.*)$""")
-        private val suffix = pattern("""^search(?: for| about)? (.+?) (?:on|in) (you ?tube|google)$""")
+        private val suffix = pattern("""^search(?: for| about)? (.+?) (?:on|in) (.{1,64})$""")
         private val here = pattern("""^search (?:here|in this app)(?: for)?(?: (.*))?$""")
-        private val hindi = pattern("""^(यूट्यूब|यू ?ट्यूब|गूगल|you ?tube|google) (?:(?:खोलो|खोल कर|खोलकर|khol(?:o|kar)|open karo) (?:और |aur |and )?)?(?:(?:पर|पे|par|pe) )?(.+?) (?:सर्च|search|खोज)(?: करो| karo| कर दो| kar do|ो)$""")
+        private val hindi = pattern("""^(.{1,64}?) (?:(?:खोलो|खोल कर|खोलकर|khol(?:o|kar)|open karo) (?:और |aur |and )?)?(?:(?:पर|पे|par|pe) )?(.+?) (?:सर्च|search|खोज)(?: करो| karo| कर दो| kar do|ो)$""")
         private val play = pattern("""(?:,? (?:and then|then|and) (?:play|open) (?:the )?(?:first|1st) (?:video|result|one)| (?:aur pehla video chalao|और पहला वीडियो चलाओ))$""")
         private val key = pattern("""(?:and |then |,|;|\b(?:open|type|send|tap|press)\b)""")
         private fun name(raw: String): String = when(raw.trim().lowercase(Locale.ROOT)) {
@@ -27,6 +28,7 @@ sealed interface LiveRequest {
         fun parse(raw: String): LiveRequest? {
             val s = raw.trim().replaceFirst(polite,"").trimEnd('.', '!', '।')
             if (s.length > 512 || !PhoneCommand.safeText(s)) return null
+            if (s.startsWith("ask ",true) || s.startsWith("type ",true) || s.startsWith("tap ",true)) return null
             fun search(app: String?, value: String): LiveRequest {
                 val where = app?.let(::name)
                 val first = where == "YouTube" && play.containsMatchIn(value)
@@ -42,6 +44,7 @@ sealed interface LiveRequest {
                     !s.endsWith(" and search",true) && !s.endsWith(" then search",true)) return null
                 return search(it.groupValues[1],it.groupValues[2])
             }
+            explicit.matchEntire(s)?.let { return search(it.groupValues[1],it.groupValues[2]) }
             suffix.matchEntire(s)?.let { return search(it.groupValues[2],it.groupValues[1]) }
             named.matchEntire(s)?.let {
                 return search(it.groupValues[1].ifEmpty { it.groupValues[2] },it.groupValues[3])

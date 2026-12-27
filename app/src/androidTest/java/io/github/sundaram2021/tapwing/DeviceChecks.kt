@@ -31,7 +31,7 @@ import io.github.sundaram2021.tapwing.core.*
 import java.util.Random
 import kotlin.math.roundToInt
 
-/** Run on a clean test emulator. No accounts, recording, external apps, or network access. */
+/** Run on a clean test emulator. No accounts, recording or network access. */
 class DeviceChecks : Instrumentation() {
     private val resumedEditors = java.util.concurrent.LinkedBlockingQueue<Activity>()
 

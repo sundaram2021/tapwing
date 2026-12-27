@@ -6,38 +6,44 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
+import io.github.sundaram2021.tapwing.core.AppAccess
 import kotlinx.coroutines.*
 
-/** Android grants the service broad access. Also require an explicit, local per-app choice. */
 internal class PhoneSetup(private val activity: Activity, private val scope: CoroutineScope) {
     private val prefs = activity.getSharedPreferences("voice-setup",Context.MODE_PRIVATE)
     private var loading: Job? = null
 
     fun open(start: () -> Unit) {
         val active = prefs.getBoolean(PhoneAccess.ENABLED,false)
-        val count = prefs.getStringSet(PhoneAccess.APPS,emptySet()).orEmpty().size
+        val all = active && prefs.getBoolean(PhoneAccess.ALL,false)
         val available = PhoneAccess.connected != null
-        val message = if (active) {
-            "Allowed apps · $count\n" +
-                (if (available) "Accessibility is on. Start floating voice and allow listening in other apps. Drag the mic to move it. Tap the mic to pause or resume. Tap × to stop." else
-                    "Enable Tapwing Phone control under Android Accessibility, then return here.") +
-                "\n\nTry “Open YouTube and search for cats” or “Show numbers”."
+        val count = prefs.getStringSet(PhoneAccess.EXCLUDED,emptySet()).orEmpty().size
+        val message = if (all) {
+            "Ordinary apps · $count excluded\n\n" +
+                (if (available) "Drag the mic to move it. Tap to pause or resume. Say Stop or tap × to finish."
+                else "Turn on Tapwing Phone control in Android Accessibility and return here.")
         } else {
-            "Start a movable microphone for hands-free tapping and typing. Choose apps, enable Tapwing Phone control in Accessibility, then return and tap Floating voice.\n\n" +
-                "Android gives this service broad access to read and interact with your screen. During hands-free sessions, navigation and opening apps work across your phone. Only apps you select can be read, scrolled, tapped or typed in.\n\n" +
-                "Routine navigation, searches and typing into an empty field can run immediately. Visible control labels stay on this phone. No screenshots. Anyone nearby can give commands. Avoid banking and private apps."
+            (if (active) "Your previous app choices stay in effect until you agree.\n\n" else "") +
+            "Use voice to control ordinary apps, including apps you install later. During your session Android Accessibility lets Tapwing read visible controls, open apps, tap, scroll and type at your request.\n\n" +
+            "Screen labels stay on this phone. Anyone nearby can give commands. Tapwing blocks known sensitive apps and fields, but cannot recognize every private screen. Exclude private apps before starting.\n\n" +
+            "You can change exclusions or turn control off here. Say Stop or tap × to end a session."
         }
         AlertDialog.Builder(activity).setTitle("Phone control").setMessage(message)
-            .setPositiveButton(if (!active) "Choose apps" else if (!available) "Accessibility" else "Start floating voice") { _,_ ->
-                if (!active) choose() else if (!available) settings() else start()
-            }.apply {
+            .setPositiveButton(when { !all -> "Allow ordinary apps"; !available -> "Accessibility"; else -> "Start voice" }) { _,_ ->
+                if (!all) {
+                    ListeningService.stopActive()
+                    prefs.edit().remove(PhoneAccess.APPS).putBoolean(PhoneAccess.ALL,true)
+                        .putBoolean(PhoneAccess.ENABLED,true).apply()
+                }
+                if (!available) settings() else if (all) start()
+                else Toast.makeText(activity,"Ready. Tap Floating voice to start.",Toast.LENGTH_SHORT).show()
+            }.setNeutralButton("Exclude apps") { _,_ -> exclusions { open(start) } }
+            .setNegativeButton(if (active) "Turn off" else "Cancel") { _,_ ->
                 if (active) {
-                    setNeutralButton("Choose apps") { _,_ -> choose() }
-                    setNegativeButton("Turn off") { _,_ ->
-                        prefs.edit().remove(PhoneAccess.APPS).remove(PhoneAccess.ENABLED).apply()
-                        Toast.makeText(activity,"Off. You can also disable the service in Accessibility.",Toast.LENGTH_LONG).show()
-                    }
-                } else setNegativeButton("Cancel",null)
+                    prefs.edit().remove(PhoneAccess.APPS).remove(PhoneAccess.ALL).remove(PhoneAccess.ENABLED).apply()
+                    ListeningService.stopActive()
+                    Toast.makeText(activity,"Off. You can also disable the service in Accessibility.",Toast.LENGTH_LONG).show()
+                }
             }.show()
     }
 
@@ -46,7 +52,7 @@ internal class PhoneSetup(private val activity: Activity, private val scope: Cor
             .onFailure { Toast.makeText(activity,"Open Android Accessibility settings.",Toast.LENGTH_LONG).show() }
     }
 
-    private fun choose() {
+    private fun exclusions(back: () -> Unit) {
         if (loading?.isActive == true) return
         loading = scope.launch {
             val apps = withContext(Dispatchers.IO) {
@@ -54,26 +60,28 @@ internal class PhoneSetup(private val activity: Activity, private val scope: Cor
                 val pm = activity.packageManager
                 @Suppress("DEPRECATION")
                 pm.queryIntentActivities(intent,0).filter {
-                    it.activityInfo.exported && it.activityInfo.packageName != activity.packageName &&
-                        PhoneAccess.eligible(it.activityInfo.packageName)
-                }.distinctBy { it.activityInfo.packageName }.map {
-                    it.activityInfo.packageName to it.loadLabel(pm).toString().filter { ch ->
+                    it.activityInfo.exported && it.activityInfo.packageName != activity.packageName
+                }.distinctBy { it.activityInfo.packageName }.mapNotNull {
+                    val pkg = it.activityInfo.packageName
+                    val label = it.loadLabel(pm).toString().filter { ch ->
                         !ch.isISOControl() && Character.getType(ch) != Character.FORMAT.toInt()
                     }.take(50)
+                    if (AppAccess.ordinary(pkg,label)) pkg to label else null
                 }.sortedBy { it.second.lowercase() }
             }
             if (activity.isDestroyed || activity.isFinishing || !activity.window.decorView.isShown) return@launch
-            val saved = prefs.getStringSet(PhoneAccess.APPS,emptySet()).orEmpty()
+            val saved = prefs.getStringSet(PhoneAccess.EXCLUDED,emptySet()).orEmpty()
             val selected = BooleanArray(apps.size) { apps[it].first in saved }
-            AlertDialog.Builder(activity).setTitle("Allow screen controls in")
-                .setMultiChoiceItems(apps.map { "${it.second}\n${it.first}" }.toTypedArray(),selected) { _,i,on ->
+            AlertDialog.Builder(activity).setTitle("Don’t control these apps")
+                .setMultiChoiceItems(apps.map { it.second + "\n" + it.first }.toTypedArray(),selected) { _,i,on ->
                     selected[i] = on
-                }.setNegativeButton("Cancel",null)
+                }.setNegativeButton("Cancel") { _,_ -> back() }
                 .setPositiveButton("Save") { _,_ ->
-                    val packages = apps.indices.filter { selected[it] }.map { apps[it].first }.toSet()
-                    prefs.edit().putStringSet(PhoneAccess.APPS,packages).putBoolean(PhoneAccess.ENABLED,true).apply()
-                    if (PhoneAccess.connected == null) settings()
-                    else Toast.makeText(activity,"Ready. Start hands-free to use controls.",Toast.LENGTH_LONG).show()
+                    val excluded = saved.toMutableSet()
+                    apps.forEachIndexed { i, app -> if (selected[i]) excluded.add(app.first) else excluded.remove(app.first) }
+                    prefs.edit().putStringSet(PhoneAccess.EXCLUDED,excluded).apply()
+                    ListeningService.stopActive()
+                    back()
                 }.show()
         }
     }

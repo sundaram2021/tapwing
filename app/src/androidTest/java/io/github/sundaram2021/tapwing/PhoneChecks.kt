@@ -1,6 +1,7 @@
 package io.github.sundaram2021.tapwing
 
 import android.app.Activity
+import kotlinx.coroutines.cancel
 import android.app.Instrumentation
 import android.content.Intent
 import android.os.Bundle
@@ -152,7 +153,14 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
                 .filter { it.isShown && it.windowVisibility == android.view.View.VISIBLE }
                 .map { it.text.toString().take(88) }.take(8)
         }
-        error("Missing $name stage=$testState messages=$messages frames=${PhoneAccess.connected?.renderedActions} ended=$ended starts=${input.starts} reply=${output.spoken.peek()}")
+        val clock = if (root?.packageName?.toString() == "com.android.deskclock") {
+            listOf("Stopwatch","Start","Timer").flatMap { q ->
+                root.findAccessibilityNodeInfosByText(q).map { n ->
+                    listOf(n.text,n.contentDescription,n.isSelected,n.isClickable,n.parent?.isSelected,n.parent?.isClickable).joinToString("/")
+                }
+            }
+        } else emptyList()
+        error("Missing $name window="+root?.packageName+" clock="+clock+"  stage=$testState messages=$messages frames=${PhoneAccess.connected?.renderedActions} ended=$ended starts=${input.starts} reply=${output.spoken.peek()}")
 
     }
     val mic = "Listening. Voice controls"
@@ -222,6 +230,18 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
         val home = activity as SpeechFixtureActivity
         val decor = home.window.decorView
         waitFor("return to Tapwing") { home.hasWindowFocus() && decor.windowVisibility == android.view.View.VISIBLE }
+        // From here on there are no per-app grants. Use the same consent control as an end user.
+        fun dialogButton(label: String) = android.view.inspector.WindowInspector.getGlobalWindowViews()
+            .flatMap { views(it) }.filterIsInstance<android.widget.Button>()
+            .firstOrNull { it.isShown && it.text.toString().equals(label,true) }
+        val settings = targetContext.getSharedPreferences("voice-setup",0)
+        val setup = kotlinx.coroutines.MainScope()
+        main { PhoneSetup(home,setup).open {} }
+        waitFor("one ordinary-app grant") { dialogButton("Allow ordinary apps")?.performClick() == true }
+        waitFor("active consent") { home.hasWindowFocus() && settings.getBoolean(PhoneAccess.ALL,false) }
+        check(!settings.contains(PhoneAccess.APPS))
+        setup.cancel()
+        results.putString("ordinary_app_consent","PASS")
         main {
             val startButton = views(decor).filterIsInstance<android.widget.TextView>()
                 .single { it.isShown && it.text.toString() == "Floating voice" }
@@ -251,6 +271,62 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
                 } && button(mic) != null
         }
         results.putString("floating_answer","PASS")
+        fun replyContains(part: String) = android.view.inspector.WindowInspector.getGlobalWindowViews()
+            .flatMap { views(it) }.filterIsInstance<android.widget.TextView>()
+            .any { it.isShown && it.text.contains(part,ignoreCase = true) }
+        fun visibleInProbe(part: String): Boolean {
+            val root = PhoneAccess.connected?.rootInActiveWindow ?: return false
+            return root.packageName?.toString() == context.packageName &&
+                root.findAccessibilityNodeInfosByText(part).any { it.isVisibleToUser }
+        }
+        fun issue(words: String) {
+            waitFor("ready before $words") { button(mic) != null }
+            main { home.input.final(words) }
+        }
+        val firstFrame = PhoneAccess.connected!!.renderedActions
+        val clockStart = SystemClock.elapsedRealtime()
+        issue("Open Clock then tap Stopwatch")
+        waitFor("stock Clock stopwatch tab") {
+            val root = PhoneAccess.connected?.rootInActiveWindow
+            root != null && root.packageName?.toString() == "com.android.deskclock" &&
+                root.findAccessibilityNodeInfosByText("Stopwatch").any {
+                    it.isVisibleToUser && (it.isSelected || it.parent?.isSelected == true ||
+                        it.contentDescription.toString().contains("Start stopwatch",true))
+                } && button(mic) != null && PhoneAccess.connected!!.renderedActions >= firstFrame + 2
+        }
+        results.putLong("clock_tab_ms",SystemClock.elapsedRealtime()-clockStart)
+        results.putString("system_clock_navigation","PASS")
+        settings.edit().putStringSet(PhoneAccess.EXCLUDED,setOf("com.android.deskclock")).commit()
+        issue("tap Timer")
+        waitFor("exclusion honored") { replyContains("excluded") && button(mic) != null }
+        check(PhoneAccess.connected!!.renderedActions == firstFrame + 2)
+        settings.edit().remove(PhoneAccess.EXCLUDED).commit()
+        results.putString("exclusions","PASS")
+        issue("Open Tapwing Test Library then tap Library then type Bluebird")
+        waitFor("open, tap, and type") { visibleInProbe("Bluebird entered") && button(mic) != null }
+        results.putString("ordinary_app_chain","PASS")
+        issue("show grid")
+        waitFor("grid overlay") { replyContains("Grid open") && button(mic) != null }
+        val coordinates = android.graphics.Rect()
+        PhoneAccess.connected!!.rootInActiveWindow.findAccessibilityNodeInfosByText("Bluebird entered").first().getBoundsInScreen(coordinates)
+        val viewport = home.windowManager.currentWindowMetrics.bounds
+        val cell = 1 + 3 * coordinates.centerX() / viewport.width() + 3 * (3 * coordinates.centerY() / viewport.height())
+        issue("grid " + cell)
+        waitFor("numbered cell") { replyContains("highlighted number") && button(mic) != null }
+        results.putString("voice_grid","PASS")
+        issue("tap Delete")
+        waitFor("consequence review") { replyContains("confirm delete") && button(mic) != null }
+        check(!visibleInProbe("Removal approved"))
+        issue("confirm send")
+        waitFor("mismatched confirmation rejected") { replyContains("No current approval") && button(mic) != null }
+        check(!visibleInProbe("Removal approved"))
+        issue("tap Delete")
+        waitFor("fresh approval") { replyContains("confirm delete") && button(mic) != null }
+        issue("confirm delete")
+        waitFor("only after approval") { visibleInProbe("Removal approved") && button(mic) != null }
+        issue("confirm delete")
+        waitFor("cannot replay approval") { replyContains("No current approval") && button(mic) != null }
+        results.putString("one_time_consent","PASS")
         val startLive = SystemClock.elapsedRealtime()
         main { home.input.final("Open Tapwing Test Cinema and search for Golang tutorials") }
         waitFor("visible multi-step results from minimized task") {

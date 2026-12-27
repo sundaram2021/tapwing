@@ -470,7 +470,7 @@ open class MainActivity : Activity() {
 
     private fun commandHelp() = info("Voice commands",
         "On this phone\n“Open Camera”\n“Timer five minutes”\n“Set volume to 30 percent”\n“Maps coffee nearby”\n“Text 5551234 On my way”\n\n" +
-        (if (BuildConfig.SCREEN_CONTROL) "With Phone control and hands-free\n“Go home” · “Go back” · “Recent apps”\n“Show numbers” · “Tap two” · “Confirm tap”\n“Point to Search” · “Read controls”\n“Scroll down” · “Scroll up” · “Move bar”\n“Open YouTube and search for cats”\n“Type hello” · “Read that” · “Clear answer”\n\n" else "In Tapwing Float\n“18 times 7” · “What time is it?”\nFloat cannot tap or type in other apps.\n\n") +
+        (if (BuildConfig.SCREEN_CONTROL) "With Phone control and hands-free\n“Go home” · “Go back” · “Recent apps”\n“Show grid” · “Grid five” · “Tap two”\n“Show numbers” · “Tap Send” · “Confirm send”\n“Point to Search” · “Read controls”\n“Scroll down” · “Scroll up” · “Move bar”\n“Open Clock then tap Timer”\n“Type hello” · “Read that” · “Clear answer”\n\n" else "In Tapwing Float\n“18 times 7” · “What time is it?”\nFloat cannot tap or type in other apps.\n\n") +
         "With a connected model\n“Ask ChatGPT why the sky is blue”\n\nSay “pause” to close the mic or “stop” to end the session.")
 
     private fun startFloating() {
@@ -1096,7 +1096,7 @@ open class MainActivity : Activity() {
             if (live.app == null) return ui.show("Use floating voice in the app you want to search.")
             val access = PhoneAccess.connected
             if (access == null || !prefs.getBoolean(PhoneAccess.ENABLED,false)) {
-                return ui.show("Choose an app and enable Phone control.",button = "Phone control") { phoneOptions() }
+                return ui.show("Enable Phone control for ordinary apps.",button = "Phone control") { phoneOptions() }
             }
             if (!foreground || this is SelectionActivity) return ui.show("Open Tapwing to start this request.")
             work("Searching…","In the selected app") { ticket ->
@@ -1418,7 +1418,7 @@ open class MainActivity : Activity() {
 
     private fun guideControl(request: String): Boolean {
         val (target,hint) = when (request.trimEnd('?', '.').lowercase()) {
-            "where is phone control" -> ui.phone to if (BuildConfig.SCREEN_CONTROL) "Choose apps here" else "See what Float supports"
+            "where is phone control" -> ui.phone to if (BuildConfig.SCREEN_CONTROL) "Set up or exclude apps here" else "See what Float supports"
             "where is hands free", "where is hands-free" -> ui.floating to "Set up voice here"
             "where do i type", "how do i switch to typing" -> ui.entry to "Tap here to type"
             else -> return false

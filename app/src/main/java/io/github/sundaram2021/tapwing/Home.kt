@@ -557,7 +557,7 @@ class Home(private val ctx: Context) {
             voicePaused -> "Choose Resume when you’re ready."
             voiceActive -> "Say “pause” for a break or “stop” to finish."
             busy -> "Use Stop to cancel this request."
-            else -> "Start floating voice, then say “Open YouTube and search for cooking”."
+            else -> "Start floating voice. Say an app name after “Open”, then name a control to tap."
         }
         result.visibility = if (normal && hasResult && (expanded || !state.stopped && (!voiceActive ||
                 phase == Feedback.QUESTION || phase == Feedback.GUIDE || phase == Feedback.ERROR))) View.VISIBLE else View.GONE
