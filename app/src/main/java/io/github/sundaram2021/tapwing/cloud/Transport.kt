@@ -16,7 +16,40 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class ConnectionIssue(val hint: String, val needsSignIn: Boolean = false) : IOException(hint)
+enum class Recovery { INVALID_GRANT, CHANGE_MODEL, USAGE_LIMIT, RETRY_LATER }
+
+class ConnectionIssue(
+    val hint: String,
+    val needsSignIn: Boolean = false,
+    val recovery: Recovery? = null
+) : IOException(hint)
+
+private fun temporaryFailure() = ConnectionIssue(
+    "ChatGPT is temporarily unavailable. Try later or use local commands.",
+    recovery = Recovery.RETRY_LATER
+)
+
+internal fun planIssue(error: JSONObject): ConnectionIssue? {
+    val code = error.optString("code")
+    return when {
+        code == "subscription_sharing_usage_limit_exceeded" -> ConnectionIssue(
+            "ChatGPT usage limit reached. Check Usage in ChatGPT settings or use local commands.",
+            recovery = Recovery.USAGE_LIMIT
+        )
+        code == "subscription_sharing_usage_unavailable" ||
+            code == "subscription_sharing_user_unavailable" -> temporaryFailure()
+        code == "model_not_found" || code == "model_not_available" ||
+            (code == "subscription_sharing_unsupported_capability" && error.optString("param") == "model") ->
+            ConnectionIssue("Model unavailable. Refresh ChatGPT models and choose another model.",
+                recovery = Recovery.CHANGE_MODEL)
+        else -> null
+    }
+}
+
+private val rejectedGrants = setOf(
+    "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired",
+    "refresh_token_invalidated", "refresh_token_reused"
+)
 
 private class SingleSubmission(private val body: RequestBody) : RequestBody() {
     override fun contentType() = body.contentType()
@@ -32,17 +65,25 @@ private fun Exception.forUser() = when (this) {
 }
 
 private fun Response.issue(): ConnectionIssue {
-    if (code == 400 && request.url.encodedPath == "/api/accounts/oauth/token") {
-        val error = peekBody(8192).string()
-        if (runCatching { JSONObject(error).optString("error") }.getOrNull() == "invalid_grant") {
-            return ConnectionIssue("Sign in again to renew your connection.", needsSignIn = true)
+    if (code in 400..499) {
+        val body = runCatching { JSONObject(peekBody(8192).string()) }.getOrNull()
+        val error = body?.optJSONObject("error")
+        if (request.url.encodedPath == "/api/accounts/oauth/token") {
+            val reason = error?.optString("code") ?: body?.optString("error")
+            if (code in listOf(400, 401, 403) && reason in rejectedGrants) {
+                return ConnectionIssue("Sign in again to renew your connection.",
+                    needsSignIn = true, recovery = Recovery.INVALID_GRANT)
+            }
+            if (reason == "invalid_client") return ConnectionIssue("ChatGPT sign-in configuration needs attention.")
+        } else if (error != null) {
+            planIssue(error)?.let { return it }
         }
     }
     return when (code) {
         401 -> ConnectionIssue("Sign in again to reconnect this account.", needsSignIn = true)
         403 -> ConnectionIssue("Plan access isn’t available for this account or workspace.")
         429 -> ConnectionIssue("ChatGPT usage limited. Check Usage in ChatGPT settings or use local commands.")
-        in 500..599 -> ConnectionIssue("ChatGPT is temporarily unavailable. Try later or use local commands.")
+        in 500..599 -> temporaryFailure()
         else -> ConnectionIssue("Provider returned $code. Nothing was run.")
     }
 }

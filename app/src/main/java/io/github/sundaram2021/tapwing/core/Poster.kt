@@ -81,14 +81,14 @@ enum class PosterAction {
         fun parse(text: String): PosterAction? {
             val words = text.trim().lowercase().trimEnd('?', '.', '!').removePrefix("wait, ").removePrefix("please ")
             return when {
-                words in listOf("bigger", "larger", "make the title bigger", "make the title larger", "increase title size") -> BIGGER
-                words in listOf("smaller", "make the title smaller", "decrease title size") -> SMALLER
+                words in listOf("bigger", "larger", "make it bigger", "make the title bigger", "make the title larger", "increase title size") -> BIGGER
+                words in listOf("smaller", "make it smaller", "make the title smaller", "decrease title size") -> SMALLER
                 words in listOf("where do i change the font", "where is the font", "how do i change the font") -> GUIDE_FONT
                 words in listOf("change the font", "next font", "change font") -> FONT
                 words in listOf("change color", "next color") -> COLOR
                 words in listOf("photo", "choose photo", "add photo") ||
                     (words.startsWith("use ") && "photo" in words && "gallery" in words) -> PHOTO
-                words == "undo" -> UNDO
+                words in listOf("undo", "undo that", "go back", "no, go back") -> UNDO
                 words == "save" || words == "save poster" -> SAVE
                 words == "stop" -> STOP
                 reply.matches(words) -> REPLY

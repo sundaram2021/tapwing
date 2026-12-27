@@ -1,5 +1,6 @@
 package io.github.sundaram2021.tapwing
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -42,8 +43,22 @@ class AndroidActions(private val context: Context) {
     private fun launch(app: String): Intent? {
         if (app.equals("camera", true)) return Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
         if (app.equals("calendar", true)) return Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)
-        if (app.equals("calculator", true)) return Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR)
         val pm = context.packageManager
+        if (app.equals("calculator", true)) {
+            val shortcut = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR)
+            if (shortcut.resolveActivity(pm) != null) return shortcut
+
+            // Android 8's Calculator advertises APP_CALCULATOR on its launcher without DEFAULT.
+            val calculator = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALCULATOR)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+            @Suppress("DEPRECATION")
+            val candidates = pm.queryIntentActivities(calculator, 0).map { it.activityInfo }
+                .filter { it.exported && it.packageName != context.packageName }
+            if (candidates.isNotEmpty()) {
+                val target = candidates.singleOrNull() ?: return null
+                return Intent.makeMainActivity(ComponentName(target.packageName, target.name))
+            }
+        }
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         @Suppress("DEPRECATION")
         val target = pm.queryIntentActivities(query, 0)

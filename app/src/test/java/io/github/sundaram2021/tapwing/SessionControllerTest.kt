@@ -4,17 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionControllerTest {
-    @Test fun stopAndRestartPreserveAccountAndMuteButNeverRestartCapture() {
+    @Test fun stopAndRestartPreserveAccountAndMute() {
         val changes = mutableListOf<SessionState>()
         val controller = SessionController { changes.add(it) }
-        controller.update(signedIn = true, screenSharing = true)
+        controller.update(signedIn = true)
         controller.update(muted = true)
         controller.update(minimized = true)
-        assertTrue(controller.state.screenSharing)
         controller.stop()
         controller.stop()
         assertEquals(4, changes.size)
-        assertEquals(SessionState(true,false,true,true,true), changes.last())
+        assertEquals(SessionState(true,true,true,true), changes.last())
         controller.begin()
         assertEquals(SessionState(signedIn = true, muted = true), controller.state)
         assertFalse(controller.canListen)

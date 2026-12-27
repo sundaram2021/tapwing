@@ -35,7 +35,18 @@ object Commands {
     private val duration = Regex("""(?:(?:start|set) (?:a |an )?)?(?:timer (?:for )?)?(\d{1,5}|[a-z]+)[ -]*(seconds?|secs?|minutes?|mins?|hours?|hrs?)(?: timer)?""")
     private val counts = listOf("one","two","three","four","five","six","seven","eight","nine","ten",
         "eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen","twenty")
-        .mapIndexed { i, word -> word to i + 1 }.toMap() + mapOf("thirty" to 30, "forty" to 40, "sixty" to 60)
+        .mapIndexed { i, word -> word to i + 1 }.toMap() + mapOf("thirty" to 30, "forty" to 40, "fifty" to 50,
+            "sixty" to 60, "seventy" to 70, "eighty" to 80, "ninety" to 90)
+
+    internal fun percentage(value: String): Int? {
+        val text = value.lowercase(Locale.ROOT).replace('-', ' ')
+        if (text == "one hundred") return 100
+        if (text == "zero") return 0
+        val tens = counts[text.substringBefore(' ')] ?: return text.toIntOrNull()?.takeIf { it in 0..100 }
+        if (' ' !in text) return tens
+        val ones = counts[text.substringAfter(' ')] ?: return null
+        return if (tens >= 20 && ones < 10) tens + ones else null
+    }
     private val clock = Regex("""(?:set (?:an? )?)?alarm (?:for |at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""")
     private val phone = Regex("""\+?[0-9][0-9() -]{1,21}[0-9]""")
     private val message = Regex("""(?:text|sms|message) (\+?\d{3,15}) (.+)""", RegexOption.IGNORE_CASE)

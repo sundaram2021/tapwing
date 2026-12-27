@@ -14,21 +14,14 @@ import android.os.Build
 import android.util.Rational
 
 /** System PiP keeps the other task interactive without an overlay permission. */
-class CompactWindow(private val host: Activity, private val stop: () -> Unit,
-                    private val pause: () -> Unit, private val review: () -> Unit) {
+class CompactWindow(private val host: Activity, private val stop: () -> Unit) {
     private val action = "${host.packageName}.STOP_PIP"
-    private val toggle = "${host.packageName}.PAUSE_PIP"
-    private val snapshot = "${host.packageName}.REVIEW_PIP"
-    private val controls = IntentFilter(action).apply { addAction(toggle); addAction(snapshot) }
+    private val controls = IntentFilter(action)
     private var registered = false
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (!host.isInPictureInPictureMode) return
-            when (intent.action) {
-                action -> stop()
-                toggle -> pause()
-                snapshot -> review()
-            }
+            if (intent.action == action) stop()
         }
     }
 
@@ -38,28 +31,17 @@ class CompactWindow(private val host: Activity, private val stop: () -> Unit,
         return RemoteAction(Icon.createWithResource(host, icon), label, label, intent)
     }
 
-    private fun params(state: SessionState): PictureInPictureParams {
-        val actions = mutableListOf<RemoteAction>()
-        if (state.screenSharing) {
-            if (!state.paused) actions += control(snapshot, "Review frame", R.drawable.ic_photo)
-            actions += if (state.paused) control(toggle, "Resume", android.R.drawable.ic_media_play)
-                else control(toggle, "Pause", android.R.drawable.ic_media_pause)
-        }
-        actions += control(action, "Stop", R.drawable.ic_stop)
+    private fun params(): PictureInPictureParams {
         return PictureInPictureParams.Builder()
             .setAspectRatio(Rational(2, 1))
-            .setActions(actions)
+            .setActions(listOf(control(action, "Stop", R.drawable.ic_stop)))
             .build()
     }
 
-    fun refresh(state: SessionState) {
-        if (registered) host.setPictureInPictureParams(params(state))
-    }
-
-    fun enter(state: SessionState): Boolean {
+    fun enter(): Boolean {
         if (!host.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
         return try {
-            host.enterPictureInPictureMode(params(state))
+            host.enterPictureInPictureMode(params())
         } catch (_: IllegalStateException) {
             false
         } catch (_: SecurityException) {

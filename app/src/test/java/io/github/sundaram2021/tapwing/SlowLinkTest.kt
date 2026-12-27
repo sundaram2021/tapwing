@@ -1,6 +1,9 @@
 package io.github.sundaram2021.tapwing
 
+import io.github.sundaram2021.tapwing.auth.refreshGrant
+import io.github.sundaram2021.tapwing.cloud.Recovery
 import io.github.sundaram2021.tapwing.cloud.ChatPlan
+import org.json.JSONObject
 import io.github.sundaram2021.tapwing.cloud.Transport
 import io.github.sundaram2021.tapwing.cloud.ConnectionIssue
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -52,6 +55,63 @@ class SlowLinkTest {
         val grant = """{"error":"invalid_grant"}"""
         assertTrue(failure(400, "api/accounts/oauth/token", grant).needsSignIn)
         assertFalse(failure(400, "responses", grant).needsSignIn)
+    }
+
+    private fun refreshFailure(issue: ConnectionIssue): JSONObject {
+        val account = JSONObject().put("host", "phone").put("client", "app").put("sub", "subject")
+            .put("access", "expired").put("refresh", "old").put("until", 1).put("scope", "openid")
+        var saved = account
+        val thrown = assertThrows(ConnectionIssue::class.java) {
+            runBlocking {
+                refreshGrant(account, { original, next ->
+                    assertSame(account, original)
+                    saved = next
+                }) { throw issue }
+            }
+        }
+        assertSame(issue, thrown)
+        return saved
+    }
+
+    @Test fun terminalRefreshClearsOnlyCredentials() {
+        val codes = listOf("invalid_grant", "invalid_refresh_token", "token_expired",
+            "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused")
+        for (code in codes) {
+            val error = failure(400, "api/accounts/oauth/token", """{"error":"$code"}""")
+            assertTrue(error.needsSignIn)
+            val saved = refreshFailure(error)
+            assertEquals(3, saved.length())
+            assertEquals("phone", saved.getString("host"))
+            assertEquals("app", saved.getString("client"))
+            assertEquals("subject", saved.getString("sub"))
+        }
+    }
+
+    @Test fun ambiguousOrTemporaryFailurePreservesCredentials() {
+        val token = "api/accounts/oauth/token"
+        for (issue in listOf(
+            failure(503, token, """{"error":"invalid_grant"}"""),
+            failure(429, token), failure(401, token), failure(400, token, "not JSON"),
+            failure(400, token, """{"error":"invalid_client"}"""),
+            failure(400, "v1/responses", """{"error":"invalid_grant"}""")
+        )) {
+            val saved = refreshFailure(issue)
+            assertEquals("old", saved.getString("refresh"))
+            assertEquals("expired", saved.getString("access"))
+        }
+    }
+
+    @Test fun rejectedModelAndUsageLimitNeedDifferentRecovery() {
+        val model = """{"error":{"code":"subscription_sharing_unsupported_capability","param":"model"}}"""
+        val issue = failure(400, "v1/responses", model)
+        assertEquals(Recovery.CHANGE_MODEL, issue.recovery)
+        assertTrue(issue.hint.contains("choose another model"))
+        assertNull(failure(400, "v1/responses", model.replace("model", "tools")).recovery)
+        assertEquals(Recovery.CHANGE_MODEL, failure(404, "v1/responses",
+            """{"error":{"code":"model_not_found"}}""").recovery)
+        val limit = """{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}"""
+        assertEquals(Recovery.USAGE_LIMIT, failure(429, "v1/responses", limit).recovery)
+        assertEquals(Recovery.RETRY_LATER, failure(503).recovery)
     }
 
     @Test fun stopClosesAStalledStream() {

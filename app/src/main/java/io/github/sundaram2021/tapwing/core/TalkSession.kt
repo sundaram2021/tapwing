@@ -2,6 +2,7 @@ package io.github.sundaram2021.tapwing.core
 
 /** The callbacks and the UI run on the main thread. No background microphone service. */
 interface Speech {
+    val readbackMuted: Boolean get() = false
     fun listen(partial: (String) -> Unit, final: (String) -> Unit, failed: (String) -> Unit)
     fun read(text: String, done: () -> Unit, failed: () -> Unit)
     fun stop()

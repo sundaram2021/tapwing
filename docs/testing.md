@@ -9,14 +9,14 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w io.github.sundaram2021.tapwing.test/io.github.sundaram2021.tapwing.DeviceChecks
 ```
 
-Expect `status=PASS`. The harness checks that **Sign in with ChatGPT** is the only sign-in control, plus **Hands-free**, deferred result panel, timer shortcut and alarm preview. Editing, **Stop** and **Clear** must dismiss the pending **Review** heading.
+Expect `status=PASS`. The harness checks that **Sign in with ChatGPT** is the only sign-in control, plus **Hands-free**, inline status, optional tools and intercepted Android handoffs.
 
-- `fresh_approval=PASS` checks that changing the five-minute timer to ten minutes requires a new preview before handoff.
-- `panel=PASS` checks synthetic layout states, including a model label and compact sharing controls. It does not sign in, start screen capture or enter system picture-in-picture.
+- `typed_and_simulated_final=PASS` and `distinct_requests_once=PASS` check that submitted text and final callbacks dispatch once per request. Partial, duplicate and canceled results must not launch anything.
+- `panel=PASS` checks synthetic layout states, including a model label and compact status and absence of screen sharing. It does not sign in, start screen capture or enter system picture-in-picture.
 - `selection=PASS` requires API 29+. A debug-only editor sends command-like text through **Edit on device → Clean up spaces** and receives the replacement only after confirmation. Older versions skip this check.
 - `keystore=PASS` checks persistence and removal with a separate test key and record. The harness also compresses a synthetic high-entropy image under the small-frame budget and times 1,000 warmed command parses. Parser timing excludes speech, drawing, startup, network and launching destination apps.
 
-## Live viewing and reviewed changes
+## Authorized changes
 
 On a disposable emulator only, run the opt-in fixture after installing both APKs. It temporarily changes and restores media volume, creates a uniquely named local test calendar, checks ambiguous and stale moves, verifies the moved event and removes the fixture.
 
@@ -28,16 +28,45 @@ adb shell pm revoke io.github.sundaram2021.tapwing android.permission.READ_CALEN
 adb shell pm revoke io.github.sundaram2021.tapwing android.permission.WRITE_CALENDAR
 ```
 
-Expect volume, calendar_move and status to pass. In split screen, open Sound settings and request “volume 30%”. Check that changing the request cancels approval, then confirm and compare the media slider with the reported step. For screen sharing, try both an app and the entire display. Minimize, navigate in Settings and check the preview follows. Review in PiP and expand: the still should not change as the live preview updates. Pause must clear both images, Resume must only show new pixels and Stop must remove the notification. Repeat with lock and timeout. No sign-in is needed for these checks.
+Expect volume, calendar_move and status to pass. In split screen, open Sound settings and request “volume 30%”. Compare the media slider with the reported step.
 
-While a debug build is viewing, run `adb shell dumpsys activity service io.github.sundaram2021.tapwing/.capture.ScreenService`. The in-memory sample counts changed thumbnails only, from image acquisition through binding to the preview view. It excludes waiting for an image, scheduling before acquisition, composition, actual display and network time. On one Android 15 Google Play x86_64 emulator run (2 cores, 2816 MiB, SwiftShader), navigating Settings gave 62 samples, p50 47 ms and p95 327 ms. The count held during notification Pause and increased after Resume. Protected pixels weren't inspected. On timeout, verify the pinned window closes and Tapwing reopens normally.
+## Keyboard-only setup
+
+On a clean emulator with no saved setup, run the instrumentation command with `-e keyboardOnly true`. It sends Tab and Enter to choose Use offline and confirm Continue with all access off. It then injects a missing-language recognition error and checks that Speech setup opens by keyboard without restarting recognition. Separately verify a real Android 12+ recognizer, language settings and manual Retry on the target device.
+
+Repeat with `-e keyboardOnly true -e missingPack true` to simulate a provider with no installed languages. Speak and Retry must return to Speech setup without a microphone grant or hands-free session. On Android 13+ also test a real provider: only an installed matching command locale should permit the mic prompt. Missing, pending, online-only, unknown or timed-out support must not start listening or download a model. Android 12 can check only the provider before recognition.
+
+## Calculator and interruption fixtures
+
+For fast sleep/wake or microphone revoke/regrant trials, record validation return, Calculator callback entry, inner guard, button dispatch, displayed formula, readback and recorder release separately. Callback entry is not a button click. The fixture injects a lost sample followed by restored access, or a recording AppOp change, including between the simulated display check and dispatch. Confirm no dispatch and no automatic restart. Repeat with OS events and a real Calculator before release.
+
+From speech onset or a partial transcript through voice work and readback, Tapwing checks for loss independently of the main thread at a nominal 25 ms interval. It also watches microphone mute changes and, on Android 10+, silenced voice-recognition recording configurations. Neither scheduling nor event delivery has a hard deadline. A transition entirely between samples with callbacks missing or still pending can escape detection. Android also cannot retract an already dispatched accessibility action.
+
+With runtime permission retained, briefly disable global microphone access after a partial transcript. Restore it, then deliver a delayed final or silence callback. Check for Pause, no validation or key dispatch and no new listener until explicit Resume. Repeat without a recording probe. Separately, four consecutive silence errors with less than one second of ready listening each should pause the session. A normal quiet turn resets this count; Stop must remain terminal.
+
+Do not run `uiautomator dump` during an active Calculator test. In the Android 12 lab it temporarily unbound Tapwing’s accessibility service. Use instrumentation results or passive video for timing; inspect the result tree only after completion. Confirm the service is bound again before the next run.
+
+For connected recovery, run the notification-only fixture with Calculator accessibility disabled. It simulates validation failures and checks that missing models, expired credentials, rejected models, usage limits and temporary errors never dispatch a local calculation. Only explicit offline mode may skip validation for Calculator entry. A new “locally” request never enters keys. The same fixture injects screen-off during validation and playback, then a late response after 100 ms. It does not verify physical microphone release.
+
+Allow up to 10 seconds for the initial Calculator display and a separate 6 seconds for the entire verified key sequence. A live preview with DEL visible is not a final result. Interrupt during startup as well as between keys; no new key should be authorized after cancellation. Revoke after permit claim but before commit: expect no click. After the final atomic commit the platform call may start or return after cancellation; never infer dispatch time from acknowledgement.
+
+Use a fresh, disposable Android SDK emulator without accounts or other accessibility services. Install both APKs as above. Use separate clean app data for each fixture.
+
+- On the official API 26 default x86_64 image, start with an empty system Calculator. Run the instrumentation command above with `-e calculatorOnly true` after `-w`. After Tapwing gains focus, enable its Calculator service within ten seconds from another terminal using `adb shell settings put secure enabled_accessibility_services io.github.sundaram2021.tapwing/.CalculatorAccess` and `adb shell settings put secure accessibility_enabled 1`. This replaces the emulator's enabled services; discard the emulator afterward. Check status, typed_calculator_ms and the independent Calculator result (126). This tests typed input, not live speech.
+- For interrupted input on a disposable Android 8 emulator only, grant RECORD_AUDIO, start with empty ExactCalculator and repeat the typed fixture setup with `-e calculatorOnly true -e recoverCalculator true`. Watch `adb logcat -v raw DraftFixture:I '*:S'`. With Calculator focused, on each “resolve N” send N Delete key events from outside Tapwing; on “seed” send 9, 4, plus. These simulate independent user edits, not real Switch Access. Expect correction at 1, terminal Stop at 18× with a new session for Clear, and unrelated 94+ all preserved through explicit local answers. After the last independent edit, only a fresh request should return verified 126. Separately check actual Switch Access and Voice Access with physical speech.
+- For the missing-app control on a disposable offline emulator with neither supported Calculator enabled, repeat with `-e calculatorOnly true -e missingCalculator true`, granting RECORD_AUDIO and notifications before launch. Expect the same no-input guidance on typed Send and simulated connected speech, with zero validation calls. Do not disable apps on a personal device.
+- Exactly one enabled launchable system Google or Android Calculator is required before validation. Package eligibility does not verify a layout. After launch, check every required key including equals before the first click. A later UI change or timeout can still leave partial or complete input. Never treat a preview as the final answer. Test the actual factory Google Calculator separately.
+- On API 35 in airplane mode with Wi-Fi off, grant RECORD_AUDIO and POST_NOTIFICATIONS. Use `-e notificationOnly true`. Expect simulated_readback_interruptions, direct_stop_around_dispatch and notification_ready_stop to pass. The direct fixture injects Stop during support, synchronously during listener setup (a stress case, not a demonstrated user event), and after dispatch before readiness. Late ready, partial, final and error callbacks must leave the session stopped. This exercises synthetic speech callbacks and real notification actions, not physical audio.
+- With the same grants and clean setup, use `-e switchTimeout true` for the 30-second hands-free timeout. The fixture focuses Stop four seconds before timeout, checks the listener and service have stopped, then sends an accessibility click seven seconds after timeout. Repeat with `-e droppedSelect true` as well to omit the Stop click and activate the “Listening ended. Dismiss” cue instead. The accessibility tree should offer only Stop and Dismiss as click targets, with no editable field until dismissal. Neither dismissal should start speech. A separate Speak selection should start one direct listener.
+- Repeat with real Switch Access scanning; the fixture uses synthetic speech and does not run a switch service. If delayed Select clears only the highlight, use Next to scan to “Listening ended. Dismiss”, select it, then scan to Speak and select it. Verify a fresh recorder start only after Speak. A highlight change alone does not establish click delivery.
+- Leave that direct Speak turn silent. After the first ready callback it has a 30-second deadline, separate from the 8-second startup limit (6 seconds for cross-app hands-free). With `droppedSelect` the fixture also sends duplicate readiness and a partial at 20 seconds. Neither should extend the deadline. Verify the ended cue, no response to late callbacks and no restart until dismissal and deliberate Speak. Direct Speak takes one request; hands-free can rearm on ordinary recognizer silence, not on a stalled turn. The deadline schedules cancellation on the main thread, not a hard guarantee of hardware release time. Once Android accepts a start, a blocked provider may open its recorder before processing cancellation, even after Stop. Measure provider entry, recorder start, cancel and completed release separately. Neither idle UI nor a discarded callback establishes microphone shutdown.
 
 ## Check Minimize on Android 14
 
 1. Allow picture-in-picture (PiP) for Tapwing in Android Settings. Open the main Settings page, then launch Tapwing with `adb shell am start -n io.github.sundaram2021.tapwing/.MainActivity` so Settings is behind it.
-2. Preview a timer without approving it. Tap **Minimize**. Check that Android pins a status window rather than showing the command editor.
+2. Open Tapwing. Tap **Minimize**. Check that Android pins a status window rather than showing the command editor.
 3. Tap a visible Settings row outside the pinned window. Verify that Settings navigates to a different page and Tapwing stays pinned. This is the interaction confirmed on Android 14.
-4. Tap the pinned window, choose **Stop**, then expand Tapwing. Check that the old timer cannot be approved and no timer was launched.
+4. Tap the pinned window, choose **Stop**, then expand Tapwing. Check that the session stopped.
 5. Disable PiP for Tapwing and repeat from its main window. Check that **Minimize** collapses the panel in place and tapping its title restores it. Re-enable PiP after the test.
 
 ## Repeat a startup measurement
@@ -94,25 +123,43 @@ After Android received `am send-trim-memory io.github.sundaram2021.tapwing RUNNI
 
 | Test | Expectation |
 | --- | --- |
-| Airplane mode and no connected account | Typed timers and settings show a preview without sign-in. Only **Review in Android** should launch the destination. |
+| Airplane mode and no connected account | Typed timers and settings launch immediately without sign-in or a review card. |
 | **Settings and help → Use offline commands only** | Appears only with a model selected. Clears the task without forgetting the connection or showing a provider picker. |
 | Mute during listening, then unmute | Voice input stops. Typing stays available. Unmuting alone does not restart listening. |
 | EDGE emulation, 3G and a metered hotspot | The UI accepts Stop. Requests do not silently retry. Confirm upload size separately from latency. |
 | Low-memory Android, or Android heap class at most 128 MiB | Cap the longer edge at 576 px and compressed JPEG at 24 KiB. The normal maximum is 1,024 px and 88 KiB. Base64 adds about a third to payload size. |
-| Capture revoked, screen locked or notification Stop | Release the current projection and discard the in-memory capture buffer. A previously reviewed image is cleared separately. |
-| Denied mic, notifications or projection | Keep typed commands and image selection available. |
+| Denied mic or notifications | Keep typing available. |
 | Ambiguous or unavailable app | No guessed launch. Let the user correct the app name. |
 | Lost connection after a partial action, canceled request, repeated approval | No executable truncated reply. No stale or duplicate launch. |
 | Expired or declined authorization | No paid fallback. Sign in again or return to local commands. |
 
+## Hands-free validation before release
+
+Test new and returning accounts. Decline hands-free, then enable foreground only and verify another app suspends recognition. Opt in to background separately and check notification Stop, lock, revocation, Pause/Resume and three consecutive commands. Missing offline language should offer Speech setup and typing without repeated prompts. Verify a disposable Calendar event cannot move by voice without separate voice-write consent, but a typed move succeeds with Calendar access. Even with voice writes enabled, lock, revoked access, ambiguous events, partial speech, shared text and model proposals must not write.
+
 ## ChatGPT validation before release
 
-ChatGPT is the only cloud provider. Test plain chat consent and a follow-up, then **Clear** and confirm the next cloud question asks again. Verify that each attachment needs separate approval and that canceling the prompt sends nothing.
+On an isolated Android 15 emulator with no account, airplane mode, hands-free paused and optional access off, run these in order. The first temporarily enables synthetic consent and revokes it via the setup dialog while muted. The second checks the persisted denial after process restart. Both must show the consent gate **before** offline handling, with different PIDs. No request should leave the device.
+
+```sh
+adb shell am instrument -w -e consentPhase revoke io.github.sundaram2021.tapwing.test/io.github.sundaram2021.tapwing.DeviceChecks
+adb shell am instrument -w -e consentPhase restart io.github.sundaram2021.tapwing.test/io.github.sundaram2021.tapwing.DeviceChecks
+```
+
+On an isolated Android 15 emulator with an on-device recognizer, microphone permission, paused hands-free and optional access off, test an eight-second startup stall. This injects callbacks, temporarily changes and restores media volume, checks the remaining date step, and simulates revocation via the setup-required transition. No actual microphone input or OS permission revocation is tested.
+
+```sh
+adb shell am instrument -w -e volumeTimeout true io.github.sundaram2021.tapwing.test/io.github.sundaram2021.tapwing.DeviceChecks
+```
+
+ChatGPT is the only cloud provider. Test plain chat consent and a follow-up, then **Clear** and confirm the next cloud question has no previous exchange but retains the setup choice. Verify that each attachment needs separate approval and that canceling the prompt sends nothing.
 
 Use an eligible test account in a system browser. Verify cancellation, a fresh registration, the account-specific model list, a text request, an approved non-sensitive image, renewal, removal of the local connection and revocation. Compare the provider usage dashboard before and after a request. Never put credentials or full request bodies in bug reports.
 
 Measure p50 and p95 for cold launch, first meaningful visual response, cancel-to-local-stop and verified task completion on real devices. Track peak memory with `adb shell dumpsys meminfo io.github.sundaram2021.tapwing`. A good parser result alone says nothing about cloud speed. On a 64 kbps uplink, a 24 KiB JPEG alone costs about four seconds after Base64, before round trips and inference. Prefer typed or local voice commands on slow links.
 
-## Scope
+## Physical Calculator release gate
 
-This build uses discrete speech commands and reviewed screen frames. It does not continuously stream screen video, observe the entire phone unattended, simulate arbitrary taps or automate purchases. Android may restrict capture on sensitive screens. Automatic projection restart is intentionally unsupported.
+Record phone, Android and Calculator versions. Follow the README setup with an eligible account, offline English recognition and local speech output. Repeat cold and warm voice requests. Verify the actual key sequence, displayed answer and audible readback. Record request-to-result and Stop-to-mic-release separately. Do not count typed or simulated runs.
+
+Interrupt during cloud work, key entry, speech and rearming. Check notification Stop, lock, permission loss, changing apps and repeated identical requests. No extra keys, clicks outside Calculator or speech after Stop. Check Android's microphone indicator and audio diagnostics. Pause must leave the mic off. Return and activate Resume by switch or independent Android voice control without typing into the foreground app. Do not distribute as stable until these checks and upgrade signing pass.

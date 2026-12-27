@@ -1,6 +1,7 @@
 package io.github.sundaram2021.tapwing.auth
 
 import io.github.sundaram2021.tapwing.cloud.ConnectionIssue
+import io.github.sundaram2021.tapwing.cloud.Recovery
 import io.github.sundaram2021.tapwing.cloud.Transport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -25,11 +26,33 @@ import java.util.Base64
 // Activity and service clients share a single rotating registration on this device.
 private val refreshLock = Mutex()
 
+private fun registrationOnly(record: JSONObject) = JSONObject()
+    .put("host", record.getString("host")).put("client", record.getString("client"))
+    .put("sub", record.getString("sub"))
+
+internal suspend fun refreshGrant(
+    account: JSONObject,
+    saveIfCurrent: (JSONObject, JSONObject) -> Unit,
+    exchange: suspend (String) -> JSONObject
+): JSONObject {
+    val refresh = account.optString("refresh")
+    val response = try {
+        if (refresh.isBlank()) throw ConnectionIssue("Sign in again to renew your connection.",
+            needsSignIn = true, recovery = Recovery.INVALID_GRANT)
+        exchange(refresh)
+    } catch (issue: ConnectionIssue) {
+        if (issue.recovery == Recovery.INVALID_GRANT) saveIfCurrent(account, registrationOnly(account))
+        throw issue
+    }
+    val renewed = credentials(account, response, System.currentTimeMillis() / 1000)
+    saveIfCurrent(account, renewed)
+    return renewed
+}
+
 internal fun credentials(record: JSONObject, response: JSONObject, receivedAt: Long): JSONObject {
     val scopes = response.optString("scope", record.optString("scope"))
     if ("chatgpt.tokens.use.direct" !in scopes.split(' ')) {
-        return JSONObject().put("host", record.getString("host"))
-            .put("client", record.getString("client")).put("sub", record.getString("sub"))
+        return registrationOnly(record)
     }
     val access = response.getString("access_token")
     require(access.isNotBlank() && response.optString("token_type", "Bearer").equals("Bearer", true))
@@ -150,13 +173,10 @@ class ChatLogin(private val store: Vault, private val network: Transport) {
             val account = store.read()
             val access = account.planAccess()
             if (account.getLong("until") > now() + 90) return@withLock access
-            val refresh = account.optString("refresh")
-            if (refresh.isBlank()) throw ConnectionIssue("Sign in again to renew your connection.", needsSignIn = true)
-            val response = token(FormBody.Builder().add("grant_type", "refresh_token")
-                .add("refresh_token", refresh), account.getString("client"))
-            val renewed = credentials(account, response, now())
-            store.saveIfCurrent(account, renewed)
-            renewed.planAccess()
+            refreshGrant(account, store::saveIfCurrent) { refresh ->
+                token(FormBody.Builder().add("grant_type", "refresh_token")
+                    .add("refresh_token", refresh), account.getString("client"))
+            }.planAccess()
         }
     }
 

@@ -24,9 +24,9 @@ fun checkDeviceChanges(context: Context, results: Bundle) = runBlocking {
     try {
         val volume = checkNotNull(changes.prepare(DeviceChange.Volume(if (original == 0) 30 else 0)))
         check(audio.getStreamVolume(stream) == original)
-        check(volume.apply().verified)
+        check(volume.apply { true }.verified)
         check(audio.getStreamVolume(stream) != original)
-        check(volume.apply().message.contains("Review again"))
+        check(volume.apply { true }.message.contains("Review again"))
         results.putString("volume", "PASS")
     } finally {
         audio.setStreamVolume(stream, original, 0)
@@ -62,17 +62,25 @@ fun checkDeviceChanges(context: Context, results: Bundle) = runBlocking {
         }
         val event = checkNotNull(resolver.insert(E.CONTENT_URI, values))
         val move = DeviceChange.Move(name)
-        val stale = checkNotNull(changes.prepare(move))
+        val found = checkNotNull(changes.today(name))
+        check(found.slot.start == start.toInstant().toEpochMilli())
+        check(changes.prepare(move,found.copy(id = -1L)) == null)
+        val stale = checkNotNull(changes.prepare(move,found))
         val duplicate = checkNotNull(resolver.insert(E.CONTENT_URI, values))
+        check(changes.today(name) == null)
         check(changes.prepare(move) == null)
-        check(stale.apply().message.contains("Review again"))
+        check(stale.apply { true }.message.contains("Review again"))
         resolver.delete(duplicate, null, null)
-        val review = checkNotNull(changes.prepare(move))
-        check(review.apply().verified)
+        val review = checkNotNull(changes.prepare(move,found))
+        results.putString("calendar_reference","PASS")
+        check(!review.apply { false }.verified)
+        check(changes.today(found.title) == found)
+        results.putString("calendar_revoked_at_commit","PASS")
+        check(review.apply { true }.verified)
         resolver.query(event, arrayOf(E.DTSTART), null, null, null)!!.use {
             check(it.moveToFirst() && it.getLong(0) == start.plusDays(1).toInstant().toEpochMilli())
         }
-        check(review.apply().message.contains("Review again"))
+        check(review.apply { true }.message.contains("Review again"))
         results.putString("calendar_move", "PASS")
     } finally {
         resolver.delete(ContentUris.withAppendedId(calendars, id), null, null)

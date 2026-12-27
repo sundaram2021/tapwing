@@ -23,6 +23,17 @@ data class FrameBudget(val edge: Int, val maxBytes: Int, val quality: Int) {
 
 /** Only accept one complete proposal. It will still require a separate explicit confirmation. */
 object Proposals {
+    /** Separate envelope for an ordered set of Android handoffs, never direct changes. */
+    fun plan(answer: String): List<Command>? {
+        if (!answer.startsWith("PLAN\n") || answer.length > 3000) return null
+        val lines = answer.drop(5).split('\n')
+        if (lines.size !in 2..6) return null
+        return lines.map { line ->
+            if (line.any { Character.getType(it) == Character.FORMAT.toInt() }) return null
+            Commands.parse(line) ?: return null
+        }
+    }
+
     fun parse(answer: String): Command? {
         val trimmed = answer.trim()
         if (!trimmed.startsWith("ACTION ") || '\n' in trimmed) return null
