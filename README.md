@@ -38,6 +38,7 @@ Phone navigation and cross-app handoffs require Phone control. Numbering, scroll
 ### In Tapwing
 
 - Tap the microphone for one request, type in the bottom bar, or enable continuous speech. Open **Settings → Hands-free setup** to change where listening is allowed.
+- With Switch Access, a single microphone request keeps **Mute** and **Stop** together. If a selection arrives late, Stop stays in place. Choose **Dismiss** to get the normal controls back. Dismiss and Unmute leave the microphone off.
 - Try “Tell me the time then set a timer for five minutes”. Up to six local steps are supported. Return within 30 seconds of a handoff to continue. A new request cancels remaining steps.
 - Ask for a new volume, or try “When is Lunch on my calendar?” followed by “Move that to tomorrow”. Calendar moves require a single matching local event today. Voice writes require a separate opt-in.
 - Share a still image or selected text from Android. Review the item before sending it to ChatGPT. A point on an image is guidance only. Writable selections require a second confirmation before replacement.

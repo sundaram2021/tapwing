@@ -474,9 +474,19 @@ class Home(private val ctx: Context) {
 
     var checkingSpeech = false
         set(value) {
+            if (field == value) return
             field = value
-            updateControls()
+            if (value && toolsOpen) setExpanded(false) else updateControls()
         }
+    var directListening = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value && toolsOpen) setExpanded(false) else updateControls()
+        }
+
+    private val directControls get() = checkingSpeech || directListening
+    private val safetyOnly get() = awaitingStop || directControls
 
     var awaitingStop = false
         private set
@@ -510,24 +520,26 @@ class Home(private val ctx: Context) {
     private fun updateControls() {
         val state = session ?: return
         val expanded = toolsOpen
-        val normal = !state.minimized && !awaitingStop
-        val active = awaitingStop || checkingSpeech || voiceActive || busy || phase == Feedback.QUESTION ||
+        val normal = !state.minimized && !safetyOnly
+        val active = safetyOnly || voiceActive || busy || phase == Feedback.QUESTION ||
             phase == Feedback.GUIDE || (!state.stopped && hasResult)
         val idle = !busy && !voiceActive && !checkingSpeech && (!hasResult || state.stopped)
         val tools = normal && (expanded || idle)
         tray.visibility = if (tools) View.VISIBLE else View.GONE
         toolTitle.visibility = if (normal && expanded) View.VISIBLE else View.GONE
-        welcome.visibility = if (normal && !expanded && (idle || voiceActive && !hasResult || busy && !hasResult ||
+        welcome.visibility = if (!state.minimized && !awaitingStop && !expanded && (directControls || idle || voiceActive && !hasResult || busy && !hasResult ||
             voiceActive && (phase == Feedback.IDLE || phase == Feedback.LISTENING)))
             View.VISIBLE else View.GONE
-        ribbon.running = normal && !expanded && busy && !voicePaused && welcome.visibility == View.VISIBLE
+        ribbon.running = (directControls || busy && !voicePaused) && welcome.visibility == View.VISIBLE
         hero.text = when {
+            directControls -> if (checkingSpeech) "Checking voice…" else headline.ifEmpty { "Listening" }
             voicePaused -> "Voice paused"
             busy || voiceActive -> headline.ifEmpty { "Listening" }.takeIf { it.length < 28 } ?: "Hands-free"
             state.stopped -> "Session ended"
             else -> "What can I do?"
         }
         hint.text = when {
+            directControls -> "Choose Mute or Stop to finish."
             voicePaused -> "Choose Resume when you’re ready."
             voiceActive -> "Say “pause” for a break or “stop” to finish."
             busy -> "Use Stop to cancel this request."
@@ -538,20 +550,28 @@ class Home(private val ctx: Context) {
         deck.gravity = if (result.visibility == View.VISIBLE || expanded)
             Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
         modelSlot.visibility = if (normal && !voiceActive) View.VISIBLE else View.GONE
-        header.visibility = if (awaitingStop) View.GONE else View.VISIBLE
+        header.visibility = if (safetyOnly && !state.minimized) View.GONE else View.VISIBLE
         minimize.visibility = if (state.minimized || expanded || busy) View.GONE else View.VISIBLE
         options.visibility = if (normal && !busy) View.VISIBLE else View.GONE
         quit.visibility = if (expanded && !active) View.VISIBLE else View.GONE
-        scroll.visibility = if (normal) View.VISIBLE else View.GONE
-        // A scan advancing past Dismiss must not open tools or the keyboard.
+        scroll.visibility = if (!state.minimized && !awaitingStop) View.VISIBLE else View.GONE
+        // The direct Speak view is decorative. Keep the live status and the two safety actions in the scan.
+        scroll.importantForAccessibility = if (safetyOnly) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        val inlineMute = directControls && !state.minimized && !awaitingStop
+        val muteHost = if (inlineMute) composer else header
+        if (mute.parent !== muteHost) {
+            (mute.parent as ViewGroup).removeView(mute)
+            muteHost.addView(mute, if (inlineMute) composer.indexOfChild(voicePause) else 1)
+        }
         // Keep the editor's layout space so Stop stays under a delayed selection.
         entry.visibility = when {
             state.minimized -> View.GONE
-            awaitingStop -> View.INVISIBLE
+            safetyOnly -> View.INVISIBLE
             else -> View.VISIBLE
         }
-        menu.visibility = if (awaitingStop) View.INVISIBLE else View.VISIBLE
-        offline.visibility = if (offerOffline && !awaitingStop) View.VISIBLE else View.GONE
+        menu.visibility = if (safetyOnly) View.INVISIBLE else View.VISIBLE
+        offline.visibility = if (offerOffline && !safetyOnly) View.VISIBLE else View.GONE
         title.text = when {
             !state.minimized -> "Tapwing"
             state.muted -> "Muted"
@@ -568,16 +588,16 @@ class Home(private val ctx: Context) {
             }
         }
         title.contentDescription = if (state.minimized) "Restore Tapwing" else null
-        val showMute = busy || state.muted || expanded
+        val showMute = inlineMute || busy || state.muted || expanded
         stop.visibility = if (active) View.VISIBLE else View.GONE
         bar.visibility = if (state.minimized) View.GONE else View.VISIBLE
-        voicePause.visibility = if (voiceActive && !state.minimized) View.VISIBLE else View.GONE
+        voicePause.visibility = if (voiceActive && !state.minimized && !directControls) View.VISIBLE else View.GONE
         voicePause.isEnabled = !state.muted
         voicePause.alpha = if (state.muted) 0.5f else 1f
         dismissTimeout.visibility = if (awaitingStop) View.VISIBLE else View.GONE
         val message = when {
             awaitingStop && phase == Feedback.IDLE -> ""
-            phase == Feedback.QUESTION -> prompt.ifBlank { "Your input" }
+            phase == Feedback.QUESTION -> (if (state.muted) "Muted. " else "") + prompt.ifBlank { "Your input" }
             voicePaused && state.muted && phase == Feedback.IDLE && !busy -> "Open tools and Unmute to resume"
             voicePaused && phase == Feedback.IDLE && !busy -> "Paused"
             phase == Feedback.LISTENING -> if (voiceActive && prompt == "Ready — what should I do?") prompt else "Listening"
@@ -590,9 +610,9 @@ class Home(private val ctx: Context) {
         if (line.text != message) line.text = message
         line.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
         if (details.isInitialized()) {
-            response.visibility = if (!awaitingStop && state.stopped && message.isEmpty() && !voiceActive &&
+            response.visibility = if (!safetyOnly && state.stopped && message.isEmpty() && !voiceActive &&
                 response.text.isNotBlank()) View.VISIBLE else View.GONE
-            reviewAction.visibility = if (!awaitingStop && hasResult && !expanded && reviewAction.text.isNotBlank()) View.VISIBLE else View.GONE
+            reviewAction.visibility = if (!safetyOnly && hasResult && !expanded && reviewAction.text.isNotBlank()) View.VISIBLE else View.GONE
         }
         mute.visibility = if (showMute) View.VISIBLE else View.GONE
         updateInput()
@@ -604,8 +624,8 @@ class Home(private val ctx: Context) {
         val typing = !entry.text.isNullOrBlank()
         val available = session?.minimized != true
         val singleRequest = !voiceActive || voicePaused
-        mic.visibility = if (!awaitingStop && !checkingSpeech && available && singleRequest && !busy && session?.muted != true && !typing) View.VISIBLE else View.GONE
-        send.visibility = if (!awaitingStop && available && typing) View.VISIBLE else View.GONE
+        mic.visibility = if (!safetyOnly && available && singleRequest && !busy && session?.muted != true && !typing) View.VISIBLE else View.GONE
+        send.visibility = if (!safetyOnly && available && typing) View.VISIBLE else View.GONE
     }
 
     fun account(name: String, label: String?) {

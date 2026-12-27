@@ -12,11 +12,10 @@ public final class ControlsActivity extends Activity {
         super.onCreate(state);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(50,350,50,0);
+        panel.setPadding(20,100,20,0);
         Button button = new Button(this);
         button.setAllCaps(false);
         button.setText("Library");
-        button.setOnClickListener(v -> button.setText("Books"));
         panel.addView(button);
         EditText editor = new EditText(this);
         editor.setShowSoftInputOnFocus(false);
@@ -32,15 +31,29 @@ public final class ControlsActivity extends Activity {
         Button blocked = new Button(this);
         blocked.setText("Delete");
         panel.addView(blocked);
+        setContentView(panel);
+        editor.requestFocus();
+        button.setOnClickListener(v -> {
+            if (button.getText().toString().equals("Bluebird entered")) openChapters();
+            else button.setText("Books");
+        });
+    }
+
+    private void openChapters() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        Button chapter = new Button(this);
+        chapter.setText("Chapter");
+        chapter.setAllCaps(false);
+        panel.addView(chapter);
         // Place the final control beyond the first viewport.
         android.widget.ScrollView viewport = new android.widget.ScrollView(this);
         viewport.addView(panel);
-        panel.addView(new android.view.View(this), -1, getResources().getDisplayMetrics().heightPixels / 2);
+        panel.addView(new android.view.View(this), -1, getResources().getDisplayMetrics().heightPixels);
         Button last = new Button(this);
         last.setAllCaps(false);
         last.setText("Appendix");
         panel.addView(last);
         setContentView(viewport);
-        editor.requestFocus();
     }
 }

@@ -182,7 +182,15 @@ class PhoneAccess : AccessibilityService() {
             startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return "Opening."
         }
-        val surface = withTimeoutOrNull(3500) { inspect(::valid) }
+        val surface = withTimeoutOrNull(3500) {
+            val first = inspect(::valid) ?: return@withTimeoutOrNull null
+            // An accessibility tree can be temporarily empty while Android attaches a new layout.
+            if (command in listOf(PhoneCommand.Numbers,PhoneCommand.Read) &&
+                first.screen.controls.isEmpty() && valid()) {
+                delay(120)
+                inspect(::valid)?.takeIf { it.screen.window == first.screen.window && it.screen.app == first.screen.app }
+            } else first
+        }
             ?: return BLOCKED.also { reset() }
         val screen = surface.screen
         if (!valid()) return CHANGED.also { reset() }

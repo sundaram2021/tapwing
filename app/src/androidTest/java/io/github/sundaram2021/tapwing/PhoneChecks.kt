@@ -30,10 +30,25 @@ internal fun Instrumentation.checkPhone(activity: Activity, results: Bundle) {
         runOnMainSync { failure = runCatching(block).exceptionOrNull() }
         failure?.let { throw it }
     }
+    fun structure(): String {
+        val root = PhoneAccess.connected?.rootInActiveWindow ?: return "No window"
+        if (root.packageName?.toString() != testPackage) return "Outside fixture"
+        // Only report class and state flags in the disposable test activity.
+        fun describe(n: android.view.accessibility.AccessibilityNodeInfo, depth: Int): String {
+            if (depth > 9 || n.packageName?.toString() != testPackage) return "skip"
+            val state = listOf(n.isEnabled,n.isVisibleToUser,n.isClickable,n.isFocused,n.isEditable,n.isScrollable)
+                .joinToString("") { if (it) "1" else "0" }
+            return n.className.toString().substringAfterLast('.') + state +
+                (0 until minOf(n.childCount,10)).joinToString(",", "(", ")") {
+                    n.getChild(it)?.let { item -> describe(item,depth+1) } ?: "null"
+                }
+        }
+        return describe(root,0)
+    }
     fun say(words: String, expect: String) {
         main { input.final(words) }
         val heard = output.spoken.poll(6,TimeUnit.SECONDS)
-        check(heard?.contains(expect,ignoreCase=true) == true) { "For $words expected $expect, got $heard, ended=$ended" }
+        check(heard?.contains(expect,ignoreCase=true) == true) { "For $words expected $expect, got $heard, ended=$ended, tree=${structure()}" }
         main { output.finishReading() }
         SystemClock.sleep(600)
     }
@@ -74,10 +89,13 @@ internal fun Instrumentation.checkPhone(activity: Activity, results: Bundle) {
         say("read controls","Bluebird entered")
         say("type Second","empty text field")
         results.putString("empty_field_only","PASS")
+        say("tap Bluebird entered","Confirm")
+        say("confirm tap","Action requested")
+        say("read controls","Chapter")
         say("scroll down","Scrolled")
         say("read controls","Appendix")
         say("scroll up","Scrolled")
-        say("read controls","Bluebird entered")
+        say("read controls","Chapter")
         results.putString("cross_app_scroll","PASS")
         say("go back","Done")
         say("show numbers","allowed app")
