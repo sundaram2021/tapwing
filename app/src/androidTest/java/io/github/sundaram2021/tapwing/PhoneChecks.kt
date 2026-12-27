@@ -227,9 +227,9 @@ private fun Instrumentation.checkFloatingActions(activity: Activity, plan: ChatP
         main { check(consent()!!.performClick()) }
         waitFor("minimized home with one live mic") {
             val panel = button(mic)?.parent as? android.view.View
-            !home.hasWindowFocus() && decor.windowVisibility != android.view.View.VISIBLE &&
-                !home.isInPictureInPictureMode && ListeningService.active?.floatingActive == true &&
-                panel != null && panel.width == panel.height && panel.width > 0
+            panel != null && panel.width == panel.height && panel.width > 0 &&
+                !home.hasWindowFocus() && decor.windowVisibility != android.view.View.VISIBLE &&
+                !home.isInPictureInPictureMode && ListeningService.active?.floatingActive == true
         }
         main { home.input.final("pause") }
         waitFor("background pause") { button("Resume voice") != null }
