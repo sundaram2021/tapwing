@@ -1113,7 +1113,8 @@ class DeviceChecks : Instrumentation() {
             capture(home, name, 296)
             val reply = home.root.items().filterIsInstance<TextView>()
                 .single { it.visibility == View.VISIBLE && it.text.toString() == message && it.parent != home.response.parent }
-            check(reply.lineCount in 1..3 && reply.layout.getEllipsisCount(reply.lineCount - 1) == 0)
+            check(reply.lineCount > 0 && (0 until reply.lineCount).all { reply.layout.getEllipsisCount(it) == 0 })
+            check(reply.height >= reply.layout.height + reply.paddingTop + reply.paddingBottom)
             check(reply.layout.getLineEnd(reply.lineCount - 1) == message.length)
             check(home.bar.height <= 120 * density)
         }

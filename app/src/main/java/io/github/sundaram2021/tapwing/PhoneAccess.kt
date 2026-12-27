@@ -30,6 +30,7 @@ class PhoneAccess : AccessibilityService() {
     private val review = PhoneReview()
     private val actions by lazy { AndroidActions(this) }
     private var bar: ControlOverlay? = null
+    private var confirmationCue: String? = null
     @Volatile private var owner: Any? = null
     @Volatile private var epoch = 0L
     private val handler = Handler(Looper.getMainLooper())
@@ -75,7 +76,7 @@ class PhoneAccess : AccessibilityService() {
         }
     }
     internal fun update(session: Any, value: String) {
-        if (owner === session) bar?.update(value)
+        if (owner === session) bar?.update(if (value == "Listening") confirmationCue ?: value else value)
     }
     internal fun detach(session: Any?) {
         if (owner !== session) return
@@ -88,7 +89,8 @@ class PhoneAccess : AccessibilityService() {
     private fun reset() {
         handler.removeCallbacks(expire)
         review.clear()
-
+        if (confirmationCue != null) bar?.update("Hands-free")
+        confirmationCue = null
         bar?.hide()
     }
     internal fun discard(session: Any) {
@@ -151,7 +153,10 @@ class PhoneAccess : AccessibilityService() {
         fun valid() = owner === session && connected === this && epoch == stamp &&
             preferences.getBoolean(ENABLED,false) && allowed() && unlocked()
         if (!valid()) return "Control interrupted."
-        if (command !is PhoneCommand.Confirm) review.cancelPending()
+        if (command !is PhoneCommand.Confirm) {
+            review.cancelPending()
+            confirmationCue = null
+        }
         if (command == PhoneCommand.Hide) { reset(); return "Hidden." }
         if (command is PhoneCommand.Navigate) {
             reset()
@@ -194,7 +199,12 @@ class PhoneAccess : AccessibilityService() {
             val params = approved.text?.let { Bundle().apply {
                 putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,it)
             } }
-            val action = if (params == null) Node.ACTION_CLICK else Node.ACTION_SET_TEXT
+            val action = when {
+                params != null -> Node.ACTION_SET_TEXT
+                node.isEditable && !node.isFocused && node.actionList.any { it.id == Node.ACTION_FOCUS } ->
+                    Node.ACTION_FOCUS
+                else -> Node.ACTION_CLICK
+            }
             if (!node.refresh() || describe(node) != old || node.windowId != screen.window ||
                 node.packageName?.toString() != screen.app || activeRoot()?.windowId != screen.window ||
                 node.actionList.none { it.id == action } || !valid()) return CHANGED
@@ -205,7 +215,6 @@ class PhoneAccess : AccessibilityService() {
             PhoneCommand.Numbers, PhoneCommand.Read -> {
                 reset()
                 review.number(screen,now)
-
                 bar?.show(screen.controls)
                 handler.postDelayed(expire,30000)
                 if (command == PhoneCommand.Read) return screen.controls.take(6).mapIndexed { i, target ->
@@ -223,16 +232,17 @@ class PhoneAccess : AccessibilityService() {
                 if (command is PhoneCommand.Target && command.pointOnly) {
                     reset()
                     review.number(screen,now)
-
-                    bar?.show(screen.controls)
+                    bar?.show(screen.controls,index)
                     handler.postDelayed(expire,30000)
                     return "$label is number ${index + 1}."
                 }
                 if (!review.stage(screen,index,text,now)) return REFUSED
+                confirmationCue = if (text == null) "Say “confirm tap”" else "Say “confirm typing”"
+                bar?.show(screen.controls,index)
                 handler.removeCallbacks(expire)
                 handler.postDelayed(expire,15000)
-                return if (text == null) "Tap $label? Confirm by saying the words confirm and tap."
-                    else "Type ${text.length} characters in $label? Confirm by saying the words confirm and typing."
+                return if (text == null) "Tap $label? Say confirm followed by tap."
+                    else "Type ${text.length} characters in $label? Say confirm followed by typing."
             }
             else -> return REFUSED
         }

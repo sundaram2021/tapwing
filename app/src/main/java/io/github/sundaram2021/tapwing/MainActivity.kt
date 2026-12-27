@@ -84,6 +84,16 @@ open class MainActivity : Activity() {
     private var silenceCount = 0
     private var afterHandoff: List<Step>? = null
     private var handoffDeadline = 0L
+    private val suggestionReview = SuggestionReview()
+    private var reviewingSuggestion = false
+    private var nextSuggestion: Suggestion? = null
+    private val expireSuggestion = Runnable {
+        if (reviewingSuggestion) {
+            discardSuggestion()
+            ui.show("Suggestion expired. Ask again when ready.")
+            ui.status()
+        }
+    }
     private var setupDialog: AlertDialog? = null
     private var handedOff = false
     private var readyMessage = false
@@ -197,9 +207,14 @@ open class MainActivity : Activity() {
         }
         ui.examples.setOnClickListener { endTalk(); commandHelp() }
         ui.handsFree.setOnClickListener {
-            if (prefs.getBoolean("enabled",false) && !session.state.muted) {
-                if (!automatic) resumeVoice()
-            } else askHandsFree()
+            when {
+                prefs.getBoolean(PhoneAccess.ENABLED,false) && PhoneAccess.connected == null ->
+                    phoneSetup.open { startAcrossApps() }
+                prefs.getBoolean(PhoneAccess.ENABLED,false) -> startAcrossApps()
+                automatic -> Unit
+                prefs.getBoolean("enabled",false) && !session.state.muted -> resumeVoice()
+                else -> askHandsFree()
+            }
         }
         ui.voicePause.setOnClickListener {
             if (paused) resumeVoice() else pauseHandsFree()
@@ -228,7 +243,7 @@ open class MainActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                if (!awaitingReview && !answering && !preparingChange) return
+                if (!awaitingReview && !reviewingSuggestion && !answering && !preparingChange) return
                 invalidate()
                 ui.status()
                 ui.show("Request changed.")
@@ -243,7 +258,7 @@ open class MainActivity : Activity() {
                 else toast("No offline voice is available.")
             }
         }
-        ui.example = { ui.entry.setText(it); ui.entry.requestFocus() }
+
 
         val retained = lastNonConfigurationInstance as? Note
         if (state == null) receive(intent)
@@ -263,9 +278,11 @@ open class MainActivity : Activity() {
                     if (connected && selected == null && prefs.getBoolean("cloud",false)) {
                         val id = prefs.getString("modelId", null)
                         val label = prefs.getString("modelLabel", null)
-                        if (!id.isNullOrBlank() && !label.isNullOrBlank()) selectModel(Model(id,label))
+                        if (!id.isNullOrBlank() && !label.isNullOrBlank() && !automatic &&
+                            !setup && !busy() && !session.state.stopped) selectModel(Model(id,label))
                     }
-                    if (foreground && !busy() && (connected || prefs.getBoolean("enabled",false))) onboard()
+                    if (foreground && !busy() && !ui.entry.hasFocus() &&
+                        (connected || prefs.getBoolean("enabled",false))) onboard()
                 }
             }
         }
@@ -354,7 +371,7 @@ open class MainActivity : Activity() {
             d.dismiss()
             ui.root.post {
                 if (foreground && !cloudConsent) {
-                    confirm("Use your ChatGPT plan?", "New questions go to OpenAI with the previous eligible exchange and use your ChatGPT allowance or credits. Local phone controls stay on this device.", "Enable") {
+                    confirm("Use your ChatGPT plan?", "New questions go to OpenAI with the previous eligible exchange and use your ChatGPT allowance or credits. Manage usage in ChatGPT settings. Phone control labels stay here.", "Enable") {
                         prefs.edit().putBoolean("cloud",true).apply()
                         cloudConsent = true
                         ui.offerOffline = false
@@ -577,9 +594,13 @@ open class MainActivity : Activity() {
         if (setup) advanceSetup()
         else if (handedOff) {
             handedOff = false
+            val next = nextSuggestion
+            nextSuggestion = null
             val remaining = afterHandoff
             afterHandoff = null
-            if (remaining != null && android.os.SystemClock.elapsedRealtime() < handoffDeadline && canExecute()) {
+            if (next != null && android.os.SystemClock.elapsedRealtime() < handoffDeadline && canExecute()) {
+                offerSuggestion(next)
+            } else if (remaining != null && android.os.SystemClock.elapsedRealtime() < handoffDeadline && canExecute()) {
                 runSteps(remaining)
             } else scheduleListen()
         } else scheduleListen()
@@ -588,6 +609,11 @@ open class MainActivity : Activity() {
     override fun onPause() {
         clearPointer()
         foreground = false
+        if (reviewingSuggestion) {
+            discardSuggestion()
+            ui.show("Suggestion canceled.")
+            ui.status()
+        }
         speechProbe?.cancel()
         if (!backgroundAllowed()) {
             if (listening) ui.status()
@@ -610,6 +636,7 @@ open class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        discardSuggestion()
         endTalk()
         if (scope.isInitialized()) tasks.cancel()
         voiceIfReady()?.close()
@@ -660,6 +687,8 @@ open class MainActivity : Activity() {
     private fun voiceBusy() = speechProbe?.isActive == true || task?.isActive == true || listening || speaking
     private fun busy() = voiceBusy()
     private fun invalidate() {
+        discardSuggestion()
+        nextSuggestion = null
         clearPointer()
         hasFeedback = false
         revision.next()
@@ -884,6 +913,7 @@ open class MainActivity : Activity() {
     private fun submit(raw: String, fromVoice: Boolean = false) {
         if (setup || permissionRequest != null) return
         val request = raw.trim()
+        if (fromVoice && request.trimEnd('.', '!').equals("run suggestion",true)) return acceptSuggestion()
         if (request.isBlank()) return toast("Type a command or tap the microphone.")
         if (!fromVoice) {
             if (microphoneLease) pauseHandsFree()
@@ -1021,22 +1051,13 @@ open class MainActivity : Activity() {
                 }
             }
             if (!revision.valid(ticket)) return@work
-            val plan = if (plain) Proposals.plan(result) else null
-            val suggested = when {
-                plan != null -> result.removePrefix("PLAN\n").lines().joinToString(" → ")
-                plain && Proposals.parse(result) != null -> result.trim().removePrefix("ACTION ")
-                else -> null
-            }
-            if (plain && suggested == null && !result.startsWith("ACTION ") && !result.startsWith("PLAN")) {
+            val proposal = if (plain) Suggestion.fromCompleted(result) else null
+            if (plain && proposal == null && !result.startsWith("ACTION ") && !result.startsWith("PLAN")) {
                 memory.remember(request,result)
             }
             val guide = if (image != null) Guide.parse(result) else null
             when {
-                suggested != null -> {
-                    val hint = "Suggested: $suggested. Say or type one command at a time."
-                    ui.show(hint)
-                    feedback(Feedback.QUESTION,hint)
-                }
+                proposal != null -> offerSuggestion(proposal)
                 guide != null -> {
                     ui.show("On the reviewed image: ${guide.instruction}",true)
                     ui.preview.marker = guide
@@ -1047,6 +1068,49 @@ open class MainActivity : Activity() {
                     feedback(Feedback.GUIDE,"Reply ready",result)
                 }
             }
+        }
+    }
+
+    private fun discardSuggestion() {
+        ui.root.removeCallbacks(expireSuggestion)
+        reviewingSuggestion = false
+        suggestionReview.cancel()
+    }
+
+    internal fun offerSuggestion(proposal: Suggestion) {
+        if (!foreground || !canExecute() || ui.entry.text.isNotEmpty() || attachment != null || sharedText != null) {
+            ui.show("Suggestion canceled. Ask again in Tapwing.")
+            return
+        }
+        discardSuggestion()
+        reviewingSuggestion = true
+        suggestionReview.offer(proposal,android.os.SystemClock.elapsedRealtime())
+        ui.root.postDelayed(expireSuggestion,30000)
+        ui.show("ChatGPT · ${proposal.position}\n\n${proposal.label}",button = "Run suggestion",approval = true) {
+            acceptSuggestion()
+        }
+        feedback(Feedback.QUESTION,"Review this step within 30 seconds.",
+            "${proposal.position}. ${proposal.label}. To continue, say run suggestion.")
+        scheduleListen()
+    }
+
+    private fun acceptSuggestion() {
+        val approved = suggestionReview.confirm(android.os.SystemClock.elapsedRealtime())
+        discardSuggestion()
+        if (approved == null || !foreground || !hasWindowFocus() || !canExecute() ||
+            ui.entry.text.isNotEmpty() || attachment != null || sharedText != null) {
+            ui.status()
+            ui.show("No current suggestion. Nothing opened.")
+            scheduleListen()
+            return
+        }
+        work("Opening…","On this phone") { ticket ->
+            val intent = withContext(Dispatchers.IO) { actions.intent(approved.command) }
+            if (!revision.valid(ticket) || !foreground || !hasWindowFocus()) return@work
+            nextSuggestion = approved.next()
+            handoffDeadline = android.os.SystemClock.elapsedRealtime() + 30000
+            dispatch(intent,emptyList(),"")
+            if (!handedOff) nextSuggestion = null
         }
     }
 
@@ -1201,8 +1265,7 @@ open class MainActivity : Activity() {
     private fun onboard() {
         if (this is SelectionActivity || automatic || setup || paused || session.state.stopped ||
             sharedText != null || attachment != null || setupDialog?.isShowing == true) return
-        if (!prefs.contains("enabled") && selected != null) askHandsFree()
-        else if (prefs.getBoolean("enabled",false)) {
+        if (prefs.getBoolean("enabled",false)) {
             paused = true
             ui.voiceMode(true, true)
         }
@@ -1252,7 +1315,10 @@ open class MainActivity : Activity() {
                     .putBoolean("cloud",choices[2]).putBoolean("voiceWrites",choices[0] && choices[3]).apply()
                 invalidate()
                 cloudConsent = choices[2]
-                if (!cloudConsent) memory.clear()
+                if (!cloudConsent) {
+                    memory.clear()
+                    prefs.edit().remove("modelId").remove("modelLabel").apply()
+                }
                 if (choices[1] && CalculatorAccess.connected == null) {
                     if (withVoice) {
                         paused = true
@@ -1471,7 +1537,10 @@ open class MainActivity : Activity() {
         ++leaseGeneration
         readiness = null
         if (microphoneLease) ListeningService.stopActive()
-        if (startingLease) stopService(Intent(this,ListeningService::class.java))
+        if (startingLease) {
+            val pendingService = Intent(this,ListeningService::class.java)
+            stopService(pendingService)
+        }
         microphoneLease = false
         startingLease = false
         ui.voiceMode(paused, paused)
@@ -1555,7 +1624,7 @@ open class MainActivity : Activity() {
 
     internal fun dictate(input: Speech) {
         if ((!foreground && !backgroundAllowed()) || !session.canListen) return
-        if (!automatic) {
+        if (!automatic && !reviewingSuggestion) {
             val question = volumeQuestion
             val event = lastEvent
             invalidate()

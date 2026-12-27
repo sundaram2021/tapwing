@@ -15,6 +15,7 @@ internal class VoiceRibbon(context: Context) : View(context) {
     }
     private val curve = Path()
     private val density = resources.displayMetrics.density
+    private val envelope = DoubleArray(97) { sin((it / 96.0) * PI).pow(1.6) }
     var running = false
         set(value) {
             if (field != value) {
@@ -39,10 +40,9 @@ internal class VoiceRibbon(context: Context) : View(context) {
             brush.alpha = if (i == 0 || i == 25) 255 else 150
             for (k in 0..96) {
                 val u = k / 96.0
-                val envelope = sin(u * PI).pow(1.6)
                 val wave = sin(u * PI * 3.4 + layer * 3.8 + time) * 0.76 +
                     cos(u * PI * 6.6 - layer * 3.1 - time * 2) * 0.24
-                val y = (height / 2.0 + sy * envelope * wave).toFloat()
+                val y = (height / 2.0 + sy * envelope[k] * wave).toFloat()
                 if (k == 0) curve.moveTo(0f,y) else curve.lineTo((u * width).toFloat(),y)
             }
             canvas.drawPath(curve,brush)

@@ -65,8 +65,11 @@ internal fun Instrumentation.checkPhone(activity: Activity, results: Bundle) {
         prefs.edit().putStringSet(PhoneAccess.APPS,setOf(testPackage)).commit()
         say("confirm tap","screen changed")
         results.putString("blocked_and_revoked","PASS")
+        say("tap Notes","Notes")
+        say("confirm tap","Action requested")
         say("type Bluebird","8 characters")
         say("confirm typing","Action requested")
+        say("read controls","Bluebird entered")
         say("type Second","empty text field")
         results.putString("empty_field_only","PASS")
         main {

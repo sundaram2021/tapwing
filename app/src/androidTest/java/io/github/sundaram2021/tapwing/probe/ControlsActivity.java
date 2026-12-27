@@ -20,7 +20,14 @@ public final class ControlsActivity extends Activity {
         panel.addView(button);
         EditText editor = new EditText(this);
         editor.setShowSoftInputOnFocus(false);
-        editor.setHint("Notes");
+        editor.setContentDescription("Notes");
+        editor.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if ("Bluebird".contentEquals(s)) button.setText("Bluebird entered");
+            }
+        });
         panel.addView(editor);
         Button blocked = new Button(this);
         blocked.setText("Delete");

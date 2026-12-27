@@ -199,7 +199,6 @@ class Home(private val ctx: Context) {
     private var prompt = ""
     private var voiceActive = false
     private var voicePaused = false
-    var example: (String) -> Unit = {}
 
     init {
         root.isFocusableInTouchMode = true
@@ -313,8 +312,8 @@ class Home(private val ctx: Context) {
         }
         composer.add(menu, 48, 48)
         // A delayed selection at Stop's trailing edge must never hit Speak.
-        composer.add(entry,0,FIT,1f)
         composer.add(mic, 48, 48)
+        composer.add(entry,0,FIT,1f)
         composer.add(send, 48, 48)
         composer.add(voicePause, 48, 48, left = 4)
         composer.add(stop, 48, 48, left = 4)
@@ -515,7 +514,8 @@ class Home(private val ctx: Context) {
         val tools = normal && (expanded || idle)
         tray.visibility = if (tools) View.VISIBLE else View.GONE
         toolTitle.visibility = if (normal && expanded) View.VISIBLE else View.GONE
-        welcome.visibility = if (normal && !expanded && (idle || voiceActive || busy && !hasResult))
+        welcome.visibility = if (normal && !expanded && (idle || voiceActive && !hasResult || busy && !hasResult ||
+            voiceActive && (phase == Feedback.IDLE || phase == Feedback.LISTENING)))
             View.VISIBLE else View.GONE
         ribbon.running = normal && !expanded && busy && !voicePaused && welcome.visibility == View.VISIBLE
         hero.text = when {
@@ -530,7 +530,8 @@ class Home(private val ctx: Context) {
             busy -> "Use Stop to cancel this request."
             else -> "Try “Open Camera” or “Set a timer for five minutes”."
         }
-        result.visibility = if (normal && hasResult && (expanded || !voiceActive && !state.stopped)) View.VISIBLE else View.GONE
+        result.visibility = if (normal && hasResult && (expanded || !state.stopped && (!voiceActive ||
+                phase == Feedback.QUESTION || phase == Feedback.GUIDE || phase == Feedback.ERROR))) View.VISIBLE else View.GONE
         deck.gravity = if (result.visibility == View.VISIBLE || expanded)
             Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
         modelSlot.visibility = if (normal && !voiceActive) View.VISIBLE else View.GONE

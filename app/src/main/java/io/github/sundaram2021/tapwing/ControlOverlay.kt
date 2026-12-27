@@ -62,6 +62,7 @@ internal class ControlOverlay(private val service: AccessibilityService) {
             setStroke(dp(1),0xff505257.toInt())
         }
     }
+    private var highlighted = -1
     private val badges = object : View(service) {
         var targets = emptyList<Control>()
         private val origin = IntArray(2)
@@ -77,6 +78,14 @@ internal class ControlOverlay(private val service: AccessibilityService) {
             targets.forEachIndexed { i, item ->
                 val x = (item.left - origin[0] + radius).coerceIn(radius, width - radius)
                 val y = (item.top - origin[1] + radius).coerceIn(radius, height - radius)
+                if (i == highlighted) {
+                    brush.style = Paint.Style.STROKE
+                    brush.strokeWidth = dp(4).toFloat()
+                    brush.color = 0xff1b51f6.toInt()
+                    canvas.drawRoundRect((item.left-origin[0]).toFloat(),(item.top-origin[1]).toFloat(),
+                        (item.right-origin[0]).toFloat(),(item.bottom-origin[1]).toFloat(),radius,radius,brush)
+                    brush.style = Paint.Style.FILL
+                }
                 brush.color = Color.WHITE
                 canvas.drawCircle(x,y,radius,brush)
                 brush.color = 0xff1647c6.toInt()
@@ -88,7 +97,7 @@ internal class ControlOverlay(private val service: AccessibilityService) {
     }
     private val expire = Runnable { hide() }
     fun open(pause: () -> Unit, stop: () -> Unit) {
-        pill.addView(status, -2, dp(48))
+        pill.addView(status, dp(152), dp(48))
         pill.addView(button(android.R.drawable.ic_media_pause, "Pause listening", pause), dp(48),dp(48))
         pill.addView(button(R.drawable.ic_stop, "Stop", stop), LinearLayout.LayoutParams(dp(48),dp(48)).apply {
             marginStart = dp(5)
@@ -100,8 +109,9 @@ internal class ControlOverlay(private val service: AccessibilityService) {
         status.text = value
         status.contentDescription = "$value. Move voice bar"
     }
-    fun show(controls: List<Control>) {
+    fun show(controls: List<Control>, focus: Int = -1) {
         hide()
+        highlighted = focus
         badges.targets = controls
         wm.addView(badges,params(false))
         badges.invalidate()

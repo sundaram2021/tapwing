@@ -62,7 +62,7 @@ internal class PhoneSetup(private val activity: Activity, private val scope: Cor
                     }.take(50)
                 }.sortedBy { it.second.lowercase() }
             }
-            if (activity.isDestroyed || activity.isFinishing || !activity.hasWindowFocus()) return@launch
+            if (activity.isDestroyed || activity.isFinishing || !activity.window.decorView.isShown) return@launch
             val saved = prefs.getStringSet(PhoneAccess.APPS,emptySet()).orEmpty()
             val selected = BooleanArray(apps.size) { apps[it].first in saved }
             AlertDialog.Builder(activity).setTitle("Allow screen controls in")

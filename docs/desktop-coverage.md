@@ -1,5 +1,7 @@
 # Desktop reference and Android verification
 
+**Historical comparison through 0.3.** This ledger predates the Phone control service and the new voice workspace. For the current setup, scope, app permissions and limitations, read the [README](../README.md) and [test guide](testing.md). Current cross-app navigation, numbering, taps and dictation require explicit user commands. OpenAI's plan integration does not expose native computer use.
+
 ## What survives an update
 
 Android 8 offline on f6acb4f: the earlier shared note was absent after upgrade and did not seed a new poster. This is expected: Tapwing keeps passive shared text in memory across configuration changes, not in a draft store. Share it again after a process restart. A fresh note and poster fields survived Activity recreation; the editor uses Android saved state, not a durable editable file. **Save** exports a JPEG to a user-selected destination. The separate Android 15 synthetic poster retention check does not establish retention of editable drafts, private shared text or live login.

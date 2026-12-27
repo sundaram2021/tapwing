@@ -202,6 +202,26 @@ fun Instrumentation.checkTasks(results: Bundle, volumeTimeout: Boolean = false) 
             tap("Tapwing tools and sign-in")
             check(!has(note) && timers.hits == 4)
             results.putString("clear_recreation","PASS")
+            tap("Close tools")
+            val proposal = checkNotNull(io.github.sundaram2021.tapwing.core.Suggestion.fromCompleted("ACTION timer five minutes"))
+            home.offerSuggestion(proposal)
+            check(has("Run suggestion") && timers.hits == 4)
+            tap("Stop")
+            check(!has("Run suggestion") && timers.hits == 4)
+            type("Clear")
+            home.offerSuggestion(proposal)
+            items().filterIsInstance<EditText>().single().setText("a new request")
+            check(!has("Run suggestion") && timers.hits == 4)
+            type("Clear")
+            home.offerSuggestion(proposal)
+            tap("Run suggestion")
+        }
+        val deadline = android.os.SystemClock.elapsedRealtime() + 5000
+        while (timers.hits < 5 && android.os.SystemClock.elapsedRealtime() < deadline)
+            android.os.SystemClock.sleep(50)
+        verify {
+            check(timers.hits == 5 && !has("Run suggestion"))
+            results.putString("reviewed_handoff_once","PASS")
             home.finish()
         }
     } finally {

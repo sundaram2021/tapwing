@@ -1,99 +1,67 @@
 # Tapwing
 
-A voice-first Android assistant for local tasks and limited hands-free Calculator control. Kotlin and native Android views. No Tapwing account, application server, analytics SDK or cloud database.
+[![Android checks](https://github.com/sundaram2021/tapwing/actions/workflows/android.yml/badge.svg)](https://github.com/sundaram2021/tapwing/actions/workflows/android.yml)
 
-**Android preview.** Local commands work without an account. ChatGPT is the only cloud provider. Sign-in and plan usage still need end-to-end verification with an eligible account.
+Tapwing helps people with limited hand mobility use an Android phone by voice. Open an app, ask what controls are available, point to a button, tap it or dictate into an empty field. Use the floating voice bar to pause or stop without returning to Tapwing.
 
-## Try it
+**Android test preview.** Typed commands require Android 8 or later. Hands-free mode needs Android 12 or later, an installed on-device English speech recognizer and offline text-to-speech. Device support varies. Tapwing is independent of OpenAI. It does not run the desktop Skydive engine.
 
-With JDK 17, Android SDK Platform 36 and Build Tools 35.0.0 installed, open this folder in Android Studio or run the wrapper.
+## Start here
+
+1. Install **Tapwing Preview** from a verified [Android workflow run](https://github.com/sundaram2021/tapwing/actions/workflows/android.yml). The preview has a separate app ID and a temporary test signature. It can coexist with the original Tapwing app. Different CI runs may have different signing keys. Keep any installation containing data you need.
+2. Choose **Use offline** for local commands or **Sign in with ChatGPT** for AI assistance. Try typing “Tell me the time” before enabling the microphone.
+3. Open **Phone control** and choose a non-sensitive app to practice with. Save your choice. Enable **Tapwing Phone control** in Android Accessibility and return. Android may restrict accessibility for sideloaded apps.
+4. Choose **Hands-free**, allow listening in other apps, and grant microphone and notification access. Keep media volume audible for spoken feedback. Other permissions are optional.
+5. Wait for **Listening**. Say “Open Clock”, then “Show numbers” if you selected Clock. Try “Tap two” followed by “Confirm tap”. Use the number shown on your own screen. Tap the voice bar label to move it between the top and bottom edges.
+
+Initial Android permissions require a deliberate choice. A helper or Switch Access can assist with setup. Speech recognition cannot identify who is speaking. Anyone nearby may give commands. Test in a quiet place with a non-sensitive app.
+
+## What to say
+
+| Request | What happens |
+| --- | --- |
+| “Go home”, “Go back”, “Recent apps” | Navigate without touching the display. |
+| “Show notifications”, “Quick settings” | Open the system panel. |
+| “Show numbers”, “Read controls”, “Hide numbers” | Mark up to 20 eligible controls or hear the first six labels. Numbers expire after 30 seconds. |
+| “Point to Search” | Highlight a unique control without activating it. |
+| “Tap Search” or “Tap two” | Review the target. Say “Confirm tap” within 15 seconds to activate it. |
+| “Type see you soon” | In one focused, empty field, say “Confirm typing” to enter text. Tapwing leaves existing drafts alone. |
+| “Scroll down”, “Scroll up” | Scroll one supported region in an allowed app. |
+| “Open Camera”, “Timer five minutes”, “Maps Delhi” | Hand the request to Android. Check the result in the destination app. |
+| “Text 5551234 On my way” | Open a message draft. Tapwing has no direct SMS or calling permission. |
+| “Ask ChatGPT how to add a clock widget” | During cross-app listening, send this question to the connected model. No screen labels are attached. |
+| “Pause” or “Stop” | Close the mic or end the session. Resume requires a separate action because the mic is off. Stop cannot undo an action already delivered to Android. |
+
+Phone navigation and cross-app handoffs require Phone control. Numbering, scrolling, tapping and typing also require an app on your local allowed list. Android must expose accessible controls. Tapwing rejects ambiguous matches and unsupported layouts. A changed window, changed visible controls or expired confirmation prevents the action. Review labels yourself. Filters cannot identify every sensitive button or detect a change that occurs after the final check.
+
+### In Tapwing
+
+- Tap the microphone for one request, type in the bottom bar, or enable continuous speech. Open **Settings → Hands-free setup** to change where listening is allowed.
+- Try “Tell me the time then set a timer for five minutes”. Up to six local steps are supported. Return within 30 seconds of a handoff to continue. A new request cancels remaining steps.
+- Ask for a new volume, or try “When is Lunch on my calendar?” followed by “Move that to tomorrow”. Calendar moves require a single matching local event today. Voice writes require a separate opt-in.
+- Share a still image or selected text from Android. Review the item before sending it to ChatGPT. A point on an image is guidance only. Writable selections require a second confirmation before replacement.
+- For arithmetic, use “Locally, eighteen times seven” or enable the separate **Tapwing Calculator** service to enter an expression in a compatible system Calculator. Unfinished input is preserved. Connected Calculator requests require an exact match between the local expression and the model response.
+- Add the Quick Settings tile for quick access. It opens Tapwing without starting a recording.
+
+## ChatGPT and privacy
+
+ChatGPT is the only sign-in provider. Tapwing has no backend, account database, analytics SDK or API key field. [OpenAI’s open-source sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source) uses the system browser, PKCE, an installation ID and a local callback. Sign-in and permission to use your plan are separate. Select an available model and allow plan usage. Eligible AI requests use your allowance or credits. Manage usage and revoke access in ChatGPT settings.
+
+- Credentials are encrypted using Android Keystore and stored in the app’s no-backup directory. Settings and your chosen app list stay on the phone. **Forget ChatGPT connection** removes local credentials and resets preferences.
+- Local speech, navigation, control labels and field contents stay on the phone. Accessibility grants broad access. The service inspects app controls only on request during an active session. Disable it in Android Accessibility to remove the system grant.
+- Questions, one bounded previous exchange when relevant, and explicitly approved attachments go directly to OpenAI. Requests use streaming with `store: false`. This does not guarantee zero provider retention. [API data controls](https://developers.openai.com/api/docs/guides/your-data)
+- Model proposals are limited to supported Android handoffs. Review each step and choose **Run suggestion** or say “Run suggestion” within 30 seconds. Shared material and partial replies cannot trigger actions. Android phone control uses local commands because the [plan integration](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) excludes native computer use.
+- Task context lives in memory. Explicit exports, temporary share files and third-party apps have their own storage behavior. Avoid banking, login and payment screens.
+
+## Build and verify
+
+Use JDK 17, Android SDK 36 and Build Tools 35.0.0.
 
 ```sh
-./gradlew assembleDebug testDebugUnitTest
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assemblePreview
+adb install -r app/build/outputs/apk/preview/app-preview.apk
 ```
 
-Windows users can run `gradlew.bat`. The minimum Android version is 8.0 (API 26). Tapwing uses Android's on-device speech recognizer on Android 12+ when a suitable offline language is installed. On first launch, **Use offline** skips sign-in. Leave optional access unchecked for basic commands. In setup, use the arrow keys and Space to change choices, then Tab to Continue and Enter to confirm. **Speech setup** opens instructions for Android settings if speech support is missing. Installation and retry are manual; typing remains optional. The local grammar is English.
+Windows users can use `gradlew.bat`. The preview applies release shrinking and a development signature. It is not a production signing configuration.
 
-Enable hands-free in setup, tap the mic for a single request, or type in the same bottom field. Only final speech or a submitted message starts a task. The wing inside the field opens tools, including sign-in. Follow the moving pointer for guidance; it does not tap on your behalf.
-
-Try **“Please tell me the time, then set a timer for five minutes.”** Tapwing handles clear authorized commands immediately. For **“Change the volume”**, answer the inline question with a percentage. **Stop** cancels pending work, not an already launched timer or committed change.
-
-The offline planner understands up to six supported English steps. Use “then” between steps. Message bodies, search queries and event drafts stay literal; submit those separately. With a connected model, plain requests can also return a proposal for several independent Android handoffs. This is not general control over other apps.
-
-| Say or type | Expected action |
-| --- | --- |
-| `Open Camera` or `Open Calculator` | Open a matching Android app |
-| `Open Wi-Fi` or `Bluetooth settings` | Open the relevant settings page |
-| `Timer 5 minutes` or `Alarm 7:30 am` | Hand off to Clock |
-| `Maps coffee nearby` or `Search for train times` | Open a Maps or browser query |
-| `Calendar Dentist` | Prepare a calendar title in the native editor |
-| `When is Dentist on my calendar?` then `Move that to tomorrow` | Read one matching local event today; check identity again before moving |
-| `Clean up this text then make it uppercase and make a bullet list` | Transform shared text into a draft, not a replacement |
-| `Move Dentist to tomorrow` | Move one local event starting today; keep its time and duration |
-| `Set media volume to 30%` | Set the device volume and check the result |
-| `Dial 5551234` or `Text 5551234 On my way` | Open a dialer or message draft |
-
-There is no routine Tapwing review. After an app launch, return within 30 seconds for any remaining steps. A new request replaces the pending steps. Check the destination app to confirm the action succeeded. Search and map results may require data. Tapwing requests no direct call or send permission.
-
-**Direct changes** come only from typed commands or final speech, not a model, screen or shared text. Tapwing checks the device again and reads back the result. Use Android split screen to keep the destination visible beside Tapwing. Stop cannot undo an already submitted change.
-
-**Voice Calendar writes** are off by default. Even with Calendar access and background listening, a spoken move needs this extra opt-in and an unlocked device. Android does not verify the speaker: nearby people or audio can issue commands. Leave this choice off to restrict moves to typing.
-
-Calendar permission is optional and grants broad read/write access. For a move, Tapwing checks today's exact title locally, rechecks the event, calendar and times, and refuses ambiguous matches, synced calendars, all-day or overnight events, guests and repeats. Many phones have no local calendar; use the native calendar editor instead. Calendar data isn't added to chat.
-
-## Session controls
-
-- **Mute** stops listening and disables voice input. You can still type. Tap **Unmute** to enable the microphone again.
-- **Stop** cancels the current request, pending approval and listening. It does not erase the task or sign you out.
-- **Clear** removes the current input, result, attachment and chat context. **Quit Tapwing** clears the task and closes the window.
-
-## Use another app while Tapwing is open
-
-Tap **Minimize** in the main window. If your device supports picture-in-picture (PiP) and allows it for Tapwing, Android pins a small status window. You can use the other app outside that window. Minimize pauses voice input.
-
-Tap the pinned window for Android's controls. Choose **Stop** to cancel the task, or expand Tapwing to type, read a reply or review an action. If PiP is unavailable or you opened Tapwing from a text selection, Minimize only collapses the panel. Tap its title (**Restore** when idle) to reopen it.
-
-## Hands-free Calculator preview
-
-1. Use an unlocked Android 12+ phone with offline English recognition, local TTS and a compatible system Calculator. Clear unfinished work yourself. Tapwing does not clear drafts.
-2. To test the connected path, sign in first (below) and check a model is selected. Choose **Hands-free** in the wing menu. Enable voice, then separately allow listening in other apps. Select Calculator and, for connected requests, ChatGPT. Enable **Tapwing Calculator** in Android Accessibility and return to Tapwing. Start hands-free again if needed. Grant microphone and notification access. Android may restrict sideloaded accessibility tools.
-3. Wait for **Listening** and say “Calculate eighteen times seven.” For connected testing try “Could you find the product of eighteen and seven?” When a model is selected and cloud access is enabled, Tapwing sends only the request, waits for a completed reply and checks the operands and operator locally before opening Calculator. No screen sharing. Verify the displayed result and spoken answer independently.
-4. Say **Pause** to close the mic. Return to Tapwing and select **Resume** with an independent switch or Android voice control. Tapwing cannot hear Resume with its mic off. Say **Stop** or use the notification Stop to end the session. Notification Stop remains available while recognition rearms. Stop is not undo. If interrupted, check for a partial expression before asking again.
-
-If Calculator has unfinished input, Tapwing never presses Delete, even if the text matches an interrupted request. To keep using Calculator, use Switch Access or Voice Access if available to finish the expression, or select Delete until blank **only if you want to discard it**. If Voice Access needs the mic, pause Tapwing first. Start listening deliberately after Stop, then ask again.
-
-To keep the draft and get a separate answer instead, say or type **“Locally, three plus two.”** This single request uses neither Calculator nor ChatGPT. It reports “Local answer: 5. Not verified in Calculator.” It never changes your mode or retries a failed request.
-
-Cross-app listening supports arithmetic, time and date only. Use typing or foreground-only voice for the broader planner above. Typed Calculator control requires Calculator access but not a mic. Two nonnegative integers up to three digits are supported, with +, −, × or exact division. Layouts vary: only a single system Google/Android Calculator with known IDs is eligible. An unknown result, changed window or timeout must not be treated as success. Nearby people can issue commands. This is **not** a stable release or general phone control.
-
-## Use Tapwing from another app
-
-- **Quick Settings** — In Tapwing settings choose **Add Quick Settings tile**. On Android 13+ this requests a system prompt. On older phones add Tapwing from the Quick Settings editor. The tile opens Tapwing after unlocking, without turning on the mic or capturing the screen.
-- **Selected text** — Select up to 4,000 characters in a compatible editor and choose **Tapwing** from the selection menu. Tap **Edit on device** for spaces, case or a bullet list, or ask a connected ChatGPT model to rewrite it. A writable editor can receive the reviewed result after **Replace selection** and a second confirmation. Read-only selections and ordinary shares cannot write back. Editors decide which selection extensions they offer.
-- **Share a result** — Use the share icon on a completed reply or text edit to choose a destination in Android. Only the displayed text is sent to the chooser. Reopening Tapwing from a new share never treats the text as a command.
-
-## Connect ChatGPT
-
-1. Open the wing in the bottom field and tap **Sign in with ChatGPT**. OpenAI hosts the browser page and controls the login methods for your ChatGPT account. Sign-in and permission to use your plan are separate. Tapwing uses your eligible plan or enabled credits, not a developer API key.
-2. Return to Tapwing to check the result. A short foreground service keeps the local callback listener responsive while you switch apps. Stop cancels the attempt. If the browser hasn't responded within three minutes, retry in a fresh tab. After connection, choose a model from your account’s list. With ChatGPT enabled, missing or expired access blocks arithmetic until you reconnect or choose a model and submit a fresh request. Choose **Use offline commands only** in Settings to switch back deliberately. Tap its name to switch models or refresh the list. Recognized local commands still run through the on-device parser first.
-3. Enable plain ChatGPT questions in optional access. This may include the last eligible plain exchange. Shared material requires approval each time.
-4. To return to local commands without deleting the connection, choose **Settings and help → Use offline commands only** while a model is selected.
-
-The integration follows OpenAI's [local client guide](https://developers.openai.com/siwc/token-sharing-open-source/sign-in). See [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) and [partner eligibility](https://developers.openai.com/siwc/quickstart) before distribution.
-
-[Android Computer Control](https://developer.android.com/ai/computer-control) requires privileged access. Tapwing uses explicit intents and a separately enabled accessibility service for Calculator. Android grants broad window access; the service checks the active package and window before using Calculator nodes. It never injects coordinates or keystrokes. See [Play's automation rules](https://support.google.com/googleplay/android-developer/answer/10964491?hl=en).
-
-## Privacy
-
-- Connection metadata and tokens persist encrypted with an Android Keystore key in no-backup storage. Choose **Settings and help → Forget ChatGPT connection** to remove them. Revocation in ChatGPT is separate.
-- Tapwing keeps up to eight eligible plain chat exchanges in memory. A plain follow-up can include up to 320 characters of the previous question and 640 of its answer. Attachment requests do not include this context.
-- Except for explicit poster exports and the share cache, Tapwing keeps task content in memory only. No task history or raw content logs. Voice input and read-aloud use on-device engines.
-- OpenAI receives the selected questions and approved context directly. Requests set `store: false`. That flag is not a guarantee of zero provider retention. See [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data).
-- Third-party apps, browsers, OS services and keyboards have independent privacy policies. Do not share passcodes, financial screens or sensitive records.
-
-## Engineering
-
-The local path resolves submitted speech and typed Android commands before any cloud work. The account layer loads lazily. A generation counter invalidates canceled work. Streamed cloud replies and suggested actions never run directly. Only a new user command enters the local planner.
-
-See [verification and performance](docs/testing.md) for repeatable checks and known limitations.
+The [test guide](docs/testing.md) covers JVM regressions, emulator fixtures and manual release checks. Live ChatGPT authorization, real speech, switch access, physical microphone shutdown and device compatibility need verification before a stable release.

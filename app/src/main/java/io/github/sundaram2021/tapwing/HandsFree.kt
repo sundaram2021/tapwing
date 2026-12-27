@@ -24,7 +24,7 @@ internal class ScreenOff(private val muteChanged: (() -> Unit)? = null, private 
 
     fun start(context: Context) {
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
-        if (muteChanged != null) filter.addAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED)
+        if (Build.VERSION.SDK_INT >= 28 && muteChanged != null) filter.addAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED)
         ContextCompat.registerReceiver(context, this, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         owner = context
     }
@@ -297,6 +297,9 @@ class HandsFree(
     }
 
     private suspend fun execute(text: String, request: Long, correcting: Boolean) {
+        val device = PhoneCommand.parse(text)
+        if (device !is PhoneCommand.Confirm && device !is PhoneCommand.Target)
+            phone?.discard(this)
         Calculation.localReply(text)?.let {
             if (it == Calculation.LOCAL_HINT) return guide(it, prompt = true)
             guidanceGiven = false
@@ -307,9 +310,6 @@ class HandsFree(
                 "I can’t erase Calculator input. ${CalculatorFailure.RECOVERY}",
                 prompt = true)
         }
-        val device = PhoneCommand.parse(text)
-        if (device !is PhoneCommand.Confirm && device !is PhoneCommand.Target)
-            phone?.discard(this)
         if (device is PhoneCommand.Ask) {
             if (!connected || model == null) return guide("Connect ChatGPT and select a model first.")
             guidanceGiven = false
@@ -376,7 +376,7 @@ class HandsFree(
                     java.text.DateFormat.getDateInstance().format(Date())
                 calculation != null -> "Allow Calculator in optional access first."
                 correcting || text.contains("meant", ignoreCase = true) -> return guide(correction, prompt = true)
-                phone != null -> return guide("Try go home, open Camera or show numbers.")
+                phone != null -> return guide("Try opening an app or numbering its buttons.")
                 device != null -> return guide("Turn on Phone control to use this command.")
                 else -> return guide("Ask for a calculation, time or date.")
             }

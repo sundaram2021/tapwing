@@ -5,8 +5,20 @@ app=io.github.sundaram2021.tapwing
 [[ "${GITHUB_ACTIONS:-}" == true && "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
 adb shell cmd connectivity airplane-mode enable
 adb shell svc wifi disable
-adb install -r app-debug.apk
-adb install -r app-debug-androidTest.apk
+sha256sum -c SHA256SUMS
+adb install -r app-preview.apk
+for sample in 1 2 3 4 5; do
+  adb shell am force-stop "$app.preview"
+  adb shell am start -W -n "$app.preview/$app.MainActivity" | tee launch.log
+  grep -Fq 'Status: ok' launch.log
+  grep -Fq 'LaunchState: COLD' launch.log
+  sleep 1
+  adb shell pidof "$app.preview"
+done
+adb shell dumpsys meminfo "$app.preview" | grep 'TOTAL PSS' || true
+adb shell am force-stop "$app.preview"
+adb install -r debug/app-debug.apk
+adb install -r androidTest/debug/app-debug-androidTest.apk
 failed=0
 mkdir -p previews
 run_fixture() {
@@ -41,4 +53,6 @@ voice_grants
 ) &
 run_fixture phone_stop -e phoneOnly true
 wait
+voice_grants
+run_fixture fresh_scan_after_dropped_select -e switchTimeout true -e droppedSelect true
 exit "$failed"

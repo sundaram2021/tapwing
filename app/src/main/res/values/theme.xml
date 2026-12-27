@@ -2,7 +2,6 @@
     <color name="launcher_background">#244AD1</color>
     <string name="app_name">Tapwing</string>
     <string name="hands_free">Hands-free</string>
-    <string name="end_hands_free">End hands-free</string>
     <style name="Theme.Tapwing" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">true</item>
