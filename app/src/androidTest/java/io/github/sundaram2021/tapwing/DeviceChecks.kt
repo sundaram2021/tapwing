@@ -839,6 +839,8 @@ class DeviceChecks : Instrumentation() {
                 check(control("Speak").isShown && !control("Stop").isShown)
                 check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "Stopped" })
                 activity.pauseHandsFree()
+                root.items().filterIsInstance<EditText>().single().setText("Change the volume")
+                check(control("Send command").performClick())
                 check(control("Resume").isShown && control("Speak").performClick())
             }
             check(scanDirect("Mute").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
@@ -847,6 +849,7 @@ class DeviceChecks : Instrumentation() {
                 direct.final("18 times 7")
                 check(direct.starts == 3 && !control("Speak").isShown)
                 check(control("Resume").isShown && !control("Resume").isEnabled)
+                check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "Muted. What percentage?" })
                 check(control("Tapwing tools and sign-in").performClick())
                 check(control("Unmute").performClick())
                 check(direct.starts == 3 && control("Speak").isShown)

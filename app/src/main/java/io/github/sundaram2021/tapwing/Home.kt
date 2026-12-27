@@ -511,7 +511,7 @@ class Home(private val ctx: Context) {
         dismissTimeout.visibility = if (awaitingStop) View.VISIBLE else View.GONE
         val message = when {
             awaitingStop && phase == Feedback.IDLE -> ""
-            phase == Feedback.QUESTION -> prompt.ifBlank { "Your input" }
+            phase == Feedback.QUESTION -> (if (state.muted) "Muted. " else "") + prompt.ifBlank { "Your input" }
             voicePaused && state.muted && phase == Feedback.IDLE && !busy -> "Open tools and Unmute to resume"
             voicePaused && phase == Feedback.IDLE && !busy -> "Paused"
             phase == Feedback.LISTENING -> if (voiceActive && prompt == "Ready — what should I do?") prompt else "Listening"

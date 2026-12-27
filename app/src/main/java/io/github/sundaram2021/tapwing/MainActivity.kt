@@ -637,7 +637,8 @@ open class MainActivity : Activity() {
         session.update(muted = !session.state.muted)
         if (session.state.muted) {
             pauseVoice()
-            if (direct) ui.status()
+            if (direct && volumeQuestion != null) ui.feedback(Feedback.QUESTION, "What percentage?")
+            else if (direct) ui.status()
         }
     }
 
