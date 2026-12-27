@@ -15,19 +15,22 @@ go_offline
 sha256sum -c SHA256SUMS
 adb install -r app-preview.apk
 for sample in 1 2 3 4 5; do
-  adb shell am force-stop "$app.preview"
-  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app.preview/$app.MainActivity" | tee launch.log
+  adb shell am force-stop "$app.mini"
+  adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$app.mini/$app.MainActivity" | tee launch.log
   grep -Fq 'Status: ok' launch.log
   grep -Fq 'LaunchState: COLD' launch.log
   sleep 1
-  adb shell pidof "$app.preview"
+  adb shell pidof "$app.mini"
 done
-adb shell dumpsys meminfo "$app.preview" | grep 'TOTAL PSS' || true
+adb shell dumpsys meminfo "$app.mini" | grep 'TOTAL PSS' || true
 failed=0
-python3 tools/check-preview.py || failed=1
-adb shell am force-stop "$app.preview"
 adb install -r debug/app-debug.apk
 adb install -r androidTest/debug/app-debug-androidTest.apk
+adb shell settings put global animator_duration_scale 1
+python3 tools/check-preview.py || failed=1
+adb shell settings put global animator_duration_scale 0
+adb shell am force-stop "$app.mini"
+adb shell am force-stop "$app.test"
 mkdir -p previews
 run_fixture() {
   local marker=$1
@@ -48,7 +51,7 @@ voice_grants() {
 adb shell pm clear "$app"
 run_fixture status -e preview true
 grep -Fq "offline_sign_in_retry=PASS" fixture.log || failed=1
-for name in home synthetic tools listening paused verified; do
+for name in home synthetic tools listening paused verified pointer mini; do
   adb exec-out run-as "$app" cat "files/$name.png" > "previews/$name.png" || true
 done
 adb shell pm clear "$app"

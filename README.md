@@ -10,12 +10,19 @@ Tapwing helps people with limited hand mobility use an Android phone by voice. O
 
 | Build | How to test | What it supports |
 | --- | --- | --- |
-| **Tapwing Voice 0.4.1** | Download the signed APK in the `Tapwing-preview` artifact of a green [Android run](https://github.com/sundaram2021/tapwing/actions/workflows/android.yml). | ChatGPT, speech, local arithmetic, opening apps from Tapwing, timers, drafts and optional calendar access. No Accessibility service, screen reading, floating controls, or tapping and typing in other apps. |
+| **Tapwing Mini 0.5.0** | Download the signed APK in the `Tapwing-preview` artifact of a green [Android run](https://github.com/sundaram2021/tapwing/actions/workflows/android.yml). | ChatGPT, speech, local arithmetic, opening apps from Tapwing, timers, drafts and optional calendar access. No Accessibility service, screen reading, or tapping and typing in other apps. |
 | **Tapwing with Phone control** | Use Google Play testing after signing the full app bundle, completing the relevant declarations and enrolling testers. | Includes phone navigation and control, screen labels and Calculator integration. |
 
-Keep Play Protect enabled. Google [explains why downloaded apps that declare Accessibility services can be blocked](https://developers.google.com/android/play-protect/warning-dev-guidance). The Voice edition removes both services. The CI bundle is unsigned and requires a developer upload key and Play Console setup. It cannot be installed as an APK.
+Keep Play Protect enabled. Google [explains why downloaded apps that declare Accessibility services can be blocked](https://developers.google.com/android/play-protect/warning-dev-guidance). The Mini edition removes both services. The CI bundle is unsigned and requires a developer upload key and Play Console setup. It cannot be installed as an APK.
 
-In **Tapwing Voice**, open **Hands-free** and choose **Not now** when asked about listening in other apps to keep listening inside Tapwing. Try “Open Camera”, “18 times 7” or “Set a timer for five minutes”. If you enable background listening, the notification provides Stop. While another app is open, you can ask for the time, date, arithmetic or ChatGPT.
+### Try the mini window
+
+1. Download and extract the **Tapwing-preview** ZIP. Install **app-preview.apk**. Mini installs alongside Voice 0.4.1, so your existing installation stays intact. Sign in separately in Mini if you use ChatGPT.
+2. Say or type “Go to Google and search for Jaipur trains”, “Open Clock” or “Maps Delhi”. The pointer enters the query in Tapwing’s own field and activates the launch button. The destination app handles the request. Tapwing cannot verify its result.
+3. On phones with picture-in-picture enabled, drag the small window to move it. Tap it for Android’s expand and Stop controls. Stop cancels Tapwing activity and listening. It cannot undo a request already sent to another app.
+4. In Settings, choose **Pointer and mini window** for two instant modes with or without the window. Reduced motion and touch exploration skip the pointer. With picture-in-picture disabled, commands still open normally.
+
+In **Tapwing Mini**, open **Hands-free** and choose **Not now** when asked about listening in other apps to keep listening inside Tapwing. Try “Open Camera”, “18 times 7” or “Set a timer for five minutes”. If you enable background listening, the notification provides Stop. While another app is open, you can ask for the time, date, arithmetic or ChatGPT.
 
 A previous preview installed with a different test key cannot be updated in place. Preserve any existing app data before changing installations.
 
@@ -37,10 +44,11 @@ Initial Android permissions require a deliberate choice. A helper or Switch Acce
 | “Show notifications”, “Quick settings” | Open the system panel. |
 | “Show numbers”, “Read controls”, “Hide numbers” | Mark up to 20 eligible controls or hear the first six labels. Numbers expire after 30 seconds. |
 | “Move bar” | Move the voice bar out of the way without touching the screen. |
-| “Point to Search” | Highlight a unique control without activating it. |
+| “Point to Search” | Move the pointer to a unique control without activating it. |
 | “Tap Search” or “Tap two” | Review the target. Say “Confirm tap” within 15 seconds to activate it. |
 | “Type see you soon” | In one focused, empty field, say “Confirm typing” to enter text. Tapwing leaves existing drafts alone. |
 | “Scroll down”, “Scroll up” | Scroll one supported region in an allowed app. |
+| “Open Google and search for Delhi trains” | Open one Google results page. Extra words in the search stay in the query. |
 | “Open Camera”, “Timer five minutes”, “Maps Delhi” | Hand the request to Android. Check the result in the destination app. |
 | “Text 5551234 On my way” | Open a message draft. Tapwing has no direct SMS or calling permission. |
 | “Ask ChatGPT how to add a clock widget” | During cross-app listening, send this question to the connected model. No screen labels are attached. |

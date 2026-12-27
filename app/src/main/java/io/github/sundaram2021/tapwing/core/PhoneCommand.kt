@@ -42,7 +42,10 @@ sealed interface PhoneCommand {
                 "read screen", "read the screen", "read controls" -> Read
                 "confirm tap", "confirm typing" -> Confirm(key == "confirm typing")
                 else -> {
-                    if (compound.containsMatchIn(key)) return null
+                    if (compound.containsMatchIn(key)) {
+                        val one = TaskPlan.parse(value)?.singleOrNull() as? Step.Handoff ?: return null
+                        return (one.command as? Command.Search)?.let { Launch(it) }
+                    }
                     target.matchEntire(key)?.let {
                         return Target(it.groupValues[2].trim(), it.groupValues[1] !in listOf("tap","press"))
                     }

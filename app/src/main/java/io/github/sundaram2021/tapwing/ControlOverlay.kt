@@ -62,6 +62,9 @@ internal class ControlOverlay(private val service: AccessibilityService) {
     private val badges = object : View(service) {
         var targets = emptyList<Control>()
         private val origin = IntArray(2)
+        private val pointer = MiniPointer(resources.displayMetrics.density)
+        var start = 0L
+        var fromBottom = false
         private val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = dp(14).toFloat()
             textAlign = Paint.Align.CENTER
@@ -89,6 +92,18 @@ internal class ControlOverlay(private val service: AccessibilityService) {
                 brush.color = Color.WHITE
                 canvas.drawText((i + 1).toString(),x,y - (brush.descent() + brush.ascent()) / 2,brush)
             }
+            val target = targets.getOrNull(highlighted) ?: return
+            // The visual arrow is anchored in the selected control, never used for hit testing.
+            val x = (target.left - origin[0]) + (target.right - target.left) * .67f
+            val y = (target.top - origin[1]) + (target.bottom - target.top) * .56f
+            if (x < 0 || x >= width || y < 0 || y >= height) return
+            val t = if (android.animation.ValueAnimator.areAnimatorsEnabled())
+                ((android.os.SystemClock.uptimeMillis() - start) / 210f).coerceIn(0f,1f) else 1f
+            val phase = t * t * (3 - 2 * t)
+            val startY = if (fromBottom) height - dp(64) else dp(64)
+            pointer.draw(canvas, width * .5f * (1-phase) + x * phase,
+                startY * (1-phase) + y * phase,4 * t * (1-t))
+            if (t < 1f) postInvalidateOnAnimation()
         }
     }
     private val expire = Runnable { hide() }
@@ -120,6 +135,8 @@ internal class ControlOverlay(private val service: AccessibilityService) {
     fun show(controls: List<Control>, focus: Int = -1) {
         hide()
         highlighted = focus
+        badges.start = android.os.SystemClock.uptimeMillis()
+        badges.fromBottom = pillParams.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.BOTTOM
         badges.targets = controls
         wm.addView(badges,params(false))
         badges.invalidate()

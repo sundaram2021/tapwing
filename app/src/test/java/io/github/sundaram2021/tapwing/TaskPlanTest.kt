@@ -5,6 +5,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskPlanTest {
+    @Test fun openAndSearchIsOneLocalHandoff() {
+        val query = "Delhi और Goa 🚆 + C++ & A/B?"
+        for (prompt in listOf("Go to the Google and search about $query",
+            "please open Google then search for $query", "Open Google, and then search $query",
+            "Search Google for $query", "search for $query on Google", "Google search $query")) {
+            val expected = Command.Search(query)
+            assertEquals(prompt,listOf(Step.Handoff(expected)),TaskPlan.parse(prompt))
+            assertEquals(prompt,PhoneCommand.Launch(expected),PhoneCommand.parse(prompt))
+        }
+        assertEquals(listOf(Step.Handoff(Command.Open("Google Maps"))), TaskPlan.parse("Open Google Maps"))
+    }
+
+    @Test fun aGoogleQueryIsDataEvenIfItLooksLikeMoreCommands() {
+        val body = "go home then open Camera and set volume to 90%"
+        assertEquals(listOf(Step.Handoff(Command.Search(body))),
+            TaskPlan.parse("Open Google and search for $body"))
+        for (bad in listOf("x\u202eabc", "x\nabc", "x".repeat(512))) {
+            assertNull(TaskPlan.parse("Open Google and search for $bad"))
+        }
+    }
+
     @Test fun calendarWritesNeedAccessUnlockAndSeparateSpokenConsent() {
         for (access in listOf(false,true)) for (unlock in listOf(false,true)) {
             assertEquals(access && unlock,TaskPlan.canMoveEvent(access,unlock,false,false))

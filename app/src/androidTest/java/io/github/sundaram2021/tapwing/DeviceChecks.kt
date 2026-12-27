@@ -1117,7 +1117,61 @@ class DeviceChecks : Instrumentation() {
         }
     }
 
+    private fun checkMini(activity: Activity) {
+        val density = activity.resources.displayMetrics.density
+        fun snapshot(view: View, name: String, width: Int, height: Int) {
+            fun spec(n: Int) = View.MeasureSpec.makeMeasureSpec((n * density).roundToInt(),View.MeasureSpec.EXACTLY)
+            view.measure(spec(width),spec(height))
+            view.layout(0,0,view.measuredWidth,view.measuredHeight)
+            if (!argumentsForPreview) return
+            val bitmap = Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            targetContext.openFileOutput("$name.png",0).use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
+            bitmap.recycle()
+        }
+        val query = "Delhi 🚆 Jaipur + C++ & café"
+        val cmd = Command.Search(query)
+        val sent = mutableListOf<Command>()
+        var stopped = false
+        fun newStage() = MiniLaunch(activity,cmd,{ stopped = true }) { sent.add(it) }
+        val stage = newStage()
+        val field = stage.items().filterIsInstance<EditText>().single()
+        val submit = stage.items().filterIsInstance<android.widget.ImageButton>().single()
+        check(field.text.isEmpty())
+        submit.performClick()
+        check(sent.isEmpty())
+        for (ms in 120..310 step 5) {
+            stage.renderAt(ms)
+            check(field.text.lastOrNull()?.isHighSurrogate() != true)
+        }
+        stage.renderAt(348)
+        snapshot(stage,"pointer",340,370)
+        stage.renderAt(500)
+        check(field.text.toString() == query)
+        submit.performClick()
+        submit.performClick()
+        check(sent.single() == cmd)
+        val uri = checkNotNull(AndroidActions(activity).intent(sent.single())?.data)
+        check(uri.scheme == "https" && uri.host == "www.google.com" && uri.path == "/search")
+        check(uri.queryParameterNames == setOf("q") && uri.getQueryParameter("q") == query)
+        val canceled = newStage()
+        canceled.renderAt(140)
+        canceled.items().filterIsInstance<android.widget.Button>().single().performClick()
+        canceled.renderAt(500)
+        canceled.items().filterIsInstance<android.widget.ImageButton>().single().performClick()
+        check(stopped && sent.size == 1)
+        val home = Home(activity)
+        home.renderSession(SessionState(minimized = true))
+        home.miniTitle = cmd.miniTitle()
+        home.setPictureInPicture(true)
+        snapshot(home.windowContent,"mini",196,98)
+        check(home.root.visibility == View.GONE)
+        home.setPictureInPicture(false)
+        check(home.root.visibility == View.VISIBLE && home.miniTitle == null)
+    }
+
     private fun checkPanel(activity: Activity) {
+        checkMini(activity)
         val density = activity.resources.displayMetrics.density
         fun capture(home: Home, name: String, widthDp: Int) {
             val sample = home.root

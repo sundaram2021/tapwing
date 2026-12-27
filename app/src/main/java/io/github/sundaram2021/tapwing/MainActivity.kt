@@ -59,6 +59,8 @@ open class MainActivity : Activity() {
 
     private val session = SessionController { ui.renderSession(it) }
     private var inPictureInPicture = false
+    private var launching = false
+    private var mini: MiniLaunch? = null
     private val compact = lazy { CompactWindow(this, ::stop) }
     private val memory = ConversationMemory()
     private var speechProbe: Job? = null
@@ -464,12 +466,12 @@ open class MainActivity : Activity() {
     private fun phoneOptions() {
         if (BuildConfig.SCREEN_CONTROL) {
             phoneSetup?.open { startAcrossApps() }
-        } else info("Tapwing Voice", "Use your voice to open apps, start timers, draft messages or ask ChatGPT. Try “Open Camera” or “18 times 7”.\n\nThis edition has no Accessibility service. It can’t inspect, tap, type or scroll inside other apps. Calculator answers are worked out here.")
+        } else info("Tapwing Mini", "Use your voice to open apps, start timers, draft messages or ask ChatGPT. Try “Open Google and search for lakes”. The pointer uses Tapwing’s own search field. Android opens the result and keeps a small window on supported phones. Expand it to return.\n\nThis edition has no Accessibility service. It can’t inspect, tap, type or scroll inside other apps. Calculator answers are worked out here.")
     }
 
     private fun commandHelp() = info("Voice commands",
         "On this phone\n“Open Camera”\n“Timer five minutes”\n“Set volume to 30 percent”\n“Maps coffee nearby”\n“Text 5551234 On my way”\n\n" +
-        (if (BuildConfig.SCREEN_CONTROL) "With Phone control and hands-free\n“Go home” · “Go back” · “Recent apps”\n“Show numbers” · “Tap two” · “Confirm tap”\n“Point to Search” · “Read controls”\n“Scroll down” · “Scroll up” · “Move bar”\n“Type hello” · “Confirm typing”\n\n" else "In Tapwing Voice\n“18 times 7” · “What time is it?”\nOpen apps from Tapwing. This edition can’t tap or type in them.\n\n") +
+        (if (BuildConfig.SCREEN_CONTROL) "With Phone control and hands-free\n“Go home” · “Go back” · “Recent apps”\n“Show numbers” · “Tap two” · “Confirm tap”\n“Point to Search” · “Read controls”\n“Scroll down” · “Scroll up” · “Move bar”\n“Type hello” · “Confirm typing”\n\n" else "In Tapwing Mini\n“18 times 7” · “What time is it?”\nOpen apps from Tapwing. This edition can’t tap or type in them.\n\n") +
         "With a connected model\n“Ask ChatGPT why the sky is blue”\n\nSay “pause” to close the mic or “stop” to end the session.")
 
     private fun startAcrossApps() {
@@ -478,12 +480,21 @@ open class MainActivity : Activity() {
         else setupDialog = ui.offerBackgroundListening({ configureAccess(true,true) }, { ui.status() })
     }
 
+    private fun launchOptions() {
+        val modes = arrayOf("Pointer and mini window", "Instant with mini window", "Instant without mini window")
+        AlertDialog.Builder(this).setTitle("Opening apps and searches")
+            .setSingleChoiceItems(modes, prefs.getInt("launchMode",0)) { dialog, mode ->
+                prefs.edit().putInt("launchMode",mode).apply()
+                dialog.dismiss()
+            }.setNegativeButton("Cancel",null).show()
+    }
+
     private fun options() {
         val items = listOfNotNull(
             "Commands and examples", "Privacy and data", "Forget ChatGPT connection", "Add Quick Settings tile", "Clear current task",
             if (session.state.muted) "Unmute" else "Mute",
             "Set up optional access",
-            if (BuildConfig.SCREEN_CONTROL) "Phone control" else "About Tapwing Voice", "Hands-free setup",
+            if (BuildConfig.SCREEN_CONTROL) "Phone control" else "About Tapwing Mini", "Hands-free setup", "Pointer and mini window",
             if (selected != null || prefs.getBoolean("cloud", false)) "Use offline commands only" else null
         )
         AlertDialog.Builder(this).setTitle("Tapwing").setItems(items.toTypedArray()) { _, i ->
@@ -514,7 +525,8 @@ open class MainActivity : Activity() {
                     startVoice = !prefs.getBoolean("paused",false))
                 7 -> phoneOptions()
                 8 -> askHandsFree()
-                9 -> useLocalMode()
+                9 -> launchOptions()
+                10 -> useLocalMode()
             }
         }.show()
     }
@@ -589,7 +601,7 @@ open class MainActivity : Activity() {
         foreground = true
         browserReturn?.invoke()
         ui.phone.text = when {
-            !BuildConfig.SCREEN_CONTROL -> "About Voice"
+            !BuildConfig.SCREEN_CONTROL -> "About Mini"
             !prefs.getBoolean(PhoneAccess.ENABLED,false) -> "Phone control"
             PhoneAccess.connected == null -> "Finish setup"
             else -> "Phone control ✓"
@@ -614,6 +626,10 @@ open class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (launching) {
+            invalidate()
+            ui.status()
+        }
         clearPointer()
         foreground = false
         if (reviewingSuggestion) {
@@ -659,6 +675,7 @@ open class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (launching) invalidate()
         restore()
         receive(intent)
     }
@@ -691,9 +708,11 @@ open class MainActivity : Activity() {
         setIntent(Intent(this, MainActivity::class.java))
     }
 
-    private fun voiceBusy() = speechProbe?.isActive == true || task?.isActive == true || listening || speaking
+    private fun voiceBusy() = launching || speechProbe?.isActive == true || task?.isActive == true || listening || speaking
     private fun busy() = voiceBusy()
     private fun invalidate() {
+        launching = false
+        mini?.let(::removeMini)
         discardSuggestion()
         nextSuggestion = null
         clearPointer()
@@ -751,6 +770,7 @@ open class MainActivity : Activity() {
         compact.value.observe(active)
         session.update(minimized = active)
         ui.setPictureInPicture(active)
+        if (!active && foreground) scheduleListen()
     }
 
     override fun onStop() {
@@ -1013,7 +1033,7 @@ open class MainActivity : Activity() {
         val phoneCommand = PhoneCommand.parse(request)
         if (phoneCommand != null && phoneCommand !is PhoneCommand.Launch && phoneCommand !is PhoneCommand.Ask) {
             if (!BuildConfig.SCREEN_CONTROL) {
-                val hint = "Tapwing Voice can open apps but can’t control their screens."
+                val hint = "Tapwing Mini can open apps but can’t control their screens."
                 ui.show(hint,button = "Voice commands") { commandHelp() }
                 return feedback(Feedback.QUESTION,hint)
             }
@@ -1021,6 +1041,8 @@ open class MainActivity : Activity() {
             ui.show(message,button = "Phone control") { endTalk(); phoneOptions() }
             return feedback(Feedback.QUESTION,message)
         }
+        // PhoneCommand has already parsed a complete single handoff.
+        if (phoneCommand is PhoneCommand.Launch) return runSteps(listOf(Step.Handoff(phoneCommand.command)))
         TaskPlan.parse(request)?.let { return runSteps(it) }
         localReply(request)?.let {
             ui.show(it,true)
@@ -1127,11 +1149,11 @@ open class MainActivity : Activity() {
             return
         }
         work("Opening…","On this phone") { ticket ->
-            val intent = withContext(Dispatchers.IO) { actions.intent(approved.command) }
+            val intent = prepareLaunch(approved.command, ticket)
             if (!revision.valid(ticket) || !foreground || !hasWindowFocus()) return@work
             nextSuggestion = approved.next()
             handoffDeadline = android.os.SystemClock.elapsedRealtime() + 30000
-            dispatch(intent,emptyList(),"")
+            dispatch(intent,emptyList(),"",approved.command.miniTitle())
             if (!handedOff) nextSuggestion = null
         }
     }
@@ -1211,25 +1233,70 @@ open class MainActivity : Activity() {
         }
     }
 
+    private fun removeMini(view: MiniLaunch) {
+        if (view !== mini) return
+        view.cancel()
+        mini = null
+        ui.windowContent.removeView(view)
+        ui.root.visibility = View.VISIBLE
+    }
+
+    private suspend fun guideLaunch(command: Command): Command {
+        if (prefs.getInt("launchMode",0) != 0 || !android.animation.ValueAnimator.areAnimatorsEnabled() ||
+            getSystemService(android.view.accessibility.AccessibilityManager::class.java).isTouchExplorationEnabled) {
+            return command
+        }
+        val stage = suspendCancellableCoroutine<Command> { continuation ->
+            val view = MiniLaunch(this,command,::stop) { result ->
+                if (continuation.isActive) continuation.resumeWith(Result.success(result))
+            }
+            mini = view
+            ui.root.visibility = View.INVISIBLE
+            ui.windowContent.addView(view,android.widget.FrameLayout.LayoutParams(-1,-1))
+            view.play()
+        }
+        return stage
+    }
+
+    private suspend fun prepareLaunch(command: Command, ticket: Long): Intent? = coroutineScope {
+        if (command.miniTitle() == null) return@coroutineScope actions.intent(command)
+        launching = true
+        try {
+            // Resolve the launcher while the pointer is moving. Searches need no package scan.
+            val resolved = if (command is Command.Open) async(Dispatchers.IO) { actions.intent(command) } else null
+            val staged = withTimeout(1600) { guideLaunch(command) }
+            val intent = if (resolved == null) actions.intent(staged) else resolved.await()
+            if (staged != command || !revision.valid(ticket) || !foreground || !hasWindowFocus() ||
+                !canExecute() || !getSystemService(android.os.PowerManager::class.java).isInteractive) {
+                return@coroutineScope null
+            }
+            intent
+        } finally {
+            if (revision.valid(ticket)) {
+                launching = false
+                mini?.let(::removeMini)
+            }
+        }
+    }
+
     private fun launch(command: Command, remaining: List<Step>, previous: String) {
-        // Only resolving a launcher label scans installed apps. Other intents need no worker.
         if (!foreground) {
             feedback(Feedback.QUESTION,"Return to Tapwing and repeat the app command.")
             return
         }
         ui.feedback(Feedback.ACTING,command.label())
-        if (command !is Command.Open) {
+        if (command.miniTitle() == null) {
             invalidate()
             dispatch(actions.intent(command),remaining,previous)
             return
         }
         work("Opening…","On this phone") { ticket ->
-            val intent = withContext(Dispatchers.Default) { actions.intent(command) }
-            if (revision.valid(ticket)) dispatch(intent,remaining,previous)
+            val intent = prepareLaunch(command,ticket)
+            if (revision.valid(ticket)) dispatch(intent,remaining,previous,command.miniTitle())
         }
     }
 
-    private fun dispatch(intent: Intent?, remaining: List<Step>, previous: String) {
+    private fun dispatch(intent: Intent?, remaining: List<Step>, previous: String, title: String? = null) {
         ui.status()
         if (intent == null) {
             ui.show("No unique match. Use the exact app name shown on your home screen.")
@@ -1239,6 +1306,11 @@ open class MainActivity : Activity() {
             if (!foreground || !canExecute()) return ui.show("Return to Tapwing and try again.")
             clearPointer()
             handedOff = true
+            val pin = title != null && this !is SelectionActivity && prefs.getInt("launchMode",0) != 2
+            if (pin && compact.value.enter()) {
+                ui.miniTitle = title
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
             startActivity(intent)
             scheduleListen()
             ui.entry.text.clear()
@@ -1249,11 +1321,13 @@ open class MainActivity : Activity() {
             }
         } catch (_: android.content.ActivityNotFoundException) {
             handedOff = false
+            ui.miniTitle = "Can’t open"
             clearPointer()
             ui.show("No installed app can handle that action.")
             scheduleListen()
         } catch (_: SecurityException) {
             handedOff = false
+            ui.miniTitle = "Can’t open"
             clearPointer()
             ui.show("Android blocked that action.")
             scheduleListen()
@@ -1262,7 +1336,7 @@ open class MainActivity : Activity() {
 
     private fun guideControl(request: String): Boolean {
         val (target,hint) = when (request.trimEnd('?', '.').lowercase()) {
-            "where is phone control" -> ui.phone to if (BuildConfig.SCREEN_CONTROL) "Choose apps here" else "See what Voice supports"
+            "where is phone control" -> ui.phone to if (BuildConfig.SCREEN_CONTROL) "Choose apps here" else "See what Mini supports"
             "where is hands free", "where is hands-free" -> ui.handsFree to "Set up voice here"
             "where do i type", "how do i switch to typing" -> ui.entry to "Tap here to type"
             else -> return false
@@ -1483,6 +1557,16 @@ open class MainActivity : Activity() {
                 if (leaseGeneration == id) {
                     voiceRecovery(issue)
                 }
+            }, foregroundLaunch = launch@{ command, valid ->
+                // This recognizer can outlive focus. Never open an app from the background.
+                fun allowed() = leaseGeneration == id && foreground && hasWindowFocus() &&
+                    canExecute() && !ui.entry.hasFocus() && ui.entry.text.isEmpty() && valid()
+                if (!allowed() || busy() || reviewingSuggestion || awaitingReview) return@launch false
+                val ticket = revision.next()
+                val intent = withTimeoutOrNull(3500) { prepareLaunch(command,ticket) }
+                if (intent == null || !allowed() || !revision.valid(ticket)) return@launch false
+                dispatch(intent,emptyList(),"",command.miniTitle())
+                handedOff
             }))
         } else scheduleListen()
     }
@@ -1591,6 +1675,10 @@ open class MainActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus && launching) {
+            invalidate()
+            ui.status()
+        }
         if (!automatic) return
         if (hasFocus || backgroundAllowed()) scheduleListen()
         else if (!backgroundAllowed()) interruptAudio()

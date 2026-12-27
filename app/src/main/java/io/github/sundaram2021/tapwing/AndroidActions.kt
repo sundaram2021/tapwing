@@ -40,7 +40,14 @@ class AndroidActions(private val context: Context) {
         is Command.Open -> launch(command.app)
     }
 
-    private fun launch(app: String): Intent? {
+    // Ask Android for the current launcher list on every request. Only cache the costly label
+    // loads, never a launch decision. Recheck a matching label before returning an intent.
+    private data class LabelKey(val component: ComponentName, val source: String?, val label: Int)
+    private var labels = emptyMap<LabelKey, String>()
+    private var configuration: android.content.res.Configuration? = null
+    private var expires = 0L
+
+    @Synchronized private fun launch(app: String): Intent? {
         if (app.equals("camera", true)) return Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
         if (app.equals("calendar", true)) return Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)
         val pm = context.packageManager
@@ -60,12 +67,29 @@ class AndroidActions(private val context: Context) {
             }
         }
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val config = context.resources.configuration
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (configuration != config || now >= expires) {
+            configuration = android.content.res.Configuration(config)
+            labels = emptyMap()
+            expires = now + 60_000
+        }
+        val updated = HashMap<LabelKey,String>()
+        var match: String? = null
         @Suppress("DEPRECATION")
-        val target = pm.queryIntentActivities(query, 0)
-            .filter { it.activityInfo.exported && it.activityInfo.packageName != context.packageName }
-            .filter { it.loadLabel(pm).toString().equals(app, ignoreCase = true) }
-            .distinctBy { it.activityInfo.packageName }
-            .singleOrNull() ?: return null
-        return pm.getLaunchIntentForPackage(target.activityInfo.packageName)
+        val candidates = pm.queryIntentActivities(query, 0)
+        for (candidate in candidates) {
+            val info = candidate.activityInfo
+            if (!info.exported || info.packageName == context.packageName) continue
+            val key = LabelKey(ComponentName(info.packageName,info.name), info.applicationInfo.sourceDir, candidate.labelRes)
+            val old = labels[key]
+            val label = if (old == null || old.equals(app,true)) candidate.loadLabel(pm).toString() else old
+            updated[key] = label
+            if (!label.equals(app,true)) continue
+            if (match != null && match != info.packageName) return null
+            match = info.packageName
+        }
+        labels = updated
+        return pm.getLaunchIntentForPackage(match ?: return null)
     }
 }

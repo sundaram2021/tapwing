@@ -86,9 +86,16 @@ class Home(private val ctx: Context) {
 
     val root = stack()
     private var pictureInPicture = false
+    var miniTitle: String? = null
+        set(value) {
+            field = value
+            if (pictureInPicture) updateControls()
+        }
     private val pipStatus by lazy(LazyThreadSafetyMode.NONE) {
         text("", 13, WHITE, true).apply {
-            background = shape(ACCENT, 20)
+            setSingleLine()
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            background = shape("#164CCB", 20)
             pad(10, 4)
             gravity = Gravity.CENTER
         }
@@ -102,10 +109,12 @@ class Home(private val ctx: Context) {
     }
     private val pip by lazy(LazyThreadSafetyMode.NONE) {
         stack().apply {
-            setBackgroundColor(color(PAPER))
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(color("#D0F1FF"),color("#F3FAFF"),color("#CCDAFF")))
+            pad(6, 2)
             gravity = Gravity.CENTER
             add(pipName, FIT)
-            add(pipStatus, FIT, top = 4)
+            add(pipStatus, FIT, top = 2)
         }
     }
     val windowContent = FrameLayout(ctx).apply {
@@ -130,7 +139,10 @@ class Home(private val ctx: Context) {
         if (pictureInPicture == enabled) return
         pictureInPicture = enabled
         if (enabled) windowContent.addView(pip, FrameLayout.LayoutParams(MATCH, MATCH))
-        else windowContent.removeView(pip)
+        else {
+            windowContent.removeView(pip)
+            miniTitle = null
+        }
         root.visibility = if (enabled) View.GONE else View.VISIBLE
         windowContent.requestApplyInsets()
         updateControls()
@@ -160,7 +172,7 @@ class Home(private val ctx: Context) {
     private val ribbon = VoiceRibbon(ctx)
     private val hero = text("What can I do?", 30, INK, true)
     private val hint = text("", 16, MUTED)
-    val phone = control(if (BuildConfig.SCREEN_CONTROL) "Phone control" else "About Voice", R.drawable.ic_settings)
+    val phone = control(if (BuildConfig.SCREEN_CONTROL) "Phone control" else "About Mini", R.drawable.ic_settings)
     val examples = text("Voice commands", 15, ACCENT, true)
     private val shortcuts = stack(true)
     private val toolTitle = text("Your tools",22,INK,true)
@@ -428,7 +440,7 @@ class Home(private val ctx: Context) {
         "Enable hands-free voice?",
         "Tapwing listens again after each request and acts on authorized commands immediately. Use Pause to take a break or Stop to end the session. Anyone nearby can issue commands.\n\n" +
             (if (BuildConfig.SCREEN_CONTROL) "Enable Calculator access separately for arithmetic. Other apps may still ask you to confirm.\n\n"
-             else "Arithmetic runs on this phone. Tapwing Voice can open apps but cannot read or operate their screens.\n\n") +
+             else "Arithmetic runs on this phone. Tapwing Mini can open apps but cannot read or operate their screens.\n\n") +
             "Prefer typing or tapping the mic? You can enable hands-free later in Tapwing tools.",
         onAccept, onDecline)
 
@@ -585,7 +597,8 @@ class Home(private val ctx: Context) {
         if (pictureInPicture) {
             pipStatus.text = when {
                 state.stopped -> "Stopped"
-                busy -> headline
+                busy && headline == "Listening" -> "Listening"
+                miniTitle != null -> miniTitle
                 state.muted -> "Muted"
                 result.visibility == View.VISIBLE -> "Task open"
                 else -> "Tapwing"

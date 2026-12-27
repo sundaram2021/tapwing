@@ -56,7 +56,8 @@ class HandsFree(
         chat.ask(selected, request, null, null, null, calculator = true) {}
     },
     private val calculator: (suspend (Calculation, () -> Boolean) -> String)? = null,
-    private val recover: (ConnectionIssue) -> Unit = {}
+    private val recover: (ConnectionIssue) -> Unit = {},
+    private val foregroundLaunch: suspend (Command, () -> Boolean) -> Boolean = { _,_ -> false }
 ) {
     internal val screenOff = ScreenOff(::loseAccess) {
         close()
@@ -330,6 +331,20 @@ class HandsFree(
             if (request == speechRevision && allowed()) speak(result.take(180))
             return
         }
+        if (device is PhoneCommand.Launch && phone == null && device.command.miniTitle() != null) {
+            val opened = try {
+                foregroundLaunch(device.command) {
+                    request == speechRevision && ready && !pendingSpeech && allowed()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: RuntimeException) { false }
+            currentCoroutineContext().ensureActive()
+            if (request != speechRevision) return
+            if (!opened) return guide("Return to Tapwing and check the app name.")
+            guidanceGiven = false
+            return speak("Opening.")
+        }
         if (device != null && phone != null) {
             guidanceGiven = false
             val result = try {
@@ -380,7 +395,7 @@ class HandsFree(
                 correcting || text.contains("meant", ignoreCase = true) -> return guide(correction, prompt = true)
                 phone != null -> return guide("Try opening an app or numbering its buttons.")
                 !BuildConfig.SCREEN_CONTROL && device is PhoneCommand.Launch -> return guide("Return to Tapwing to open an app.")
-                !BuildConfig.SCREEN_CONTROL && device != null -> return guide("Tapwing Voice can’t control another app’s screen.")
+                !BuildConfig.SCREEN_CONTROL && device != null -> return guide("Tapwing Mini can’t control another app’s screen.")
                 device != null -> return guide("Turn on Phone control to use this command.")
                 else -> return guide("Ask for a calculation, time or date.")
             }

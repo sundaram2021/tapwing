@@ -33,6 +33,12 @@ object TaskPlan {
     private val polite = Regex("""^(?:(?:could|would|can) you |please |first )+""", RegexOption.IGNORE_CASE)
     private val separator = Regex("""(?:[,;.]? (?:and then|then) |; |,? and (?=(?:please |open |launch |set |start |move |make |turn |change |show |tell |what |draft |add |put |clean |search |find |use |create |volume |timer |alarm )))""", RegexOption.IGNORE_CASE)
     private val freeText = Regex("""^(?:text|sms|message|search|look up|find|maps|directions to|navigate to|calendar|new event) """, RegexOption.IGNORE_CASE)
+    // Match an explicit Google search before splitting clauses. The rest is literal data.
+    private val google = Regex(
+        """^(?:(?:go to|open|launch) (?:the )?google(?: app)?,? (?:and then |and |then )?search(?: for| about)?|search (?:on )?google (?:for|about)|google search(?: for| about)?) +(.+)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val onGoogle = Regex("""^search(?: for| about)? +(.+?) +on google[.!]?$""", RegexOption.IGNORE_CASE)
     private val lookup = Regex("""(?:what time is|when is|show me) (.{1,80}?) (?:on my calendar|on my calendar today|in my calendar)""", RegexOption.IGNORE_CASE)
     private val relativeMove = Regex("""move (?:that|this|it|that event|this event) to tomorrow[.!?]?""", RegexOption.IGNORE_CASE)
     fun refersToEvent(text: String) = relativeMove.matches(clean(text))
@@ -80,6 +86,12 @@ object TaskPlan {
             if (raw.any { it != '\u200d' && Character.getType(it) == Character.FORMAT.toInt() }) return null
             val message = Commands.parse(text) as? Command.Message ?: return null
             return listOf(Step.Handoff(message))
+        }
+        val search = google.matchEntire(text) ?: onGoogle.matchEntire(text)
+        if (search != null) {
+            val query = search.groupValues[1].trim()
+            if (text.length > 512 || query.isEmpty()) return null
+            return listOf(Step.Handoff(Command.Search(query)))
         }
         // A conjunction in a message body or a query isn't authorization for a second action.
         if (freeText.containsMatchIn(text)) return Commands.parse(text)?.let { listOf(Step.Handoff(it)) }
