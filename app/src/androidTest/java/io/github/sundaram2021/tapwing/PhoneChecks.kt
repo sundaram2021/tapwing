@@ -93,8 +93,10 @@ internal fun Instrumentation.checkPhone(activity: Activity, results: Bundle) {
         say("confirm tap","Action requested")
         say("read controls","Chapter")
         say("scroll down","Scrolled")
+        SystemClock.sleep(500) // Let the ScrollView settle before reading its new visible children.
         say("read controls","Appendix")
         say("scroll up","Scrolled")
+        SystemClock.sleep(500)
         say("read controls","Chapter")
         results.putString("cross_app_scroll","PASS")
         say("go back","Done")

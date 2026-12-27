@@ -45,15 +45,21 @@ public final class ControlsActivity extends Activity {
         Button chapter = new Button(this);
         chapter.setText("Chapter");
         chapter.setAllCaps(false);
-        panel.addView(chapter);
-        // Place the final control beyond the first viewport.
+        // A 200dp viewport with two 80dp rows 240dp apart. The next row is fully
+        // visible after one page even with an IME or Android system bars.
+        int unit = Math.round(40 * getResources().getDisplayMetrics().density);
+        panel.addView(chapter, -1, 2 * unit);
         android.widget.ScrollView viewport = new android.widget.ScrollView(this);
         viewport.addView(panel);
-        panel.addView(new android.view.View(this), -1, getResources().getDisplayMetrics().heightPixels);
+        panel.addView(new android.view.View(this), -1, 4 * unit);
         Button last = new Button(this);
         last.setAllCaps(false);
         last.setText("Appendix");
-        panel.addView(last);
-        setContentView(viewport);
+        panel.addView(last, -1, 2 * unit);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(0, 2 * unit, 0, 0);
+        container.addView(viewport, -1, 5 * unit);
+        setContentView(container);
     }
 }
