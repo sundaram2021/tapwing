@@ -1,0 +1,82 @@
+package io.github.sundaram2021.tapwing
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.os.Bundle
+import android.os.SystemClock
+import io.github.sundaram2021.tapwing.auth.*
+import io.github.sundaram2021.tapwing.cloud.*
+import java.util.concurrent.TimeUnit
+
+/** Real windows, accessibility IPC, overlays and control actions. Speech I/O is deterministic. */
+internal fun Instrumentation.checkPhone(activity: Activity, results: Bundle) {
+    check(android.os.Build.MODEL.contains("sdk",true))
+    check(ListeningService.available(activity))
+    val prefs = targetContext.getSharedPreferences("voice-setup",0)
+    val testPackage = context.packageName
+    check(testPackage == targetContext.packageName + ".test")
+    val deadline = SystemClock.elapsedRealtime() + 25000
+    while (PhoneAccess.connected == null && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(150)
+    checkNotNull(PhoneAccess.connected) { "Phone service did not bind" }
+    val network = Transport()
+    val plan = ChatPlan(ChatLogin(Vault(activity,true), network), network)
+    val input = ControlledSpeech()
+    val output = ControlledSpeech()
+    var ended = ""
+    lateinit var session: HandsFree
+    fun main(block: () -> Unit) {
+        var failure: Throwable? = null
+        runOnMainSync { failure = runCatching(block).exceptionOrNull() }
+        failure?.let { throw it }
+    }
+    fun say(words: String, expect: String) {
+        main { input.final(words) }
+        val heard = output.spoken.poll(6,TimeUnit.SECONDS)
+        check(heard?.contains(expect,ignoreCase=true) == true) { "For $words expected $expect, got $heard, ended=$ended" }
+        main { output.finishReading() }
+        SystemClock.sleep(600)
+    }
+    try {
+        prefs.edit().putBoolean("enabled",true).putBoolean("cross",true)
+            .putBoolean(PhoneAccess.ENABLED,true).putBoolean("paused",false).commit()
+        main {
+            session = HandsFree(activity,plan,null,{}, { _,message ->
+                ended = message
+                session.close()
+            },input,output)
+            session.start()
+            check(input.starts == 1) { "Voice did not start: $ended" }
+            activity.startActivity(Intent().setClassName(testPackage,
+                "io.github.sundaram2021.tapwing.probe.ControlsActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        SystemClock.sleep(1800)
+        say("show numbers","allowed app")
+        prefs.edit().putStringSet(PhoneAccess.APPS,setOf(testPackage)).commit()
+        say("show numbers","2 controls")
+        say("tap one","Library")
+        say("confirm tap","Action requested")
+        say("read controls","Books")
+        results.putString("numbered_cross_app_tap","PASS")
+        say("tap Delete","No unique match")
+        say("tap Books","Confirm")
+        prefs.edit().remove(PhoneAccess.APPS).commit()
+        say("confirm tap","allowed app")
+        prefs.edit().putStringSet(PhoneAccess.APPS,setOf(testPackage)).commit()
+        say("confirm tap","screen changed")
+        results.putString("blocked_and_revoked","PASS")
+        say("type Bluebird","8 characters")
+        say("confirm typing","Action requested")
+        say("type Second","empty text field")
+        results.putString("empty_field_only","PASS")
+        main {
+            input.partial("stop")
+            check(ended == "Stopped" && input.stopped && output.stopped)
+            input.final("go home")
+        }
+        results.putString("phone_stop","PASS")
+    } finally {
+        main { session.close() }
+        prefs.edit().clear().commit()
+    }
+}

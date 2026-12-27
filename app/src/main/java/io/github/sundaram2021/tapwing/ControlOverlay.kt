@@ -25,7 +25,7 @@ internal class ControlOverlay(private val service: AccessibilityService) {
         if (touch) y = dp(8)
         title = "Tapwing"
     }
-    private val layout = params(true)
+    private val pillParams = params(true)
     private fun button(icon: Int, description: String, action: () -> Unit) = ImageButton(service).apply {
         contentDescription = description
         setImageResource(icon)
@@ -48,9 +48,9 @@ internal class ControlOverlay(private val service: AccessibilityService) {
         isFocusable = true
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         setOnClickListener {
-            layout.gravity = (if (layout.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.TOP)
+            pillParams.gravity = (if (pillParams.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.TOP)
                 Gravity.BOTTOM else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
-            runCatching { wm.updateViewLayout(pill,layout) }
+            runCatching { wm.updateViewLayout(pill,pillParams) }
         }
     }
     private val pill: LinearLayout = LinearLayout(service).apply {
@@ -94,7 +94,7 @@ internal class ControlOverlay(private val service: AccessibilityService) {
             marginStart = dp(5)
         })
         update("Starting voice")
-        wm.addView(pill,layout)
+        wm.addView(pill,pillParams)
     }
     fun update(value: String) {
         status.text = value

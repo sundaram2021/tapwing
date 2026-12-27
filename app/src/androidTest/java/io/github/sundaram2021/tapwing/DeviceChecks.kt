@@ -40,6 +40,7 @@ class DeviceChecks : Instrumentation() {
         if (activity is PosterActivity) resumedEditors.offer(activity)
     }
 
+    private var phoneOnly = false
     private var barOnly = false
     private var consentPhase: String? = null
     private var volumeTimeout = false
@@ -58,6 +59,7 @@ class DeviceChecks : Instrumentation() {
     }
 
     override fun onCreate(arguments: Bundle?) {
+        phoneOnly = arguments?.getString("phoneOnly") == "true"
         barOnly = arguments?.getString("barOnly") == "true"
         consentPhase = arguments?.getString("consentPhase")
         volumeTimeout = arguments?.getString("volumeTimeout") == "true"
@@ -351,6 +353,12 @@ class DeviceChecks : Instrumentation() {
             if (keyboardOnly) intent.action = Intent.ACTION_MAIN
             val activity = startActivitySync(intent)
             waitForIdleSync()
+            if (phoneOnly) {
+                checkPhone(activity,results)
+                results.putString("status","PASS")
+                finish(Activity.RESULT_OK,results)
+                return
+            }
             if (keyboardOnly) {
                 checkKeyboardSetup(activity as MainActivity, results)
                 finish(Activity.RESULT_OK, results)

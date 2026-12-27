@@ -1,0 +1,31 @@
+package io.github.sundaram2021.tapwing.probe;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+
+/** A separate, disposable Android app bundled only in the test APK. Never opens a real account. */
+public final class ControlsActivity extends Activity {
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(50,350,50,0);
+        Button button = new Button(this);
+        button.setAllCaps(false);
+        button.setText("Library");
+        button.setOnClickListener(v -> button.setText("Books"));
+        panel.addView(button);
+        EditText editor = new EditText(this);
+        editor.setShowSoftInputOnFocus(false);
+        editor.setHint("Notes");
+        panel.addView(editor);
+        Button blocked = new Button(this);
+        blocked.setText("Delete");
+        panel.addView(blocked);
+        setContentView(panel);
+        editor.requestFocus();
+    }
+}
