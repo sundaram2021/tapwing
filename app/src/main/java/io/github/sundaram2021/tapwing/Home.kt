@@ -505,7 +505,7 @@ class Home(private val ctx: Context) {
         val showMute = inlineMute || busy || state.muted
         stop.visibility = if (active) View.VISIBLE else View.GONE
         bar.visibility = if (state.minimized) View.GONE else View.VISIBLE
-        voicePause.visibility = if (voiceActive && !state.minimized) View.VISIBLE else View.GONE
+        voicePause.visibility = if (voiceActive && !state.minimized && !(voicePaused && directControls)) View.VISIBLE else View.GONE
         voicePause.isEnabled = !state.muted
         voicePause.alpha = if (state.muted) 0.5f else 1f
         dismissTimeout.visibility = if (awaitingStop) View.VISIBLE else View.GONE

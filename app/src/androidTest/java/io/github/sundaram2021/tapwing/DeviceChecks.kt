@@ -838,14 +838,15 @@ class DeviceChecks : Instrumentation() {
                 if (!droppedSelect) direct.final("Stop")
                 check(control("Speak").isShown && !control("Stop").isShown)
                 check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "Stopped" })
-                check(control("Speak").performClick())
+                activity.pauseHandsFree()
+                check(control("Resume").isShown && control("Speak").performClick())
             }
             check(scanDirect("Mute").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
             waitForIdleSync()
             runOnMainSync {
                 direct.final("18 times 7")
                 check(direct.starts == 3 && !control("Speak").isShown)
-                check(root.items().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "Muted" })
+                check(control("Resume").isShown && !control("Resume").isEnabled)
                 check(control("Tapwing tools and sign-in").performClick())
                 check(control("Unmute").performClick())
                 check(direct.starts == 3 && control("Speak").isShown)
